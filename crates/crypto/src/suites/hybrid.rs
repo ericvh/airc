@@ -1,6 +1,9 @@
 //! Suite `0x0003`: composite ML-DSA-65 and ECDSA P-384 signatures with
 //! X-Wing recipient encapsulation (ADR 0031).
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use x_wing::kem::common::array::ArrayN;
 use x_wing::kem::{Decapsulator, Key, KeyExport, KeyInit, TryDecapsulate};
 use x_wing::{Ciphertext, DecapsulationKeyRejectNonContrib, EncapsulationKey};
@@ -12,6 +15,18 @@ use crate::{
     Digest, Entropy, KemCiphertext, KemPublicKey, KemSecretKey, PublicKey, Result, SecretKey,
     Signature, Suite, SuiteId, SymmetricKey,
 };
+
+/// Most decoded verifying keys kept. A key is about 2 KB encoded and
+/// decoded; when the bound is reached all are dropped and decoded again
+/// as they are used.
+const MAX_VERIFYING_KEYS: usize = 1_024;
+
+/// Decoded verifying keys by their encoding.
+type VerifyingKeys = Mutex<HashMap<Arc<[u8]>, Arc<composite::Public>>>;
+
+/// Decoded verifying keys, shared by every use of the suite in the
+/// process. Public keys only.
+static VERIFYING_KEYS: OnceLock<VerifyingKeys> = OnceLock::new();
 
 /// Suite `0x0003`: RFC 10073 `id-MLDSA65-ECDSA-P384-SHA512` signatures,
 /// X-Wing (CFRG draft -04) encapsulation, ChaCha20-Poly1305, and BLAKE3.
@@ -33,9 +48,22 @@ impl Hybrid {
         secret.prepared(composite::Secret::decode)
     }
 
-    fn verifying_key(public: &PublicKey) -> Result<composite::Public> {
+    /// The decoded verifying key of `public`, kept in [`VERIFYING_KEYS`]:
+    /// decoding expands the ML-DSA matrix and decompresses the P-384
+    /// point, and an author's entries arrive together (ADR 0089).
+    fn verifying_key(public: &PublicKey) -> Result<Arc<composite::Public>> {
         check_suite(Self::ID, public.suite)?;
-        composite::Public::decode(&public.bytes)
+        let keys = VERIFYING_KEYS.get_or_init(Mutex::default);
+        if let Some(decoded) = keys.lock().expect("verifying keys").get(&public.bytes) {
+            return Ok(Arc::clone(decoded));
+        }
+        let decoded = Arc::new(composite::Public::decode(&public.bytes)?);
+        let mut held = keys.lock().expect("verifying keys");
+        if held.len() >= MAX_VERIFYING_KEYS {
+            held.clear();
+        }
+        held.insert(Arc::clone(&public.bytes), Arc::clone(&decoded));
+        Ok(decoded)
     }
 
     fn decapsulation_key(secret: &KemSecretKey) -> Result<DecapsulationKeyRejectNonContrib> {

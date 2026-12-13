@@ -563,6 +563,16 @@ impl Channel {
         self.acl.current().members.clone()
     }
 
+    /// The member map's own copy of `key`, whose bytes its other uses
+    /// share, when `key` is a current member.
+    pub(crate) fn member_key(&mut self, key: &PublicKey) -> Option<PublicKey> {
+        self.acl
+            .current()
+            .members
+            .get_key_value(key)
+            .map(|(held, _)| held.clone())
+    }
+
     /// The current membership of `key`, without copying the others.
     pub(crate) fn member(&mut self, key: &PublicKey) -> Option<Member> {
         self.acl.current().members.get(key).cloned()

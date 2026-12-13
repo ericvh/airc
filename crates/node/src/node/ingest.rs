@@ -110,26 +110,34 @@ impl Node {
             }
             charge = Some((owner, bytes, now_ms));
         }
-        let Ok(verified) = Envelope::open_peeked(peeked, &self.registry) else {
+        let Ok(mut verified) = Envelope::open_peeked(peeked, &self.registry) else {
             return Arrived::Skipped("signature invalid");
         };
-        let incoming = Incoming::opened(signed, verified, source);
-        let verified = incoming.verified();
-        if matches!(source, EntrySource::Journal(_)) {
-            self.prepare_replay(&verified.envelope);
+        // A member's entries share its key's bytes instead of each holding
+        // a decoded copy: 2 KB per hybrid entry (ADR 0089).
+        if let Some(key) = self
+            .channels
+            .get_mut(&channel)
+            .and_then(|replica| replica.member_key(&verified.envelope.author))
+        {
+            verified.envelope.author = key;
         }
-        let id = verified.id.clone();
+        let incoming = Incoming::opened(signed, verified, source);
+        if matches!(source, EntrySource::Journal(_)) {
+            self.prepare_replay(incoming.envelope());
+        }
+        let id = incoming.id().clone();
         if !self.channels.contains_key(&channel) {
             // A direct channel opens on first contact if it is ours, or with
             // its first key operation if it was joined.
-            let author = &verified.envelope.author;
+            let author = &incoming.envelope().author;
             let mine = self.locals.keys().find(|local| {
                 ChannelId::direct(local, author, &self.registry).is_ok_and(|id| id == channel)
             });
             let parties = match mine {
                 Some(mine) => (mine.clone(), author.clone()),
                 None if self.awaited_direct.contains(&channel) => {
-                    let Some(parties) = direct_parties(&verified.envelope, &self.registry) else {
+                    let Some(parties) = direct_parties(incoming.envelope(), &self.registry) else {
                         return Arrived::Skipped("direct channel unknown");
                     };
                     parties

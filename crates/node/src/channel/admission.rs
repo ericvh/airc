@@ -40,9 +40,11 @@ impl EntrySource {
 }
 
 /// A signed envelope and the verified data opened from the same bytes.
+/// The decoded envelope is shared with the entry that stores it.
 pub(crate) struct Incoming {
     signed: Signed<Envelope>,
-    verified: Verified,
+    id: MsgId,
+    envelope: Arc<Envelope>,
     source: EntrySource,
 }
 
@@ -56,7 +58,8 @@ impl Incoming {
     ) -> Self {
         Self {
             signed,
-            verified,
+            id: verified.id,
+            envelope: Arc::new(verified.envelope),
             source,
         }
     }
@@ -67,8 +70,14 @@ impl Incoming {
         Self::opened(signed, verified, EntrySource::Local(now_ms))
     }
 
-    pub(crate) fn verified(&self) -> &Verified {
-        &self.verified
+    /// The entry's ID.
+    pub(crate) fn id(&self) -> &MsgId {
+        &self.id
+    }
+
+    /// The verified envelope.
+    pub(crate) fn envelope(&self) -> &Envelope {
+        &self.envelope
     }
 }
 
@@ -119,8 +128,8 @@ impl Channel {
         let mut readable = BTreeSet::new();
         match outcome {
             Outcome::Accepted => {
-                self.refresh(locals, &incoming.verified.id, registry, &mut readable);
-                accepted.push(incoming.verified.id);
+                self.refresh(locals, &incoming.id, registry, &mut readable);
+                accepted.push(incoming.id);
             }
             Outcome::Pending => {
                 if self.pending.len() == MAX_PENDING {
@@ -142,8 +151,8 @@ impl Channel {
                 match self.offer(&incoming, accepted_ms, registry, locals, &mut forked) {
                     Outcome::Accepted => {
                         progress = true;
-                        self.refresh(locals, &incoming.verified.id, registry, &mut readable);
-                        accepted.push(incoming.verified.id);
+                        self.refresh(locals, &incoming.id, registry, &mut readable);
+                        accepted.push(incoming.id);
                     }
                     Outcome::Pending => self.pending.push(incoming),
                     _ => {}
@@ -166,7 +175,7 @@ impl Channel {
         locals: &Locals,
         forked: &mut Vec<PublicKey>,
     ) -> Outcome {
-        let (id, envelope) = (&incoming.verified.id, &incoming.verified.envelope);
+        let (id, envelope) = (&incoming.id, &*incoming.envelope);
         let signed = &incoming.signed;
         if matches!(incoming.source, EntrySource::Peer(_))
             && let Some(reject) = self.refuses_from_peer(id, envelope)
@@ -184,7 +193,7 @@ impl Channel {
             let entry = self.entries.get_mut(id).expect("held");
             entry.signed = Some(signed.clone());
             self.summary.take();
-            entry.envelope = Arc::new(envelope.clone());
+            entry.envelope = Arc::clone(&incoming.envelope);
             self.unsaved.insert(id.clone());
             return Outcome::Accepted;
         }
@@ -257,7 +266,7 @@ impl Channel {
         locals: &Locals,
         registry: &Registry,
     ) {
-        let (id, envelope) = (&incoming.verified.id, &incoming.verified.envelope);
+        let (id, envelope) = (&incoming.id, &*incoming.envelope);
         let author = &envelope.author;
         self.slots
             .insert((author.clone(), envelope.seq), id.clone());
@@ -324,7 +333,7 @@ impl Channel {
             Entry {
                 arrival,
                 signed: Some(incoming.signed.clone()),
-                envelope: Arc::new(envelope.clone()),
+                envelope: Arc::clone(&incoming.envelope),
                 arrived_ms,
             },
         );

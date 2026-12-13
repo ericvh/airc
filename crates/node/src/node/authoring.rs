@@ -142,7 +142,7 @@ impl Node {
             .map(|(sub, targets)| (sub, targets, draft.follow_up()));
         let first = self.seal_and_sign(me, channel, draft, body, idem, now_ms)?;
         let second = if let Some((sub, targets, mut draft)) = notice {
-            let source = first.verified().id.clone();
+            let source = first.id().clone();
             draft.prev = Some(source.clone());
             let body = Body::SubMention {
                 sub: sub.clone(),
@@ -421,8 +421,8 @@ impl Node {
     }
 
     fn accept_local(&mut self, channel: &ChannelId, incoming: Incoming) -> crate::Result<MsgId> {
-        let id = incoming.verified().id.clone();
-        let now_ms = incoming.verified().envelope.timestamp_ms;
+        let id = incoming.id().clone();
+        let now_ms = incoming.envelope().timestamp_ms;
         let replica = self
             .channels
             .get_mut(channel)
