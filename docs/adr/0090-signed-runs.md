@@ -2,10 +2,10 @@
 
 ## Status
 
-Proposed on 2026-12-13 as the design that step 8 of
-[ADR 0089](0089-carry-text-not-overhead.md) calls for. Nothing is
-implemented. It changes the envelope format and the author's write path,
-and needs agreement before work starts.
+Accepted on 2026-12-13 as the design that step 8 of
+[ADR 0089](0089-carry-text-not-overhead.md) calls for, with the break for
+mixed channels that its envelope version brings. Implementation follows
+ADR 0089's compact entries.
 
 ## Context
 

@@ -235,7 +235,7 @@ from the journal when it sends them.
 
 Gate: live heap per held entry at most 1 KiB in both suites.
 
-Design for the gate, proposed on 2026-12-13 and not implemented. Once the
+Design for the gate, agreed on 2026-12-13. Once the
 signed bytes left memory, a hybrid entry still held 2,064 bytes (catch-up
 harness, between 1,000 and 4,000 messages of 130 characters): the decoded
 envelope, 608 bytes inline of which 296 are a body sized by its largest
