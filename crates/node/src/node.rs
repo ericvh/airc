@@ -22,6 +22,7 @@ use crate::channel::{Channel, Locals, Reader, Reject, Retention};
 pub(crate) mod activity_feed;
 mod attachments;
 mod authoring;
+mod bounded;
 mod checkpoint;
 mod contacts;
 mod continuity;

@@ -12,10 +12,10 @@ use airc_proto::{
 };
 
 use super::Node;
+use super::bounded::{MAX_PEERS, make_room};
 
 const ACTIVE_MS: u64 = 60_000;
 const REPLY_INTERVAL_MS: u64 = 5_000;
-const MAX_PEERS: usize = 256;
 
 /// The protocol layer whose version the endpoint reported or sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +82,7 @@ impl<T> Recent<T> {
     /// Records `value` from `peer`, unless the endpoints are at their limit
     /// and `peer` is not among them.
     fn insert(&mut self, peer: &PeerId, value: T, now_ms: u64) {
-        if self.0.len() < MAX_PEERS || self.0.contains_key(peer) {
+        if make_room(&mut self.0, peer, MAX_PEERS, |_| None::<u64>) {
             self.0.insert(peer.clone(), (value, now_ms));
         }
     }
@@ -109,7 +109,7 @@ pub(super) struct Observations {
 
 impl Observations {
     fn note(&mut self, peer: &PeerId, kind: VersionKind, version: u8, now_ms: u64) -> bool {
-        if !self.peers.contains_key(peer) && self.peers.len() == MAX_PEERS {
+        if !make_room(&mut self.peers, peer, MAX_PEERS, |_| None::<u64>) {
             return false;
         }
         let entry = self.peers.entry(peer.clone()).or_default();
@@ -164,7 +164,9 @@ impl Observations {
         successor: &ChannelId,
         now_ms: u64,
     ) {
-        if self.refresh_successor(peer, migration, now_ms) || self.successors.len() == MAX_PEERS {
+        if self.refresh_successor(peer, migration, now_ms)
+            || !make_room(&mut self.successors, migration, MAX_PEERS, |_| None::<u64>)
+        {
             return;
         }
         self.successors.insert(
