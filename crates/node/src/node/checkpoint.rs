@@ -24,6 +24,7 @@ use super::{
     succession::CutoverEvidence,
 };
 use crate::acl::inline_ancestry;
+use crate::channel::inline_key_indexes;
 use crate::channel::{Channel, Retention, decode_row, row_key, version_3};
 
 /// Selected group closures read from journal metadata.
@@ -65,7 +66,11 @@ const VERSION_WITH_MAILBOX_REGISTRATIONS: u8 = 14;
 /// Version 15 keeps lifecycle receipts and their scoped authority evidence.
 const VERSION_WITH_LIFECYCLE: u8 = 15;
 /// Version 16 retains proof routing and seat evidence after removing history.
-const VERSION: u8 = 16;
+const VERSION_WITH_PURGED_GROUPS: u8 = 16;
+/// Version 17 leaves the replicas' indexes by author key out of the state;
+/// restoring builds them from the entries (ADR 0089). Versions 3 to 16 hold
+/// them: see [`inline_key_indexes`].
+const VERSION: u8 = 17;
 
 /// A check that fails when the node holds state an earlier version cannot
 /// store.
@@ -75,7 +80,7 @@ type Guard = fn(&Node) -> crate::Result<()>;
 /// The earlier versions [`Node::checkpoint_at_version`] writes, each with
 /// its guard.
 #[cfg(any(test, feature = "test-utils"))]
-const EARLIER_VERSIONS: [(u8, Guard); 11] = [
+const EARLIER_VERSIONS: [(u8, Guard); 12] = [
     (
         VERSION_WITH_OWNERS,
         Node::ensure_migration_restore_at_startup,
@@ -97,6 +102,7 @@ const EARLIER_VERSIONS: [(u8, Guard); 11] = [
     (VERSION_WITH_EVIDENCE, |_| Ok(())),
     (VERSION_WITH_ABANDONMENTS, |_| Ok(())),
     (VERSION_WITH_MAILBOX_REGISTRATIONS, |_| Ok(())),
+    (VERSION_WITH_PURGED_GROUPS, |_| Ok(())),
     (VERSION_WITH_LIFECYCLE, |node| {
         refuse(
             !node.purged_groups.is_empty(),
@@ -138,14 +144,16 @@ impl Checkpoint {
         if value.first() != Some(&3) {
             return Err(airc_proto::Error::Invalid("not a version 3 replica checkpoint").into());
         }
-        let mut snapshot: Snapshot = inline_ancestry(|| version_3(|| decode_strict(value)))?;
+        let mut snapshot: Snapshot =
+            inline_key_indexes(|| inline_ancestry(|| version_3(|| decode_strict(value))))?;
         snapshot.version = VERSION_WITH_ROWS;
         let mut rows = BTreeMap::new();
-        for replica in snapshot.channels.values() {
+        for replica in snapshot.channels.values_mut() {
+            replica.finish_restore();
             rows.extend(replica.rows(true)?);
         }
         Ok(Self {
-            state: inline_ancestry(|| encode(&snapshot))?,
+            state: inline_key_indexes(|| inline_ancestry(|| encode(&snapshot)))?,
             rows,
             removed: BTreeSet::new(),
         })
@@ -291,13 +299,17 @@ layouts! {
     VERSION_WITH_ABANDONMENTS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments);
     VERSION_WITH_MAILBOX_REGISTRATIONS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations);
     VERSION_WITH_LIFECYCLE => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle);
+    VERSION_WITH_PURGED_GROUPS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
     @current VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
     match state.first().copied() {
-        Some(version) if version >= VERSION_WITHOUT_ANCESTRY => decode_state(state),
-        _ => inline_ancestry(|| decode_state(state)),
+        Some(VERSION) => decode_state(state),
+        Some(version) if version >= VERSION_WITHOUT_ANCESTRY => {
+            inline_key_indexes(|| decode_state(state))
+        }
+        _ => inline_key_indexes(|| inline_ancestry(|| decode_state(state))),
     }
 }
 
@@ -334,16 +346,18 @@ impl Node {
     #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_3(&self) -> crate::Result<Vec<u8>> {
         self.ensure_migration_restore_at_startup()?;
-        Ok(inline_ancestry(|| {
-            version_3(|| {
-                encode(&State {
-                    version: 3,
-                    mailbox: self.mailbox,
-                    channels: &self.channels,
-                    cursors: &self.cursors,
-                    renewing: &self.renewing,
-                    subscriptions: &self.subscriptions,
-                    retention_retries: &self.retention_retries,
+        Ok(inline_key_indexes(|| {
+            inline_ancestry(|| {
+                version_3(|| {
+                    encode(&State {
+                        version: 3,
+                        mailbox: self.mailbox,
+                        channels: &self.channels,
+                        cursors: &self.cursors,
+                        renewing: &self.renewing,
+                        subscriptions: &self.subscriptions,
+                        retention_retries: &self.retention_retries,
+                    })
                 })
             })
         })?)
@@ -365,11 +379,13 @@ impl Node {
         self.write_checkpoint(true, |parts| {
             self.ensure_version_stores(version)?;
             parts.snapshot.version = version;
-            if version >= VERSION_WITHOUT_ANCESTRY {
-                encode_state(version, parts)
-            } else {
-                inline_ancestry(|| encode_state(version, parts))
-            }
+            inline_key_indexes(|| {
+                if version >= VERSION_WITHOUT_ANCESTRY {
+                    encode_state(version, parts)
+                } else {
+                    inline_ancestry(|| encode_state(version, parts))
+                }
+            })
         })
     }
 
@@ -626,7 +642,7 @@ impl Node {
             replica.restore_entry(id, entry);
         }
         for replica in snapshot.channels.values_mut() {
-            replica.restore_arrival_order();
+            replica.finish_restore();
         }
         // Startup can pre-join channels from settings before the journal
         // tells it that one of those groups was already purged.

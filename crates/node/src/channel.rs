@@ -29,7 +29,7 @@ mod views;
 
 pub(crate) use admission::{EntrySource, Incoming, Outcome};
 pub use attachments::Attachment;
-pub(crate) use checkpoint::{decode_row, row_key, version_3};
+pub(crate) use checkpoint::{decode_row, inline_key_indexes, row_key, version_3};
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
 pub(crate) use replication::MailboxAccess;
@@ -155,6 +155,7 @@ pub(crate) struct Channel {
     unsaved: BTreeSet<MsgId>,
     /// Arrival order.
     order: Vec<MsgId>,
+    #[serde(with = "checkpoint::key_index")]
     slots: BTreeMap<(PublicKey, u64), MsgId>,
     forks: BTreeMap<PublicKey, Fork>,
     acl: AclGraph,
@@ -166,6 +167,7 @@ pub(crate) struct Channel {
     pending: Vec<Incoming>,
     /// Entries no held entry refers to.
     tips: BTreeSet<MsgId>,
+    #[serde(with = "checkpoint::key_index")]
     idem: BTreeMap<(PublicKey, IdemKey), MsgId>,
     /// Recipients of each key epoch, by the operation that created it.
     epochs: BTreeMap<MsgId, BTreeSet<PublicKey>>,

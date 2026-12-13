@@ -5,6 +5,9 @@
 
 use std::sync::Arc;
 
+use std::collections::BTreeMap;
+
+use airc_crypto::PublicKey;
 use airc_proto::{Envelope, MsgId, Signed, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 
@@ -88,6 +91,71 @@ pub(crate) fn version_3<T>(encoding: impl FnOnce() -> T) -> T {
     encoding()
 }
 
+thread_local! {
+    /// Whether [`key_index`] encodes and decodes as checkpoint versions 3
+    /// to 16 did: with the index in the state.
+    static INLINE_KEY_INDEXES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `encoding` with the key indexes of replicas encoded and decoded
+/// as checkpoint versions 3 to 16 did: in the state, each entry naming
+/// its author's whole key. [`Channel::finish_restore`] builds them again
+/// from the entries.
+pub(crate) fn inline_key_indexes<T>(encoding: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            INLINE_KEY_INDEXES.set(self.0);
+        }
+    }
+    let _reset = Reset(INLINE_KEY_INDEXES.replace(true));
+    encoding()
+}
+
+/// An index of entries keyed by their author's key within the encoded
+/// state.
+///
+/// Since checkpoint version 17 it encodes to nothing: it repeated a key of
+/// up to 2 KB for every entry, and the entries' rows already hold what it
+/// is built from (ADR 0089). Inside [`inline_key_indexes`] it is the map
+/// earlier versions wrote.
+pub(super) mod key_index {
+    use std::collections::BTreeMap;
+
+    use airc_proto::MsgId;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::INLINE_KEY_INDEXES;
+
+    pub(in crate::channel) fn serialize<K: Serialize, S: Serializer>(
+        index: &BTreeMap<K, MsgId>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if INLINE_KEY_INDEXES.get() {
+            index.serialize(serializer)
+        } else {
+            serializer.serialize_unit()
+        }
+    }
+
+    pub(in crate::channel) fn deserialize<'de, K, D>(
+        deserializer: D,
+    ) -> Result<BTreeMap<K, MsgId>, D::Error>
+    where
+        K: Deserialize<'de> + Ord,
+        D: Deserializer<'de>,
+    {
+        // The map read is kept so that the strict decoding, which encodes
+        // the value again to compare, sees the same bytes; restoring builds
+        // the same map from the entries.
+        if INLINE_KEY_INDEXES.get() {
+            return <BTreeMap<K, MsgId>>::deserialize(deserializer);
+        }
+        <()>::deserialize(deserializer)?;
+        Ok(BTreeMap::new())
+    }
+}
+
 /// The entries of a replica within its encoded state.
 ///
 /// Since checkpoint version 4 they are rows of their own and this field
@@ -151,11 +219,55 @@ impl Channel {
             .reserve(self.order.len().saturating_sub(self.entries.len()));
     }
 
+    /// Completes a replica whose entries were restored from checkpoint
+    /// rows: their arrival order, then the indexes by author key.
+    pub(crate) fn finish_restore(&mut self) {
+        self.restore_arrival_order();
+        self.rebuild_key_indexes();
+    }
+
     /// Checkpoint rows can arrive in any order, including inside a version 3 snapshot.
-    pub(crate) fn restore_arrival_order(&mut self) {
+    fn restore_arrival_order(&mut self) {
         for (index, id) in self.order.iter().enumerate() {
             if let Some(entry) = self.entries.get_mut(id) {
                 entry.arrival = index;
+            }
+        }
+    }
+
+    /// Builds the indexes by author key from the restored entries, as
+    /// storing them in arrival order built them, and gives each author's
+    /// entries one shared copy of its key. No entry is ever removed from a
+    /// replica, so the result equals the indexes the checkpoint was taken
+    /// from.
+    fn rebuild_key_indexes(&mut self) {
+        let mut keys: BTreeMap<PublicKey, PublicKey> = BTreeMap::new();
+        self.slots.clear();
+        self.idem.clear();
+        for id in &self.order {
+            let Some(entry) = self.entries.get_mut(id) else {
+                continue;
+            };
+            let author = keys
+                .entry(entry.envelope.author.clone())
+                .or_insert_with_key(Clone::clone)
+                .clone();
+            if let Some(envelope) = Arc::get_mut(&mut entry.envelope) {
+                envelope.author = author.clone();
+            }
+            let seq = entry.envelope.seq;
+            self.slots
+                .entry((author.clone(), seq))
+                .or_insert_with(|| id.clone());
+            if let Some(key) = entry.envelope.idem {
+                let slot = self.idem.entry((author, key)).or_insert_with(|| id.clone());
+                if self
+                    .entries
+                    .get(slot)
+                    .is_some_and(|held| held.envelope.seq > seq)
+                {
+                    *slot = id.clone();
+                }
             }
         }
     }

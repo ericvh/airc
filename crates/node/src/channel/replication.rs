@@ -998,7 +998,7 @@ mod tests {
             let (id, entry) = super::super::decode_row(&key, &value).unwrap();
             restored.restore_entry(id, entry);
         }
-        restored.restore_arrival_order();
+        restored.finish_restore();
 
         // Every subset of the two authors' positions, including disjoint gaps.
         for mask in 0..256 {

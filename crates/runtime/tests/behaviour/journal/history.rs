@@ -100,7 +100,7 @@ fn earlier(w: &mut Disk, version: u32, layout: u8) {
     let inline = (layout <= 4).then(|| node.checkpoint_version_3().unwrap());
     let expected = if let Some(bytes) = &inline {
         Checkpoint::upgrade(bytes).unwrap()
-    } else if layout == 16 {
+    } else if layout == 17 {
         node.checkpoint().unwrap()
     } else {
         node.checkpoint_at_version(layout).unwrap()
@@ -208,7 +208,7 @@ fn write(w: &mut Disk) {
 #[then("the journal holds a current checkpoint")]
 fn layout(w: &mut Disk) {
     let checkpoint = w.contents.as_ref().unwrap().checkpoint.as_ref().unwrap();
-    assert_eq!(checkpoint.state.first(), Some(&16));
+    assert_eq!(checkpoint.state.first(), Some(&17));
 }
 
 #[when("I pin an owner and learn its recovery after a checkpoint")]
