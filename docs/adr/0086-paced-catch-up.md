@@ -274,7 +274,8 @@ refuses.
   instead of every round.
 - The receiver's quota, not the schedule, bounds catch-up of more than
   4,096 entries of one owner in one channel. That limit, and the
-  bandwidth spent on refused entries, is outside this decision.
+  bandwidth spent on refused entries, is outside this decision:
+  [ADR 0088](0088-owner-quotas-from-measured-capacity.md) proposes one.
 - Review this decision if the per-peer limit raises idle wakeups or delays
   live delivery, or if entries in transit delay recovery after loss.
 

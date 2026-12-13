@@ -6,10 +6,20 @@ their rationale, and the evidence behind them.
 
 ## Recommended next work
 
+> "So 606 MB of footprint went to exchanging 32 MB that carried 0.65 MB of
+> text. Classic moved 6.0 MB with a 37 MB footprint."
+
+Sync is judged against the text it carries.
+[ADR 0089](adr/0089-carry-text-not-overhead.md) sets the route and its
+baseline: 251 MB of receiver footprint and 31.9 MB on the wire for 0.65 MB
+of hybrid text.
+
 [Sync pacing](adr/0086-paced-catch-up.md) (0086) comes first: its steps
 are implemented and the checks before acceptance remain. Beyond 4,096
 entries of one owner in one channel, catch-up is bound by the receiver's
-quota of 32 entries per second, which needs a decision of its own.
+quota of 32 entries per second, whose values have no recorded basis:
+[ADR 0088](adr/0088-owner-quotas-from-measured-capacity.md) proposes
+deriving them from measured capacity and making them a setting.
 Archive and deletion (0075) proceeds separately. After
 [private references and introductions](#private-references-and-introductions)
 (0078) and [MCP message delivery](#mcp-message-delivery) (0074), the
