@@ -9,7 +9,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - A datagram is a container that is neither hashed nor signed: trailing bytes are rejected, and the signed payloads inside it are held to the canonical rule; the datagram itself is not encoded again to compare ([ADR 0089](adr/0089-carry-text-not-overhead.md)). (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`.
 - The sync version is the first byte of each sync datagram. This build
-  writes sync 10, reads sync 9 and 10, and refuses other versions.
+  writes sync 11, reads sync 9 to 11, and refuses other versions.
   [Version notices](#version-notices) have separate fixed framing.
   (stateless) A peer on sync 8 or earlier receives a version notice and
   syncs nothing until it upgrades.
@@ -17,15 +17,17 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 | Sync version | Change | This build |
 |---|---|---|
 | 9 | Envelopes of version 21, and a header of version 21 without its body | Reads; writes to a peer that sends sync 9 or advertises it |
-| 10 | A summary reports bare positions, headers held without the body the replica still wants, with the ID at the end of each range. Not breaking: envelopes, entries, and channels are unchanged | Writes |
+| 10 | A summary reports bare positions, headers held without the body the replica still wants, with the ID at the end of each range. Not breaking: envelopes, entries, and channels are unchanged | Reads; writes to a peer that sends sync 10 or advertises it |
+| 11 | An envelope batch carries each author's key once, and each envelope's payload without it; the receiver puts the key back, so payloads, IDs and signatures are unchanged ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Not breaking | Writes |
 
 A node writes to a peer the higher of the supported sync version that
 peer last sent and the one its [release advertisement](#version-notices)
-reports, at most sync 10, and sync 10 when it knows neither. Each peer of
+reports, at most sync 11, and sync 11 when it knows neither. Each peer of
 a pair writes the version it last received, so the advertisement is what
-returns a pair to sync 10 after one of them upgrades from sync 9. Sync 9
-is sync 10 without the summaries' bare positions; every other message
-encodes the same. A peer on sync 9 is served as before: it reports no
+returns a pair to the newer version after one of them upgrades. Sync 10
+is sync 11 with every envelope of a batch carrying its author's key, and
+sync 9 is sync 10 without the summaries' bare positions; every other
+message encodes the same. A peer on sync 9 is served as before: it reports no
 bare positions, and this node's own headers held without a body it still
 wants are not offered to it. [Wire definitions](../crates/proto/src/sync.rs)
 

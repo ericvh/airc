@@ -10,13 +10,17 @@ use crate::{
 
 /// Version of the peer-to-peer sync format. It is the first byte of a sync
 /// datagram.
-pub const WIRE_VERSION: u8 = 10;
+pub const WIRE_VERSION: u8 = 11;
 
 /// Oldest sync version this build reads, and writes to a peer that sends it.
 pub const MIN_WIRE_VERSION: u8 = 9;
 
 /// First sync version whose summaries report bare positions.
 pub const BARE_WIRE_VERSION: u8 = 10;
+
+/// First sync version whose envelope batches carry each author's key once
+/// instead of once per envelope (ADR 0089).
+pub const KEYLESS_WIRE_VERSION: u8 = 11;
 
 /// Whether this build reads sync datagrams of `version` and can write them.
 pub const fn supports_wire_version(version: u8) -> bool {
@@ -321,6 +325,10 @@ impl Wire {
                     reply: *reply,
                 },
             ),
+            Self::Envelopes(batch) if version >= KEYLESS_WIRE_VERSION => encode_frame(
+                &[version, keyless::ENVELOPES_TAG],
+                &keyless::Batch::from(batch.as_slice()),
+            ),
             _ => encode_frame(&[version], self),
         }
     }
@@ -335,6 +343,9 @@ impl Wire {
                 [v9::SYNC_TAG, fields @ ..] if version < BARE_WIRE_VERSION => {
                     decode_whole::<v9::Sync>(fields)?.into()
                 }
+                [keyless::ENVELOPES_TAG, fields @ ..] if version >= KEYLESS_WIRE_VERSION => {
+                    Self::Envelopes(decode_whole::<keyless::Batch>(fields)?.envelopes()?)
+                }
                 _ => decode_whole(rest)?,
             },
             Some(_) => return Err(Error::Invalid("unsupported wire version")),
@@ -344,6 +355,106 @@ impl Wire {
             crate::encoding::check_max("envelope batch", crate::limits::MAX_BATCH, batch.len())?;
         }
         Ok(wire)
+    }
+}
+
+/// Sync 11 form of [`Wire::Envelopes`]: each author's key once per batch,
+/// and each envelope's payload without it. The receiver puts the key back
+/// where it was, so the payload, its ID and its signature are unchanged.
+mod keyless {
+    use airc_crypto::{PublicKey, Signature};
+    use serde::{Deserialize, Serialize};
+
+    use crate::{ChannelId, Envelope, Error, Result, Signed};
+
+    /// The postcard tag of [`super::Wire::Envelopes`]: its variant index.
+    pub(super) const ENVELOPES_TAG: u8 = 1;
+
+    #[derive(Serialize, Deserialize)]
+    pub(super) struct Batch {
+        keys: Vec<PublicKey>,
+        items: Vec<Item>,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    struct Item {
+        /// Index in [`Batch::keys`] of the key cut from `payload`, or
+        /// `None` for a payload sent whole.
+        key: Option<u32>,
+        #[serde(with = "airc_crypto::bytes")]
+        payload: Vec<u8>,
+        signature: Signature,
+    }
+
+    /// Where the author's key lies in an envelope's payload, and the key:
+    /// after the version and the channel.
+    fn author_span(payload: &[u8]) -> Option<(usize, usize, PublicKey)> {
+        let (_, rest) = postcard::take_from_bytes::<u8>(payload).ok()?;
+        let (_, rest) = postcard::take_from_bytes::<ChannelId>(rest).ok()?;
+        let start = payload.len() - rest.len();
+        let (author, rest) = postcard::take_from_bytes::<PublicKey>(rest).ok()?;
+        Some((start, payload.len() - rest.len(), author))
+    }
+
+    impl From<&[Signed<Envelope>]> for Batch {
+        fn from(envelopes: &[Signed<Envelope>]) -> Self {
+            let mut keys: Vec<PublicKey> = Vec::new();
+            let items = envelopes
+                .iter()
+                .map(|signed| {
+                    let payload = signed.payload();
+                    let (key, payload) = match author_span(payload) {
+                        Some((start, end, author)) => {
+                            let index = keys.iter().position(|key| *key == author).unwrap_or_else(|| {
+                                keys.push(author);
+                                keys.len() - 1
+                            });
+                            let mut cut = Vec::with_capacity(payload.len() - (end - start));
+                            cut.extend_from_slice(&payload[..start]);
+                            cut.extend_from_slice(&payload[end..]);
+                            (u32::try_from(index).ok(), cut)
+                        }
+                        None => (None, payload.to_vec()),
+                    };
+                    Item {
+                        key,
+                        payload,
+                        signature: signed.signature().clone(),
+                    }
+                })
+                .collect();
+            Self { keys, items }
+        }
+    }
+
+    impl Batch {
+        /// The envelopes with their keys put back.
+        pub(super) fn envelopes(self) -> Result<Vec<Signed<Envelope>>> {
+            let invalid = || Error::Invalid("keyless envelope batch");
+            self.items
+                .into_iter()
+                .map(|item| {
+                    let payload = match item.key {
+                        None => item.payload,
+                        Some(index) => {
+                            let key = self.keys.get(index as usize).ok_or_else(invalid)?;
+                            let (_, rest) = postcard::take_from_bytes::<u8>(&item.payload)
+                                .map_err(|_| invalid())?;
+                            let (_, rest) = postcard::take_from_bytes::<ChannelId>(rest)
+                                .map_err(|_| invalid())?;
+                            let start = item.payload.len() - rest.len();
+                            let key = crate::encode(key)?;
+                            let mut payload = Vec::with_capacity(item.payload.len() + key.len());
+                            payload.extend_from_slice(&item.payload[..start]);
+                            payload.extend_from_slice(&key);
+                            payload.extend_from_slice(&item.payload[start..]);
+                            payload
+                        }
+                    };
+                    Ok(Signed::from_parts(payload, item.signature))
+                })
+                .collect()
+        }
     }
 }
 

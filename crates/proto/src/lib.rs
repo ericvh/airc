@@ -71,7 +71,8 @@ pub use subchannel::{
     ChannelChange, ForgeLink, ForgeProvider, SubChange, SubOp, valid_repository, validate_sub_name,
 };
 pub use sync::{
-    AuthorLog, BARE_WIRE_VERSION, BareLog, JoinRequest, LogWindow, MIN_WIRE_VERSION, PeerRelease,
+    AuthorLog, BARE_WIRE_VERSION, BareLog, JoinRequest, KEYLESS_WIRE_VERSION, LogWindow,
+    MIN_WIRE_VERSION, PeerRelease,
     Summary, VersionNotice, WIRE_VERSION, Wire, supports_wire_version,
 };
 

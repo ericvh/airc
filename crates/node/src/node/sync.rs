@@ -1364,7 +1364,12 @@ mod tests {
         ));
         assert_eq!(bytes(&peers[0])[0], WIRE_VERSION);
         assert_eq!(bytes(&peers[2])[0], MIN_WIRE_VERSION);
-        assert_eq!(&bytes(&peers[0])[1..], &bytes(&peers[2])[1..]);
+        // Sync 11 carries the author's key once per batch; both decode to
+        // the same envelopes.
+        assert_eq!(
+            Wire::from_bytes(bytes(&peers[0])).unwrap(),
+            Wire::from_bytes(bytes(&peers[2])).unwrap()
+        );
     }
 
     #[test]

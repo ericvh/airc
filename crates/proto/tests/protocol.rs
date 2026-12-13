@@ -6,9 +6,9 @@ use airc_crypto::suites::Classic;
 use airc_crypto::suites::insecure::Insecure;
 use airc_crypto::{KemPublicKey, KemSecretKey, PublicKey, SeededEntropy};
 use airc_proto::{
-    AclOp, AuthorLog, BareLog, Body, Chain, ChannelId, Content, Envelope, EpochKeys, Error,
-    FORWARD_VERSION, Grant, HistoryAccess, KeyBundle, KeyUpdate, MAX_ENVELOPE_VERSION,
-    MIN_WIRE_VERSION, Mention, MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed,
+    AclOp, AuthorLog, BARE_WIRE_VERSION, BareLog, Body, Chain, ChannelId, Content, Envelope,
+    EpochKeys, Error, FORWARD_VERSION, Grant, HistoryAccess, KEYLESS_WIRE_VERSION, KeyBundle,
+    KeyUpdate, MAX_ENVELOPE_VERSION, MIN_WIRE_VERSION, Mention, MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed,
     Signed, Slot, Summary, WIRE_VERSION, Wire, Wrap, decode_strict, encode,
 };
 
@@ -417,7 +417,9 @@ fn wire_messages_round_trip() {
         assert_eq!(bytes[0], WIRE_VERSION);
         assert_eq!(Wire::from_bytes(&bytes).unwrap(), wire);
 
-        // Sync 9 is the same message without the summaries' bare positions.
+        // Sync 9 is sync 10 without the summaries' bare positions.
+        let ten = wire.to_bytes_as(BARE_WIRE_VERSION).unwrap();
+        assert_eq!(Wire::from_bytes(&ten).unwrap(), wire);
         let old = wire.to_bytes_as(MIN_WIRE_VERSION).unwrap();
         assert_eq!(old[0], MIN_WIRE_VERSION);
         let mut expected = wire.clone();
@@ -426,7 +428,7 @@ fn wire_messages_round_trip() {
                 .iter_mut()
                 .for_each(|summary| summary.bare.clear());
         } else {
-            assert_eq!(old[1..], bytes[1..]);
+            assert_eq!(old[1..], ten[1..]);
         }
         assert_eq!(Wire::from_bytes(&old).unwrap(), expected);
         assert!(wire.to_bytes_as(MIN_WIRE_VERSION - 1).is_err());
@@ -440,6 +442,42 @@ fn wire_messages_round_trip() {
         }
     }
     assert_eq!(invalid(Wire::from_bytes(&[])), "empty datagram");
+}
+
+#[test]
+fn keyless_batches_carry_each_author_key_once() {
+    let registry = airc_crypto::Registry::default();
+    for suite in [Classic::ID, airc_crypto::suites::Hybrid::ID] {
+        let (secret, alice) = registry
+            .get(suite)
+            .unwrap()
+            .sig_keygen(&mut SeededEntropy::new(b"keyless"))
+            .unwrap();
+        let channel = group(&alice);
+        let batch: Vec<_> = ["one", "two", "three"]
+            .into_iter()
+            .map(|text| {
+                chat(&channel, &alice, Content::text(text))
+                    .seal(&secret, &registry)
+                    .unwrap()
+            })
+            .collect();
+        // A payload that is no envelope travels whole.
+        let whole = Signed::<Envelope>::from_parts(vec![7; 9], batch[0].signature().clone());
+        let wire = Wire::Envelopes(batch.iter().cloned().chain([whole]).collect());
+        let keyless = wire.to_bytes_as(KEYLESS_WIRE_VERSION).unwrap();
+        let full = wire.to_bytes_as(BARE_WIRE_VERSION).unwrap();
+        assert_eq!(Wire::from_bytes(&keyless).unwrap(), wire);
+        // One key for the batch instead of three; an item's key index
+        // and its optional tag take a few bytes.
+        let key = encode(&alice).unwrap().len();
+        assert!(
+            full.len() - keyless.len() >= 2 * (key - 4),
+            "{suite}: {} bytes keyless, {} with every key",
+            keyless.len(),
+            full.len()
+        );
+    }
 }
 
 #[test]
