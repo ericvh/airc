@@ -60,6 +60,9 @@ struct Scenario {
     subchannels: BTreeMap<String, MsgId>,
     guides: BTreeMap<String, (MsgId, String)>,
     thread_roots: BTreeMap<u64, String>,
+    /// Frames of the last answer to a summary, as `<peer> sends a summary
+    /// to <peer>` captured them.
+    last_answer: Vec<Wire>,
 }
 
 impl fmt::Debug for Scenario {

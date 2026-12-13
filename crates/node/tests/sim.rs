@@ -107,6 +107,33 @@ struct World {
     sync9: BTreeSet<PeerId>,
     next_idem: u64,
     now_ms: u64,
+    /// Simulated time each round advances the clock by, after it runs.
+    /// Zero keeps the clock still, as most scenarios expect.
+    round_ms: u64,
+}
+
+/// Writes the nodes' diagnostics to stderr, filtered as `$AIRC_LOG`
+/// filters a daemon's, for example `AIRC_LOG=airc_node=debug`. Events
+/// carry the simulated time as `now_ms`.
+fn log_from_env() {
+    use tracing_subscriber::prelude::*;
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        let Some(targets) = std::env::var("AIRC_LOG")
+            .ok()
+            .and_then(|value| value.parse::<tracing_subscriber::filter::Targets>().ok())
+        else {
+            return;
+        };
+        let layer = tracing_subscriber::fmt::layer()
+            .with_writer(std::io::stderr)
+            .with_ansi(false)
+            .without_time();
+        let _ = tracing_subscriber::registry()
+            .with(layer)
+            .with(targets)
+            .try_init();
+    });
 }
 
 impl World {
@@ -119,6 +146,7 @@ impl World {
     }
 
     fn with_suite(seed: u64, registry: Registry, suite: SuiteId) -> Self {
+        log_from_env();
         Self {
             net: SimNet::new(seed),
             registry,
@@ -129,6 +157,7 @@ impl World {
             sync9: BTreeSet::new(),
             next_idem: 1 << 32,
             now_ms: NOW,
+            round_ms: 0,
         }
     }
 
@@ -197,14 +226,31 @@ impl World {
         }
     }
 
-    /// Delivers until the network is idle.
+    /// Delivers until the network is idle. Datagrams leave at once, so
+    /// each node is then told its responses have left, and continues full
+    /// ones as a driver would (ADR 0086).
     fn run(&mut self) {
-        self.flush();
-        while let Some(datagram) = self.net.deliver() {
-            if let Some(node) = self.nodes.get_mut(&datagram.to) {
-                node.handle(&datagram, self.now_ms);
+        loop {
+            self.flush();
+            while let Some(datagram) = self.net.deliver() {
+                if let Some(node) = self.nodes.get_mut(&datagram.to) {
+                    node.handle(&datagram, self.now_ms);
+                }
+                self.flush();
+            }
+            let peers: Vec<PeerId> = self.nodes.keys().cloned().collect();
+            let now_ms = self.now_ms;
+            for a in &peers {
+                for b in &peers {
+                    if a != b {
+                        self.node(a).responses_sent(b, now_ms);
+                    }
+                }
             }
             self.flush();
+            if self.net.in_transit() == 0 {
+                break;
+            }
         }
     }
 
@@ -222,6 +268,7 @@ impl World {
             }
         }
         self.run();
+        self.now_ms += self.round_ms;
     }
 
     fn settle(&mut self) {

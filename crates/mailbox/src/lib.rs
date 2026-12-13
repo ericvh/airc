@@ -13,7 +13,7 @@ use airc_net::{Config, PeerAddr, PeerId, Relays};
 use airc_node::{Node, OutboundDatagram};
 use airc_proto::{Body, ChannelId, Envelope, Signed, TransportKind, Wire};
 use airc_runtime::Journal;
-use airc_runtime::driver::{self, Outbox, now_ms as now};
+use airc_runtime::driver::{self, PeerOutbox, now_ms as now};
 use airc_state::{self as state, Paths};
 
 mod credentials;
@@ -267,7 +267,10 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
     let mut releases = tokio::time::interval(Duration::from_secs(6));
     let shutdown = airc_runtime::shutdown_signal()?;
     tokio::pin!(shutdown);
-    let mut outbox = Outbox::new(MAX_SENDS);
+    // Peers share the sends in turn, so one member's catch-up cannot hold
+    // the others back (ADR 0086).
+    let mut outbox = PeerOutbox::new(MAX_SENDS, driver::BYTES_PER_PEER);
+    let completions = outbox.completions();
     let send = |outbound: OutboundDatagram| {
         let transport = Arc::clone(&transport);
         async move {
@@ -311,6 +314,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                 } else {
                     Some(datagram)
                 };
+                node.set_bulk_waiting(&from, outbox.bulk_waiting(&from));
                 if let Some(datagram) = admitted {
                     node.handle_with_peer_key(&datagram, peer_key, now(), || {
                         transport.has_address(&datagram.from)
@@ -318,7 +322,9 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                 }
                 transport.charge(&from, started.elapsed());
             }
-            () = outbox.finished(), if outbox.is_waiting() => {}
+            () = completions.notified(), if outbox.is_busy() => {
+                outbox.pump(send);
+            }
             _ = &mut shutdown => break,
         }
         let stored = node.take_stored();
@@ -327,6 +333,13 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
             ceiling.check(&paths, now())?;
         }
         outbox.send(node.take_outbound(), send);
+        let drained = outbox.take_drained();
+        if !drained.is_empty() {
+            for peer in &drained {
+                node.responses_sent(peer, now());
+            }
+            outbox.send(node.take_outbound(), send);
+        }
     }
     outbox.clear();
     let stored = node.take_stored();

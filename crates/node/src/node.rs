@@ -199,6 +199,15 @@ pub struct Node {
     subscriptions: BTreeMap<ChannelId, subchannels::ChannelSubscriptions>,
     peer_interest: BTreeMap<PeerId, BTreeMap<ChannelId, sync::PeerInterest>>,
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
+    /// When this node last started a sync round with each peer.
+    own_rounds: BTreeMap<PeerId, u64>,
+    /// Entries recently sent to each peer, by channel.
+    in_transit: BTreeMap<(PeerId, ChannelId), sync::InTransit>,
+    /// Peers whose earlier responses still wait in the driver's queue.
+    bulk_waiting: BTreeSet<PeerId>,
+    /// Summaries of each peer, with their sync version, whose responses
+    /// continue once the earlier ones have left.
+    pending_pages: BTreeMap<PeerId, Vec<(u8, airc_proto::Summary)>>,
     versions: versions::Observations,
     names: names::Names,
     /// The mailbox process's own key, independent of live connections.
@@ -212,6 +221,9 @@ pub struct Node {
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<OutboundDatagram>,
+    /// Class given to datagrams queued now; control unless a push or a
+    /// sync response sets it.
+    sending: crate::SendClass,
     outbound_permit: DatagramPermit,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
@@ -281,6 +293,10 @@ impl Node {
             subscriptions: BTreeMap::new(),
             peer_interest: BTreeMap::new(),
             sync_offsets: BTreeMap::new(),
+            own_rounds: BTreeMap::new(),
+            in_transit: BTreeMap::new(),
+            bulk_waiting: BTreeSet::new(),
+            pending_pages: BTreeMap::new(),
             versions: versions::Observations::default(),
             names: names::Names::default(),
             mailbox_key: None,
@@ -291,6 +307,7 @@ impl Node {
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),
+            sending: crate::SendClass::Control,
             outbound_permit: DatagramPermit::default(),
             stored: Vec::new(),
             stored_envelopes: Vec::new(),
@@ -1002,6 +1019,8 @@ pub struct OutboundDatagram {
     pub datagram: Datagram,
     /// Fingerprint that the sending connection must have proven.
     pub required_proof: Option<KeyFingerprint>,
+    /// What the datagram carries, which orders a peer's sends (ADR 0086).
+    pub class: crate::SendClass,
     permit: DatagramPermit,
 }
 

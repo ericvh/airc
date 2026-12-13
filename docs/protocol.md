@@ -811,8 +811,12 @@ byte comes first, followed by the canonical encoding.
   signature of the same bytes once, keeping the 256 bindings received
   most recently, and checks expiry, endpoint, and authorization each time.
   The peer sends the envelopes the sender lacks and may read and answers
-  with its own `Sync` unless `reply` is set. One exchange brings two peers
-  that know each other's identities up to date. First contact takes two.
+  with its own `Sync` unless `reply` is set, or unless it started a sync
+  round that carried a summary page to the sender in the past 2 s: its
+  rounds already ask for what it lacks
+  ([ADR 0086](adr/0086-paced-catch-up.md)). One exchange brings
+  two peers that know each other's identities up to date. First contact
+  takes two.
 - If an advertised head, or the ID at the end of an advertised bare range, differs from the envelope held at that position, the response prioritizes the conflicting envelope before backfill so that a shared prefix cannot delay fork evidence.
 - A newly stored envelope is forwarded at once to connected endpoints that may read it. A tagged envelope goes only to endpoints that requested its sub-channel.
 - What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. Of a channel closed by an applied cutover, an identity seated in the successor whose owner is entitled to the source's history is also sent the entries inside the boundary that its owner's keys open, and entries outside the boundary go to no one. This saves transfer and is not a confidentiality mechanism. [Source ciphertext for successor seats](succession.md#source-ciphertext-for-successor-seats)
@@ -846,6 +850,23 @@ byte comes first, followed by the canonical encoding.
   and the first pass keeps headers it may already hold from filling every
   response. The second pass skips, for a sync 9 peer, headers whose body
   this replica still wants, as the lookup by position does.
+- A response passes over entries sent to the same peer in the same
+  channel that may still be in transit, and fills with others
+  ([ADR 0086](adr/0086-paced-catch-up.md)). An entry is offered again
+  once the peer reports holding it, or once two of the peer's summaries
+  cover its position without reporting it; all of them are offered again
+  30 s after the oldest was sent. While 4,096 or more such entries are
+  remembered for a peer and channel, responses there carry no further
+  entries. The conflicting envelopes that prove a fork are never passed
+  over.
+- While the driver still holds earlier responses to a peer unsent, the
+  node answers that peer's summaries with conflicting envelopes only, and
+  those summaries do not count towards the loss of entries in transit.
+- When the driver reports that its responses to a peer have been sent,
+  the node answers again that peer's latest page of each channel that it
+  held back or answered with a full response, at most 16 per peer,
+  passing over entries in transit. A new summary of a channel replaces
+  the pages kept for it.
 
 ### Owner history control frames
 

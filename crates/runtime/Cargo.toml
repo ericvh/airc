@@ -18,7 +18,7 @@ airc-node.workspace = true
 airc-proto.workspace = true
 airc-state.workspace = true
 airc-store.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "signal", "macros"] }
+tokio = { workspace = true, features = ["rt", "time", "signal", "macros", "sync"] }
 tempfile = "3"
 tracing = "0.1"
 

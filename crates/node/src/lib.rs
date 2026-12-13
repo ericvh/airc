@@ -15,6 +15,7 @@ mod error;
 mod node;
 mod owner;
 mod quorum;
+mod send_queues;
 mod subchannel;
 #[cfg(test)]
 mod testing;
@@ -45,6 +46,7 @@ pub use node::{
 };
 pub use owner::{OwnerConflict, OwnerResolution, resolve_owner};
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
+pub use send_queues::{SendClass, SendQueues, Sending};
 pub use subchannel::{ChannelSettings, Subchannel, Subscription};
 
 /// Result alias for this crate.

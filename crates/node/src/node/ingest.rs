@@ -5,7 +5,17 @@ use airc_proto::{AclOp, Body, ChannelId, Envelope, MsgId, Peeked, Signed};
 
 use super::Node;
 use super::quota::QuotaAction;
-use crate::channel::{Channel, EntrySource, Incoming};
+use crate::channel::{Channel, EntrySource, Incoming, Outcome};
+
+/// What became of one envelope offered to the node, reported in the
+/// diagnostics of each received batch.
+pub(super) enum Arrived {
+    /// Passed over before the replica judged it, and why.
+    Skipped(&'static str),
+    /// Judged by the replica, with the entries it stored, including held
+    /// back ones it released.
+    Judged(&'static str, usize),
+}
 
 pub(super) enum Arrival<'a> {
     Network { from: &'a PeerId, now_ms: u64 },
@@ -14,7 +24,11 @@ pub(super) enum Arrival<'a> {
 }
 
 impl Node {
-    pub(super) fn on_envelope(&mut self, signed: Signed<Envelope>, arrival: Arrival<'_>) {
+    pub(super) fn on_envelope(
+        &mut self,
+        signed: Signed<Envelope>,
+        arrival: Arrival<'_>,
+    ) -> Arrived {
         let history_import = matches!(arrival, Arrival::HistoryImport);
         let (source, network) = match arrival {
             Arrival::Network { from, now_ms } => (EntrySource::Peer(now_ms), Some((from, now_ms))),
@@ -24,22 +38,26 @@ impl Node {
         // A copy of an entry held with its signature changes nothing: it is
         // recognised by its ID before the costly signature check.
         let Ok(peeked) = signed.peek(&self.registry) else {
-            return;
+            return Arrived::Skipped("malformed");
         };
-        if self.require_not_deleted(&peeked.value().channel).is_err()
-            || (network.is_some() && self.holds_signed(&peeked))
-            || (history_import
-                && self
-                    .channels
-                    .get(&peeked.value().channel)
-                    .is_some_and(|replica| {
-                        !replica.expects_archive_entry(&MsgId(peeked.id().clone()), peeked.value())
-                    }))
+        if self.require_not_deleted(&peeked.value().channel).is_err() {
+            return Arrived::Skipped("channel deleted");
+        }
+        if network.is_some() && self.holds_signed(&peeked) {
+            return Arrived::Skipped("already held");
+        }
+        if history_import
+            && self
+                .channels
+                .get(&peeked.value().channel)
+                .is_some_and(|replica| {
+                    !replica.expects_archive_entry(&MsgId(peeked.id().clone()), peeked.value())
+                })
         {
-            return;
+            return Arrived::Skipped("not in the archive");
         }
         let Ok(verified) = Envelope::open_peeked(peeked, &self.registry) else {
-            return;
+            return Arrived::Skipped("signature invalid");
         };
         let incoming = Incoming::opened(signed, verified, source);
         let verified = incoming.verified();
@@ -48,12 +66,12 @@ impl Node {
         }
         let channel = verified.envelope.channel.clone();
         if network.is_some() && !self.mailbox_tracks(&channel) {
-            return;
+            return Arrived::Skipped("channel not tracked");
         }
         if network.is_some() {
             if self.mailbox {
                 let Some(replica) = self.channels.get_mut(&channel) else {
-                    return;
+                    return Arrived::Skipped("channel not tracked");
                 };
                 if !matches!(verified.envelope.body, Body::Acl(_))
                     && !replica.allows_authenticated_mailbox(
@@ -62,12 +80,12 @@ impl Node {
                         self.mailbox_key.as_ref(),
                     )
                 {
-                    return;
+                    return Arrived::Skipped("mailbox not authorized");
                 }
             } else if let Some(sub) = &verified.envelope.sub
                 && !self.interested_in(&channel, sub)
             {
-                return;
+                return Arrived::Skipped("sub-channel not requested");
             }
         }
         // The owner whose allowance the envelope counts against. An entry
@@ -81,7 +99,7 @@ impl Node {
             let owner = member.owner.clone();
             let bytes = incoming.payload_len() as u64;
             if !self.admit(&channel, &owner, bytes, now_ms, QuotaAction::Check) {
-                return;
+                return Arrived::Skipped("over quota");
             }
             charge = Some((owner, bytes, now_ms));
         }
@@ -97,11 +115,11 @@ impl Node {
                 Some(mine) => (mine.clone(), author.clone()),
                 None if self.awaited_direct.contains(&channel) => {
                     let Some(parties) = direct_parties(&verified.envelope, &self.registry) else {
-                        return;
+                        return Arrived::Skipped("direct channel unknown");
                     };
                     parties
                 }
-                None => return,
+                None => return Arrived::Skipped("direct channel unknown"),
             };
             self.awaited_direct.remove(&channel);
             self.channels.insert(
@@ -157,6 +175,17 @@ impl Node {
         if network.is_some() && !ingested.accepted.is_empty() {
             self.absorb_history_around(&channel);
         }
+        let judged = match ingested.outcome {
+            Outcome::Accepted => "stored",
+            Outcome::Duplicate => "duplicate",
+            Outcome::Pending => "held back",
+            Outcome::Rejected(reject) => {
+                tracing::trace!(?reject, "envelope refused");
+                "refused"
+            }
+            Outcome::Fork => "fork",
+        };
+        Arrived::Judged(judged, ingested.accepted.len())
     }
 
     /// Whether a replica holds the entry `peeked` names, with a signature,

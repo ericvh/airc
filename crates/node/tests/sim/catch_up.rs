@@ -11,7 +11,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use airc_node::AttachmentUpload;
+use airc_node::{AttachmentUpload, SendQueues};
 use common::bench::setting;
 
 use super::mailbox::mailbox_with_registry;
@@ -21,12 +21,34 @@ use super::*;
 /// `SYNC_EVERY` ticks of 500 ms.
 const SYNC_INTERVAL_MS: u64 = 2_000;
 
+/// Bytes in flight to one peer and datagrams waiting for it, as the
+/// daemon's `PeerOutbox` allows them (ADR 0086).
+const BYTES_PER_PEER: usize = 64 * 1024;
+const QUEUED_BYTES_PER_PEER: usize = 8 * 1024 * 1024;
+const SEND_TIMEOUT_MS: u64 = 30_000;
+
+/// The connection a returning member has with its source.
+#[derive(Clone, Copy)]
+struct Link {
+    /// Bytes per second in each direction.
+    rate: u64,
+    latency_ms: u64,
+    window_ms: u64,
+    /// Whether sends go through per-peer queues. Without them every
+    /// datagram enters the link at once, as before ADR 0086.
+    queued: bool,
+    /// When a writer at the source sends a new message, if one does.
+    inject_ms: Option<u64>,
+}
+
 /// What the returning member could read when the connection ended.
 #[derive(Debug)]
 struct Window {
     /// Simulated milliseconds from route availability to the first recent
     /// message the member could read, if any.
     first_readable_ms: Option<u64>,
+    /// Milliseconds from the injected message to the member reading it.
+    live_readable_ms: Option<u64>,
     /// Recent fixture messages readable at the cutoff.
     readable: usize,
     /// Bytes delivered in each direction: to the member, from the member.
@@ -42,6 +64,8 @@ struct Window {
     stored: usize,
     /// Datagrams lost at the cutoff, still queued or in flight.
     lost: usize,
+    /// Datagrams the send queues dropped: replaced, over a bound, or expired.
+    dropped: u64,
 }
 
 /// A returning member, its source, and the fixture they share.
@@ -56,6 +80,8 @@ struct Fixture {
     attachments: Vec<(MsgId, usize)>,
     /// The member's node while it is away.
     away: Option<Node>,
+    /// A writer on the source's node, when the source is a member.
+    writer: Option<(PeerId, PublicKey)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -169,6 +195,7 @@ fn fixture(source: Source, old: usize, files: usize, file_bytes: usize, recent: 
         world.run();
     }
     world.settle();
+    let writer = (source == Source::Member).then(|| (a.clone(), alice.clone()));
     let source = match source {
         Source::Member => a.clone(),
         Source::Mailbox => m.clone(),
@@ -181,6 +208,7 @@ fn fixture(source: Source, old: usize, files: usize, file_bytes: usize, recent: 
         recent: ids,
         attachments,
         away: Some(away),
+        writer,
     }
 }
 
@@ -203,19 +231,42 @@ impl Fixture {
 
     /// Connects the member to the source alone for `window_ms` over a link
     /// of `rate` bytes per second with `latency_ms` one-way latency.
-    fn connect(&mut self, rate: u64, latency_ms: u64, window_ms: u64) -> Window {
+    fn connect(&mut self, link: Link) -> Window {
         let member = self.member.0.clone();
         let source = self.source.clone();
         if let Some(node) = self.away.take() {
             self.world.nodes.insert(member.clone(), node);
         }
         let start = self.world.now_ms;
-        let mut queue: BinaryHeap<Reverse<(u64, u64)>> = BinaryHeap::new();
-        let mut parked: BTreeMap<u64, Datagram> = BTreeMap::new();
+        // Events in time order: a datagram's arrival, or the end of its send.
+        let mut events: BinaryHeap<Reverse<(u64, u64)>> = BinaryHeap::new();
+        let mut arriving: BTreeMap<u64, Datagram> = BTreeMap::new();
+        // Sends that end at an event: sender, destination and size.
+        let mut sent: BTreeMap<u64, (PeerId, PeerId, usize)> = BTreeMap::new();
         let mut free_at: BTreeMap<PeerId, u64> = BTreeMap::new();
+        let mut queues: BTreeMap<PeerId, SendQueues<Datagram>> = [&member, &source]
+            .into_iter()
+            .map(|peer| {
+                let per_peer = if link.queued {
+                    BYTES_PER_PEER
+                } else {
+                    usize::MAX
+                };
+                let queued = if link.queued {
+                    QUEUED_BYTES_PER_PEER
+                } else {
+                    usize::MAX
+                };
+                (
+                    peer.clone(),
+                    SendQueues::new(per_peer, queued, SEND_TIMEOUT_MS),
+                )
+            })
+            .collect();
         let mut sequence = 0;
         let mut window = Window {
             first_readable_ms: None,
+            live_readable_ms: None,
             readable: 0,
             bytes_in: 0,
             bytes_out: 0,
@@ -224,71 +275,146 @@ impl Fixture {
             unique_in: 0,
             stored: 0,
             lost: 0,
+            dropped: 0,
         };
         let held = self.world.valid(&member, &self.channel).len();
         let mut delivered = BTreeSet::new();
         let mut next_sync = 0;
+        let mut live = None;
+        let mut injected = false;
         loop {
-            let next_delivery = queue.peek().map(|Reverse((at, _))| *at);
-            let sync_due = next_delivery.is_none_or(|at| next_sync <= at);
-            let at = if sync_due {
-                next_sync
+            let next_event = events.peek().map(|Reverse((at, _))| *at);
+            let inject_due = !injected && link.inject_ms.is_some_and(|ms| ms <= next_sync);
+            let timer = if inject_due {
+                link.inject_ms.unwrap()
             } else {
-                next_delivery.unwrap()
+                next_sync
             };
-            if at > window_ms {
+            let timer_due = next_event.is_none_or(|at| timer <= at);
+            let at = if timer_due {
+                timer
+            } else {
+                next_event.unwrap()
+            };
+            if at > link.window_ms {
                 break;
             }
             self.world.now_ms = start + at;
             let now = self.world.now_ms;
-            if sync_due {
+            if timer_due && inject_due {
+                injected = true;
+                if let Some((peer, me)) = self.writer.clone() {
+                    live = Some(self.world.say(&peer, &me, &self.channel, "live"));
+                }
+            } else if timer_due {
                 self.world.node(&member).sync(&source, now).unwrap();
                 self.world.node(&source).sync(&member, now).unwrap();
                 next_sync += SYNC_INTERVAL_MS;
             } else {
-                let Reverse((_, id)) = queue.pop().unwrap();
-                let datagram = parked.remove(&id).unwrap();
-                let to_member = datagram.to == member;
-                if to_member {
-                    window.bytes_in += datagram.bytes.len() as u64;
-                    window.datagrams_in += 1;
-                    if let Ok(Wire::Envelopes(batch)) = Wire::from_bytes(&datagram.bytes) {
-                        for signed in &batch {
-                            window.envelopes_in += 1;
-                            if delivered.insert(signed.payload().to_vec()) {
-                                window.unique_in += 1;
+                let Reverse((_, id)) = events.pop().unwrap();
+                if let Some((sender, destination, bytes)) = sent.remove(&id) {
+                    queues
+                        .get_mut(&sender)
+                        .unwrap()
+                        .completed(&destination, bytes);
+                } else {
+                    let datagram = arriving.remove(&id).unwrap();
+                    let to_member = datagram.to == member;
+                    if to_member {
+                        window.bytes_in += datagram.bytes.len() as u64;
+                        window.datagrams_in += 1;
+                        if let Ok(Wire::Envelopes(batch)) = Wire::from_bytes(&datagram.bytes) {
+                            for signed in &batch {
+                                window.envelopes_in += 1;
+                                if delivered.insert(signed.payload().to_vec()) {
+                                    window.unique_in += 1;
+                                }
                             }
                         }
+                    } else {
+                        window.bytes_out += datagram.bytes.len() as u64;
                     }
-                } else {
-                    window.bytes_out += datagram.bytes.len() as u64;
-                }
-                self.world.node(&datagram.to.clone()).handle(&datagram, now);
-                if to_member && window.first_readable_ms.is_none() && self.readable() > 0 {
-                    window.first_readable_ms = Some(at);
+                    let waiting = queues[&datagram.to].bulk_waiting(&datagram.from);
+                    let node = self.world.node(&datagram.to.clone());
+                    node.set_bulk_waiting(&datagram.from, waiting);
+                    node.handle(&datagram, now);
+                    if to_member && window.first_readable_ms.is_none() && self.readable() > 0 {
+                        window.first_readable_ms = Some(at);
+                    }
+                    if to_member
+                        && window.live_readable_ms.is_none()
+                        && live.as_ref().is_some_and(|id| self.can_read(id))
+                    {
+                        window.live_readable_ms = Some(at - link.inject_ms.unwrap());
+                    }
                 }
             }
-            // Only the two ends of the link are reachable.
+            // Only the two ends of the link are reachable. Each queues what
+            // its node produced, then sends what its queue allows.
             for peer in [&member, &source] {
-                for datagram in self.world.node(peer).take_outbox() {
-                    let other = if *peer == member { &source } else { &member };
-                    if datagram.to != *other {
-                        continue;
-                    }
+                let other = if *peer == member { &source } else { &member };
+                let produced: Vec<_> = self
+                    .world
+                    .node(peer)
+                    .take_outbound()
+                    .into_iter()
+                    .filter(|outbound| outbound.datagram.to == *other)
+                    .map(|outbound| {
+                        let bytes = outbound.datagram.bytes.len();
+                        (other.clone(), outbound.class, bytes, outbound.datagram)
+                    })
+                    .collect();
+                let queue = queues.get_mut(peer).unwrap();
+                queue.push(produced, at);
+                // A driver continues responses once earlier ones have left.
+                let mut produced = Vec::new();
+                for drained in queue.take_drained() {
+                    let node = self.world.node(peer);
+                    node.responses_sent(&drained, now);
+                    produced.extend(node.take_outbound().into_iter().filter_map(|outbound| {
+                        (outbound.datagram.to == *other).then(|| {
+                            let bytes = outbound.datagram.bytes.len();
+                            (other.clone(), outbound.class, bytes, outbound.datagram)
+                        })
+                    }));
+                }
+                queue.push(produced, at);
+                while let Some(next) = queue.next(at) {
+                    let datagram = next.packet;
                     let busy = free_at.entry(peer.clone()).or_insert(0);
-                    let sent = (*busy).max(at) + datagram.bytes.len() as u64 * 1_000 / rate;
-                    *busy = sent;
+                    let done = (*busy).max(at) + datagram.bytes.len() as u64 * 1_000 / link.rate;
+                    *busy = done;
                     sequence += 1;
-                    queue.push(Reverse((sent + latency_ms, sequence)));
-                    parked.insert(sequence, datagram);
+                    sent.insert(sequence, (peer.clone(), other.clone(), next.bytes));
+                    events.push(Reverse((done, sequence)));
+                    sequence += 1;
+                    events.push(Reverse((done + link.latency_ms, sequence)));
+                    arriving.insert(sequence, datagram);
                 }
             }
         }
-        window.lost = parked.len();
+        // The connection ends: nothing waits for it any longer.
+        self.world.node(&member).set_bulk_waiting(&source, false);
+        self.world.node(&source).set_bulk_waiting(&member, false);
+        window.lost = arriving.len() + queues.values().map(SendQueues::waiting).sum::<usize>();
+        window.dropped = queues.values().map(SendQueues::dropped).sum();
         window.readable = self.readable();
         window.stored = self.world.valid(&member, &self.channel).len() - held;
-        self.world.now_ms = start + window_ms;
+        self.world.now_ms = start + link.window_ms;
         window
+    }
+
+    /// Whether the member can read message `id`.
+    fn can_read(&mut self, id: &MsgId) -> bool {
+        let (peer, me) = &self.member;
+        self.world
+            .nodes
+            .get_mut(peer)
+            .unwrap()
+            .read(me, &self.channel, 0, usize::MAX)
+            .unwrap_or_default()
+            .iter()
+            .any(|item| item.id == *id && matches!(item.body, Body::Chat { .. }))
     }
 
     /// Reconnects without a byte budget until the member holds every valid
@@ -311,7 +437,10 @@ impl Fixture {
             })
             .collect();
         let source = self.source.clone();
+        // Rounds 2 s apart, as the daemon's, so that quotas refill.
+        self.world.round_ms = 2_000;
         let rounds = self.world.catch_up(&source, &member, &self.channel);
+        self.world.round_ms = 0;
         let items = self
             .world
             .node(&member)
@@ -345,19 +474,29 @@ fn benchmark_catch_up_in_a_short_connection() {
     let rate = setting("AIRC_CATCH_UP_RATE", 128 * 1024);
     let latency = setting("AIRC_CATCH_UP_LATENCY_MS", 40);
     let window_ms = setting("AIRC_CATCH_UP_WINDOW_MS", 30_000);
+    let inject_ms = setting("AIRC_CATCH_UP_INJECT_MS", 5_000);
+    let queued = setting("AIRC_CATCH_UP_QUEUES", 1) != 0;
+    let link = Link {
+        rate,
+        latency_ms: latency,
+        window_ms,
+        queued,
+        inject_ms: Some(inject_ms),
+    };
     for source in [Source::Member, Source::Mailbox] {
         let mut fixture = fixture(source, old, files, file_bytes, recent);
-        let window = fixture.connect(rate, latency, window_ms);
+        let window = fixture.connect(link);
         let rounds = fixture.converge();
-        let first = window
-            .first_readable_ms
-            .map_or_else(|| "none".to_owned(), |ms| ms.to_string());
+        let shown = |ms: Option<u64>| ms.map_or_else(|| "none".to_owned(), |ms| ms.to_string());
         println!(
-            "catch_up source={} old={old} files={files} file_bytes={file_bytes} recent={recent} \
-             rate={rate} latency_ms={latency} window_ms={window_ms} first_readable_ms={first} \
-             readable={}/{recent} stored={} envelopes_in={} unique_in={} bytes_in={} \
-             bytes_out={} datagrams_in={} lost={} converge_rounds={rounds}",
+            "catch_up source={} queues={queued} old={old} files={files} file_bytes={file_bytes} \
+             recent={recent} rate={rate} latency_ms={latency} window_ms={window_ms} \
+             first_readable_ms={} live_readable_ms={} readable={}/{recent} stored={} \
+             envelopes_in={} unique_in={} bytes_in={} bytes_out={} datagrams_in={} lost={} \
+             dropped={} converge_rounds={rounds}",
             source.name(),
+            shown(window.first_readable_ms),
+            shown(window.live_readable_ms),
             window.readable,
             window.stored,
             window.envelopes_in,
@@ -366,6 +505,7 @@ fn benchmark_catch_up_in_a_short_connection() {
             window.bytes_out,
             window.datagrams_in,
             window.lost,
+            window.dropped,
         );
     }
 }

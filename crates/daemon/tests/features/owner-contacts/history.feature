@@ -80,7 +80,7 @@ Feature: Startup and exchange of owner contact history
       Then the watcher returns only the ordinary peer's endpoint
       When the watcher adds the contact as an ordinary peer
       And the contact sends a channel sync request to the watcher
-      Then the contact receives a channel sync reply from the watcher
+      Then the contact receives channel sync from the watcher
       And the watcher has observed channel sync from the contact
       When the watcher stops
       And the provider stops

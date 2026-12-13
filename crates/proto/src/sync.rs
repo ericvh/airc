@@ -128,7 +128,7 @@ pub struct BareLog {
 }
 
 /// Inclusive upper bound and exclusive lower bound for a sync page.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Default, Serialize, Deserialize)]
 pub struct LogWindow {
     /// Last position belonging to the preceding page, if any.
     pub after: Option<(PublicKey, u64)>,

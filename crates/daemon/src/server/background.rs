@@ -98,8 +98,15 @@ impl Shared {
     /// verification included and whether it accepts the input or not, is
     /// charged to the sending endpoint's work allowance (ADR 0038).
     pub(super) fn receive(&self, datagram: &Datagram, peer_key: Option<PublicKey>) {
+        // Read before the core lock: the outbox is never locked inside it.
+        let waiting = self
+            .outbox
+            .lock()
+            .expect("outbox")
+            .bulk_waiting(&datagram.from);
         let mut core = self.core();
         let started = Instant::now();
+        core.node.set_bulk_waiting(&datagram.from, waiting);
         let first = core.node.pending_records().len();
         let revision = revisions(&core.node);
         if self.owner_only(&core, &datagram.from) {

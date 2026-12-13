@@ -62,7 +62,7 @@ A wait also reads back the ordinary message before it checks the pending request
 | When | `an unrelated peer requests the watcher's discovery addresses` | [Owner contact sockets](../owner_contacts/behaviour.rs) |
 | When | `the contact sends a channel sync request to the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs) |
 | Then | `the next two datagrams to the contact are owner history requests` | [Owner contact sockets](../owner_contacts/behaviour.rs) |
-| Then | `the contact receives a channel sync reply from the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs) |
+| Then | `the contact receives channel sync from the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs) |
 | Then | `^the watcher has observed (no )?channel sync from the contact$` | [Owner contact sockets](../owner_contacts/behaviour.rs) |
 | When | `^the watcher adds the (provider\|contact) as an ordinary peer$` | [Owner contact sockets](../owner_contacts/behaviour.rs) |
 | Then | `^the watcher returns (no discovery addresses\|only the ordinary peer's endpoint)$` | [Owner contact sockets](../owner_contacts/behaviour.rs) |

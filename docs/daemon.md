@@ -614,7 +614,21 @@ round. Pending joins, key recovery, signing holds, active leases and
 approaching vote or helper deadlines keep the faster cadence. Journal
 writes still precede transmission. See [Idle measurements](#idle-measurements).
 
+The daemon and the mailbox queue outgoing datagrams per peer
+([ADR 0086](adr/0086-paced-catch-up.md)). Peers take turns. Each has at
+most 64 KiB in flight, or one larger datagram, and at most 8 MiB
+waiting; the mailbox also keeps at most 64 sends in flight in all. A
+peer's control frames go first, then entries pushed as they are stored,
+then sync responses. Over the bound, the oldest response datagrams are
+dropped first. A datagram that waits 30 s is dropped, and the sync
+exchange repairs what is lost. While responses to a peer wait, the node
+answers that peer's summaries with fork evidence only. When a peer's queue
+drains, the node answers again the pages it held back or answered with a
+full response, so catch-up continues without waiting for the next round.
+
 `$AIRC_LOG` sets which diagnostics `daemon run` and `mailbox run` write to stderr. It holds comma-separated directives, each a level (`off`, `error`, `warn`, `info`, `debug`, `trace`) or `TARGET=LEVEL`, where `TARGET` is a module path prefix such as `iroh` or `airc_net`. `iroh=warn,airc_net=debug` logs `airc_net` at `debug` and `iroh` at `warn`. Targets that no directive names log at the bare level, else at `warn`. Unset or empty means `warn`. Any other value gives one warning on stderr and `warn`.
+
+`airc_node=debug` logs the sync schedule's decisions: rounds started, each summary page answered and why it carried what it did, counter-summaries sent or skipped, pages continued after a queue drained, and what ingest did with each envelope of a received batch, such as stored, already held or over quota. `airc_runtime=debug` adds datagrams dropped from the per-peer send queues and peers whose responses drained. Peers and channels appear as the first four bytes of their IDs. See [ADR 0086](adr/0086-paced-catch-up.md#diagnostics).
 
 On Windows the API uses a randomly named local pipe recorded in
 `daemon.pipe` while the daemon runs. A file lock on `daemon.lock` grants

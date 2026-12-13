@@ -197,7 +197,9 @@ impl Node {
         let envelopes = self.stored_envelopes.len();
         let (outbox, kept) = (self.outbox.len(), self.stored.len());
         match stored {
-            Stored::Envelope(signed) => self.on_envelope(signed, Arrival::Journal(None)),
+            Stored::Envelope(signed) => {
+                self.on_envelope(signed, Arrival::Journal(None));
+            }
             Stored::TimedEnvelope { signed, arrived_ms } => {
                 self.on_envelope(signed, Arrival::Journal(Some(arrived_ms)));
             }

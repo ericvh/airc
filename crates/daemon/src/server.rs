@@ -13,7 +13,7 @@ use airc_proto::{Body, ChannelId, Content, IdemKey, Mention, MentionTarget, Part
 use serde_json::Value;
 use tokio::sync::{Notify, Semaphore, mpsc, watch};
 
-use crate::driver::{self, Outbox};
+use crate::driver::{self, PeerOutbox};
 
 use crate::api::{self, Request};
 use crate::identity::Identity;
@@ -394,8 +394,8 @@ struct Inner {
     address_watches: Mutex<waiting::Watches<PublicKey>>,
     inbox_watches: Mutex<waiting::Watches<PublicKey>>,
     inbox_revisions: std::hash::RandomState,
-    /// Datagrams on their way out. The daemon starts every send at once.
-    outbox: Mutex<Outbox<OutboundDatagram>>,
+    /// Datagrams on their way out, queued per peer (ADR 0086).
+    outbox: Mutex<PeerOutbox>,
     inspection: Arc<inspection::Inspection>,
     stop: Notify,
     /// The requests in progress that do not wait for an entry, which a
@@ -757,24 +757,57 @@ impl Shared {
         self.outbox
             .lock()
             .expect("outbox")
-            .send(outbox, |outbound| {
-                let attempt = self
-                    .inspection
-                    .sending(&outbound.datagram.to, &outbound.datagram.bytes);
-                let shared = Arc::clone(self);
-                async move {
-                    let sent = shared
-                        .transport
-                        .send_datagram(
-                            &outbound.datagram,
-                            outbound.required_proof,
-                            outbound.permit(),
-                        )
-                        .await;
-                    attempt.finish(sent.is_ok() && outbound.permit().is_valid());
-                }
-            });
+            .send(outbox, |outbound| self.sending(outbound));
         true
+    }
+
+    /// Starts the sends that waited for a peer's earlier sends to end.
+    fn pump_outbox(self: &Arc<Self>) {
+        self.outbox
+            .lock()
+            .expect("outbox")
+            .pump(|outbound| self.sending(outbound));
+    }
+
+    fn outbox_busy(&self) -> bool {
+        self.outbox.lock().expect("outbox").is_busy()
+    }
+
+    /// Tells the node which peers' responses have all left the outbox, so
+    /// it continues them. True if any had.
+    fn continue_responses(&self) -> bool {
+        let drained = self.outbox.lock().expect("outbox").take_drained();
+        if drained.is_empty() {
+            return false;
+        }
+        let mut core = self.core();
+        let at = now();
+        for peer in &drained {
+            core.node.responses_sent(peer, at);
+        }
+        true
+    }
+
+    /// The send of one queued datagram, recorded for activity inspection.
+    fn sending(
+        self: &Arc<Self>,
+        outbound: OutboundDatagram,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let attempt = self
+            .inspection
+            .sending(&outbound.datagram.to, &outbound.datagram.bytes);
+        let shared = Arc::clone(self);
+        async move {
+            let sent = shared
+                .transport
+                .send_datagram(
+                    &outbound.datagram,
+                    outbound.required_proof,
+                    outbound.permit(),
+                )
+                .await;
+            attempt.finish(sent.is_ok() && outbound.permit().is_valid());
+        }
     }
 
     fn fail_journal(&self, core: &mut Core) {
@@ -940,7 +973,7 @@ pub async fn run_with_browser(
             address_watches: Mutex::new(waiting::Watches::default()),
             inbox_watches: Mutex::new(waiting::Watches::default()),
             inbox_revisions: std::hash::RandomState::new(),
-            outbox: Mutex::new(Outbox::new(usize::MAX)),
+            outbox: Mutex::new(PeerOutbox::new(usize::MAX, driver::BYTES_PER_PEER)),
             inspection: Arc::new(inspection::Inspection::new()),
             stop: Notify::new(),
             requests: watch::Sender::new(Requests::default()),
@@ -990,9 +1023,16 @@ pub async fn run_with_browser(
     let mut draining: Option<(tokio::time::Instant, api::RestartNeeded)> = None;
     let mut ended = Ended::Stopped;
     tokio::pin!(shutdown);
+    let completions = shared.outbox.lock().expect("outbox").completions();
     loop {
         let mut sweep_helpers = false;
         tokio::select! {
+            () = completions.notified(), if shared.outbox_busy() => {
+                shared.pump_outbox();
+                if !shared.continue_responses() {
+                    continue;
+                }
+            }
             datagram = shared.transport.recv_with_peer_key() => match datagram {
                 Some((datagram, peer_key)) => {
                     shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;

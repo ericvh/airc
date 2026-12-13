@@ -219,6 +219,9 @@ The documents that state the rules are linked from each section.
 | Change counter | The daemon's count of changes clients read, which they long-poll | `changes` |
 | Sync message | One datagram of the sync exchange between nodes, versioned by the wire version | `Wire`, `WIRE_VERSION` |
 | Sync response | The envelopes a node sends for one page of a peer's summary: membership and key operations first when more than one response is missing, then the newest and the oldest missing entries | `Channel::missing_for`, `MAX_SYNC_RESPONSE` |
+| Send class, send queue | What an outgoing datagram carries (control, live push, or bulk sync response), and the per-peer queue a driver sends from in that order within a byte limit in flight (ADR 0086) | `SendClass`, `SendQueues`, `Sending`, `PeerOutbox`, `BYTES_PER_PEER` |
+| Entries in transit, waiting responses, continuation | Entries recently sent to a peer that later responses pass over; the driver's report that earlier responses to a peer are not yet sent; and answering a peer's kept pages again once they are (ADR 0086) | `InTransit`, `Pacing`, `Node::set_bulk_waiting`, `Node::responses_sent` |
+| Fork witness | A held entry sent where a peer's summary reports a different head at that position, which proves a fork once the peer compares the two | `Response::witnesses` |
 | Version notice, suite notice | A recent incompatible sync or envelope version seen from a known endpoint; and a certified migration a peer offered whose successor suite this build lacks. Both tell the user to update | `version_notices`, `PeerVersion`; `suite_notices`, `SuiteNotice`, `UnsupportedSuccessor` |
 | Local API | JSON lines between the daemon and its clients, over the daemon's local socket or named pipe | `airc-api` |
 | Operation | One kind of local API request, named by its `op` value, with one result type | `Operation`, `Request::operation`, `RESULTS` |

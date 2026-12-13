@@ -25,6 +25,26 @@ pub const MAX_DATAGRAM_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PeerId(pub Vec<u8>);
 
+impl PeerId {
+    /// The first four bytes in hexadecimal, enough to tell the peers of a
+    /// diagnostic log apart.
+    pub fn short(&self) -> impl fmt::Display + '_ {
+        Short(&self.0)
+    }
+}
+
+/// The first four bytes of an identifier in hexadecimal.
+struct Short<'a>(&'a [u8]);
+
+impl fmt::Display for Short<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.0.iter().take(4) {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
 impl fmt::Debug for PeerId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "PeerId(")?;

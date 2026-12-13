@@ -545,6 +545,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(proofs(&mut node), [Some(fingerprint)]);
+        // The entries just sent would be passed over in a repeated answer.
+        node.in_transit.clear();
         node.peers.entry(peer).or_default().insert(member, 10);
         assert_eq!(proofs(&mut node), [None]);
     }

@@ -288,3 +288,88 @@ fn history_includes(s: &mut Scenario, actor: String, #[step] step: &cucumber::gh
         assert!(chats.contains(text), "{actor} cannot read {text:?}");
     }
 }
+
+#[when(regex = r"^(\w+) sends a summary to (\w+)( and the answer is lost)?$")]
+fn summary_exchange(s: &mut Scenario, asker: String, answerer: String, lost: String) {
+    let c = s.channel();
+    let now = c.world.now_ms;
+    let (a, b) = (
+        c.participants[&asker].0.clone(),
+        c.participants[&answerer].0.clone(),
+    );
+    // Only this exchange is delivered, not frames queued before it.
+    c.world.node(&a).take_outbox();
+    c.world.node(&b).take_outbox();
+    c.world.node(&a).sync(&b, now).unwrap();
+    for datagram in c.world.node(&a).take_outbox() {
+        if datagram.to == b {
+            c.world.node(&b).handle(&datagram, now);
+        }
+    }
+    let answer: Vec<_> = c
+        .world
+        .node(&b)
+        .take_outbox()
+        .into_iter()
+        .filter(|datagram| datagram.to == a)
+        .collect();
+    let frames = answer
+        .iter()
+        .filter_map(|datagram| Wire::from_bytes(&datagram.bytes).ok())
+        .collect();
+    if lost.is_empty() {
+        let mut pending = answer;
+        for _ in 0..8 {
+            let mut next = Vec::new();
+            for datagram in pending {
+                let to = datagram.to.clone();
+                let other = if to == a { b.clone() } else { a.clone() };
+                c.world.node(&to).handle(&datagram, now);
+                next.extend(
+                    c.world
+                        .node(&to)
+                        .take_outbox()
+                        .into_iter()
+                        .filter(|datagram| datagram.to == other),
+                );
+            }
+            pending = next;
+        }
+    }
+    s.last_answer = frames;
+}
+
+#[then(
+    regex = r"^the answer carries (no envelopes|envelopes|no summary of its own|a summary of its own)$"
+)]
+fn answer_carries(s: &mut Scenario, content: String) {
+    let envelopes = s
+        .last_answer
+        .iter()
+        .any(|wire| matches!(wire, Wire::Envelopes(batch) if !batch.is_empty()));
+    let summary = s
+        .last_answer
+        .iter()
+        .any(|wire| matches!(wire, Wire::Sync { summaries, .. } if !summaries.is_empty()));
+    match content.as_str() {
+        "no envelopes" => assert!(!envelopes, "the answer carries envelopes"),
+        "envelopes" => assert!(envelopes, "the answer carries no envelopes"),
+        "a summary of its own" => assert!(summary, "the answer carries no summary of its own"),
+        _ => assert!(!summary, "the answer carries a summary of its own"),
+    }
+}
+
+#[when(regex = r"^(\d+) minutes pass$")]
+fn minutes_pass(s: &mut Scenario, minutes: u64) {
+    let world = &mut s.channel().world;
+    let now = world.now_ms + minutes * 60_000;
+    world.advance_to(now);
+}
+
+#[when(regex = r"^(\w+)'s earlier responses to (\w+) (are still waiting|have been sent)$")]
+fn responses_waiting(s: &mut Scenario, sender: String, receiver: String, state: String) {
+    let c = s.channel();
+    let peer = c.participants[&receiver].0.clone();
+    let node = c.world.node(&c.participants[&sender].0.clone());
+    node.set_bulk_waiting(&peer, state == "are still waiting");
+}

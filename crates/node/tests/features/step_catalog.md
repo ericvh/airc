@@ -198,6 +198,14 @@ remains a separate step.
 |---|---|---|
 | When | `^(\w+) (receives\|replays) only "([^"]+)" from (\w+)( without optional causal parents)?$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
 | When | `^(\w+) receives a different signed entry at the position of "([^"]+)" from (\w+)$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
+| When | `^(\w+) sends a summary to (\w+)( and the answer is lost)?$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(\w+)'s earlier responses to (\w+) (are still waiting\|have been sent)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(\d+) minutes pass$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^the answer carries (no envelopes\|envelopes\|no summary of its own\|a summary of its own)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+
+The summary steps exchange one sync round between two participants and
+keep the answer for the `the answer carries` steps. See
+[sync pacing](sim/sync/pacing.feature).
 
 ## Send and read chat in channels or direct conversations
 

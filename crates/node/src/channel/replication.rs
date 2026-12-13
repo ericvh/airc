@@ -478,6 +478,10 @@ impl Channel {
     /// whole held log is included, so that the peer finds the lowest
     /// position at which the logs diverge. At a
     /// position `theirs` reports bare, only an entry with its body is sent.
+    ///
+    /// `pacing` decides which entries other than fork witnesses are sent
+    /// (ADR 0086). Witnesses are returned apart, are never passed over and
+    /// are not recorded as in transit, so that fork evidence does not wait.
     pub fn missing_for(
         &mut self,
         theirs: &Summary,
@@ -485,7 +489,8 @@ impl Channel {
         readers: &BTreeSet<PublicKey>,
         seat: Option<&BTreeSet<MsgId>>,
         mailbox: MailboxAccess,
-    ) -> Vec<(Signed<Envelope>, Option<KeyFingerprint>)> {
+        mut pacing: Pacing<'_>,
+    ) -> Response {
         let floor = self
             .retention_floor(theirs.retain_since_ms)
             .max(theirs.retain_from_ms);
@@ -495,7 +500,7 @@ impl Channel {
         // round.
         let peer = self.peer_logs(theirs, sync >= BARE_WIRE_VERSION);
         if peer.disputed.is_empty() && !self.holds_more_than(&peer) {
-            return Vec::new();
+            return Response::default();
         }
         let wanted = |this: &Self, id: &MsgId| {
             let entry = &this.entries[id];
@@ -513,9 +518,17 @@ impl Channel {
                     .get(&envelope.author)
                     .is_some_and(|f| envelope.seq >= f.seq))
         };
-        let mut missing = Vec::new();
+        let mut response = Response::default();
         // Adds `id` when it is wanted and allowed; true once a batch is full.
         let take = |this: &mut Self, id: &MsgId| {
+            let witness = peer.disputed.values().any(|head| head == id);
+            if !witness {
+                match &pacing {
+                    Pacing::WitnessesOnly => return true,
+                    Pacing::InTransit(sent) if sent.contains(id) => return false,
+                    _ => {}
+                }
+            }
             if !wanted(this, id) {
                 return false;
             }
@@ -537,12 +550,19 @@ impl Channel {
             if let Some(proof) = proof
                 && let Some(signed) = this.archive_transfer(id)
             {
-                missing.push((signed, proof));
+                if witness {
+                    response.witnesses.push((signed, proof));
+                } else {
+                    response.entries.push((signed, proof));
+                    if let Pacing::InTransit(sent) = &mut pacing {
+                        sent.insert(id.clone());
+                    }
+                }
             }
-            missing.len() >= BATCH
+            response.len() >= BATCH
         };
         self.offer_lacking(&peer, take);
-        missing
+        response
     }
 
     /// Passes `take` the held heads of `peer`'s disputed authors, then the
@@ -825,6 +845,34 @@ fn insert_position(ranges: &mut Vec<(u64, u64)>, position: u64) -> bool {
 pub const MAX_SYNC_RESPONSE: usize = 256;
 const BATCH: usize = MAX_SYNC_RESPONSE;
 
+/// Which entries a sync response may carry besides fork witnesses
+/// (ADR 0086).
+pub enum Pacing<'a> {
+    /// Every lacking entry, as in a first answer to a peer.
+    Unpaced,
+    /// Lacking entries not named in the set; those sent are added to it.
+    InTransit(&'a mut BTreeSet<MsgId>),
+    /// Fork witnesses only, while earlier responses to the peer still wait.
+    WitnessesOnly,
+}
+
+/// The envelopes of one sync response, each with the proof a mailbox
+/// recipient needs.
+#[derive(Default)]
+pub struct Response {
+    /// Held heads of authors whose head the peer reports differently.
+    pub witnesses: Vec<(Signed<Envelope>, Option<KeyFingerprint>)>,
+    /// Other entries the peer lacks, in the order of ADR 0084.
+    pub entries: Vec<(Signed<Envelope>, Option<KeyFingerprint>)>,
+}
+
+impl Response {
+    /// Envelopes in the response.
+    pub fn len(&self) -> usize {
+        self.witnesses.len() + self.entries.len()
+    }
+}
+
 /// Most entries a response takes from the newest end of the log when more
 /// than a response is missing.
 const RECENT_SHARE: usize = BATCH / 2;
@@ -1020,9 +1068,10 @@ mod tests {
                         &readers,
                         None,
                         MailboxAccess::Active,
+                        Pacing::Unpaced,
                     );
                     assert_eq!(batch.len(), 1);
-                    assert_eq!(batch[0].0.payload(), expected.payload());
+                    assert_eq!(batch.entries[0].0.payload(), expected.payload());
                 }
                 eprintln!("gap {gap}, time per sync {:?}", start.elapsed() / 1000);
             }
