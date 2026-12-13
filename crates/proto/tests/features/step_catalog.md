@@ -146,3 +146,10 @@ with a link to the Rust binding for each runner.
 | Then | `a changed channel, author, position or recipient prevents opening the wrap` | [Protocol](../behaviour/sealing.rs) |
 | Then | `changing the first or last encapsulation byte prevents opening the wrap` | [Protocol](../behaviour/sealing.rs) |
 | Then | `a signed epoch update with the most wraps fits and survives wire encoding` | [Protocol](../behaviour/sealing.rs) |
+| Given | `^a run of (\d+) chats signed with the (classic\|hybrid) suite$` | [Protocol](../behaviour/runs.rs) |
+| Then | `each entry of the run opens alone with the ID its sealing gave` | [Protocol](../behaviour/runs.rs) |
+| When | `^the recipient opens the third entry with (the proof of the second entry\|its run's first position moved by one\|its run's count changed\|a hash of its path changed\|a changed run signature\|the proof of another run of the author)$` | [Protocol](../behaviour/runs.rs) |
+| Then | `opening the run entry fails` | [Protocol](../behaviour/runs.rs) |
+| Given | `^the author prepares (no entries\|two chats of version 21\|chats at positions 0 and 2\|more chats than a run holds)$` | [Protocol](../behaviour/runs.rs) |
+| When | `the author seals them as a run` | [Protocol](../behaviour/runs.rs) |
+| Then | `^the protocol refuses the run: "([^"]+)"$` | [Protocol](../behaviour/runs.rs) |

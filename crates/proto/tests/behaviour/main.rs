@@ -13,6 +13,7 @@ mod introduction;
 mod lifecycle;
 mod lifecycle_proof;
 mod revisions;
+mod runs;
 mod sealing;
 mod signing;
 #[path = "../support/mod.rs"]
@@ -30,6 +31,7 @@ struct Protocol {
     sealing: Option<airc_crypto::SuiteId>,
     wrap: Option<Box<sealing::Wrapped>>,
     revisions: Option<Box<revisions::Setup>>,
+    runs: Option<runs::Case>,
     introduction: Option<Box<introduction::Case>>,
     digest: Option<airc_crypto::Digest>,
     lifecycle: Option<lifecycle::Case>,

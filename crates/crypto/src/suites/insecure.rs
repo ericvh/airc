@@ -65,6 +65,10 @@ impl Suite for Insecure {
         fixed::<16>("public key", &public.bytes).map(drop)
     }
 
+    fn signature_len(&self) -> usize {
+        24
+    }
+
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature> {
         check_suite(Self::ID, secret.suite)?;
         let key: [u8; 16] = fixed("signing key", secret.expose())?;

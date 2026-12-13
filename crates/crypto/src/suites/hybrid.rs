@@ -120,6 +120,10 @@ impl Suite for Hybrid {
         ))
     }
 
+    fn signature_len(&self) -> usize {
+        super::composite::SIGNATURE_BYTES
+    }
+
     fn sign_as(
         &self,
         secret: &SecretKey,

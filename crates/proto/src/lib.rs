@@ -26,6 +26,7 @@ mod peer_auth;
 mod quorum;
 mod revision;
 mod rotation;
+mod run;
 mod signed;
 mod subchannel;
 mod sync;
@@ -46,7 +47,7 @@ pub use envelope::{
     DEMOTION_ENVELOPE_VERSION, DETACHABLE_ENVELOPE_VERSION, Envelope, FORGE_ENVELOPE_VERSION,
     FORWARD_VERSION, HISTORY_KEYS_ENVELOPE_VERSION, KEM_CONFIRMATION_VERSION,
     LEGACY_ENVELOPE_VERSION, MAX_ENVELOPE_VERSION, NAMED_RECIPIENTS_ENVELOPE_VERSION,
-    OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION, Verified,
+    OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION, RUN_ENVELOPE_VERSION, Verified,
 };
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
@@ -69,6 +70,7 @@ pub use quorum::{
 };
 pub use revision::{Reason, ReasonCode, Visibility, check_edit};
 pub use rotation::Rotation;
+pub use run::{RunProof, run_pays};
 pub use signed::{Opened, Peeked, Signable, Signed, signing_input};
 pub use subchannel::{
     ChannelChange, ForgeLink, ForgeProvider, SubChange, SubOp, valid_repository, validate_sub_name,

@@ -19,8 +19,10 @@ const P384_SCALAR_BYTES: usize = 48;
 const SECRET_BYTES: usize = ML_DSA_SEED_BYTES + P384_SCALAR_BYTES;
 const ML_DSA_KEY_BYTES: usize = 1952;
 const P384_POINT_BYTES: usize = 97;
-const ML_DSA_SIGNATURE_BYTES: usize = 3309;
+pub(super) const ML_DSA_SIGNATURE_BYTES: usize = 3309;
 const MAX_P384_SIGNATURE_BYTES: usize = 104;
+/// The longest composite signature: ML-DSA-65's and P-384's in DER.
+pub(super) const SIGNATURE_BYTES: usize = ML_DSA_SIGNATURE_BYTES + MAX_P384_SIGNATURE_BYTES;
 
 pub(super) fn generate_secret(entropy: &mut dyn Entropy) -> Result<Zeroizing<[u8; SECRET_BYTES]>> {
     let mut bytes = Zeroizing::new([0u8; SECRET_BYTES]);

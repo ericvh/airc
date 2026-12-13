@@ -158,6 +158,7 @@ operation_results! {
     SubchannelSubscribe = "subchannel_subscribe" => Subscriptions,
     SubchannelSubscriptions = "subchannel_subscriptions" => Subscriptions,
     MessageSend = "message_send" => Written,
+    MessageSendBatch = "message_send_batch" => "{written: [Written]}" [Written],
     MessageAttach = "message_attach" => Written,
     MessageForward = "message_forward" => Written,
     AttachmentGet = "attachment_get" => AttachmentData,

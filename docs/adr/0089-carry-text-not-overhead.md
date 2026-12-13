@@ -429,8 +429,8 @@ out the author key (`6b85b61e`) take the hybrid figure to 4.4 KB.
 | 5 | Summary bytes per hybrid author at most 120 | At most 120 | Yes |
 | 6 | A page of 1,000 hybrid messages at most 300 KB | 317 KB with default fields left out (`ab76aa1d`), from 395 KB | No |
 | 7 | A key update for 256 hybrid recipients at most 350 KB | 327 KB, from 840 KB (`3c398bb7`) | Yes |
-| 8 | Hybrid bytes per entry at most twice classic | 3.9 times | No |
-| 8 | Hybrid CPU per entry at most three times classic | 2.8 times | Yes |
+| 8 | Hybrid bytes per entry at most twice classic | 1.45 times with signed runs ([ADR 0090](0090-signed-runs.md#outcome)), from 3.9 | Yes |
+| 8 | Hybrid CPU per entry at most three times classic | 0.9 times with signed runs, from 2.8 | Yes |
 
 In the yardstick's terms: the hybrid receiver's footprint went from 199
 MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.

@@ -121,6 +121,17 @@ pub(super) struct QueuedPush {
     now_ms: u64,
 }
 
+/// The signature an envelope's verification checks: its run's, which one
+/// batch carries once, or its own.
+fn signature_to_verify(envelope: &Signed<Envelope>) -> airc_crypto::Signature {
+    if envelope.payload().first() == Some(&airc_proto::RUN_ENVELOPE_VERSION)
+        && let Ok(proof) = airc_proto::RunProof::decode(envelope.signature())
+    {
+        return proof.signature;
+    }
+    envelope.signature().clone()
+}
+
 fn envelope_batches(envelopes: Vec<WithProof<Signed<Envelope>>>) -> Vec<WithProof<Wire>> {
     let mut frames = Vec::new();
     let mut batch = Vec::new();
@@ -129,18 +140,36 @@ fn envelope_batches(envelopes: Vec<WithProof<Signed<Envelope>>>) -> Vec<WithProo
     const ITEM_OVERHEAD: usize = 16;
     let mut bytes = FRAME_OVERHEAD;
     let mut required_proof = None;
+    // At most [`limits::MAX_BATCH`] signatures to verify in a frame, a run's
+    // counted once, and at most [`limits::MAX_BATCH`] envelopes unless they
+    // belong to runs: only peers that read runs, which take sync 11
+    // batches, receive them (ADR 0090).
+    let mut signatures: Vec<airc_crypto::Signature> = Vec::new();
+    let mut singles = 0;
     for (envelope, proof) in envelopes {
         let size = envelope.payload().len() + envelope.signature().bytes.len() + ITEM_OVERHEAD;
+        let signature = signature_to_verify(&envelope);
+        let single = signature == *envelope.signature();
+        let new_signature = !signatures.contains(&signature);
         if !batch.is_empty()
             && (required_proof != proof
-                || batch.len() == limits::MAX_BATCH
+                || batch.len() == limits::MAX_BATCH_ENTRIES
+                || (single && singles + 1 > limits::MAX_BATCH)
+                || (new_signature && signatures.len() == limits::MAX_BATCH)
+                || (batch.len() >= limits::MAX_BATCH && (single || singles > 0))
                 || bytes + size > MAX_DATAGRAM_BYTES)
         {
             frames.push((Wire::Envelopes(std::mem::take(&mut batch)), required_proof));
             bytes = FRAME_OVERHEAD;
+            signatures.clear();
+            singles = 0;
         }
         required_proof = proof;
         bytes += size;
+        if !signatures.contains(&signature) {
+            signatures.push(signature);
+        }
+        singles += usize::from(single);
         batch.push(envelope);
     }
     if !batch.is_empty() {

@@ -23,7 +23,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 39;
+pub const VERSION: u32 = 40;
 
 const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
     key BLOB PRIMARY KEY,
@@ -436,6 +436,10 @@ fn step(
                 )
                 .map_err(sqlite)
         }
+        // 40: an entry's row can leave out its run's signature, which a row
+        // of its own holds once per run (ADR 0090). Rows of earlier
+        // versions keep their meaning and need no rewrite.
+        39 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

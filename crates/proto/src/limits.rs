@@ -24,10 +24,18 @@ pub const MAX_BLOB_BYTES: usize = 4 * 1024 * 1024;
 pub const BLOB_CHUNK_BYTES: usize = 32 * 1024;
 /// Maximum causal parents of one envelope.
 pub const MAX_PARENTS: usize = 16;
+
+/// Most entries one signature covers as a run (ADR 0090).
+pub const MAX_RUN_ENTRIES: usize = 64;
 /// Maximum ACL references of one envelope.
 pub const MAX_AUTH: usize = 8;
-/// Maximum envelopes in one sync message.
+/// Maximum envelopes in one sync message, and since sync 11 maximum
+/// signatures one batch holds to verify, a run's signature counted once:
+/// it bounds the work of one datagram (ADR 0038, ADR 0090).
 pub const MAX_BATCH: usize = 8;
+/// Maximum envelopes in one sync 11 batch: a run's entries travel
+/// together (ADR 0090).
+pub const MAX_BATCH_ENTRIES: usize = MAX_RUN_ENTRIES;
 /// Maximum recipients of one key update.
 pub const MAX_WRAPS: usize = 256;
 /// Maximum observers of a channel.

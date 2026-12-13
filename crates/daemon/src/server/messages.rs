@@ -95,6 +95,43 @@ impl Shared {
         )
     }
 
+    pub(super) async fn handle_message_send_batch(
+        self: &Arc<Self>,
+        api::op::MessageSendBatch {
+            channel: token,
+            messages,
+        }: api::op::MessageSendBatch,
+    ) -> Result<Value, api::Error> {
+        if messages.is_empty() || messages.len() > api::op::MAX_BATCH_MESSAGES {
+            return Err(api::Error::argument("messages"));
+        }
+        let id = channel(&token)?;
+        let messages = messages
+            .into_iter()
+            .map(|message| {
+                let content = content(message.text, &message.mentions)?;
+                let reply_to = optional_message(message.reply_to.as_deref())?;
+                Ok((
+                    Body::Chat { content, reply_to },
+                    Some(idem(message.idem.as_deref())?),
+                ))
+            })
+            .collect::<Result<Vec<_>, api::Error>>()?;
+        let ids = self
+            .core()
+            .node
+            .author_run(&self.me, &id, messages, now())
+            .map_err(super::node_error)?;
+        let written: Vec<_> = ids
+            .iter()
+            .map(|written| api::Written {
+                id: crate::text::message(written),
+                channel: crate::text::channel(&id),
+            })
+            .collect();
+        Ok(json!({ "written": written }))
+    }
+
     pub(super) async fn handle_message_pending(
         self: &Arc<Self>,
         api::op::MessagePending { channel: token }: api::op::MessagePending,

@@ -48,6 +48,7 @@ remains a separate step.
 | When | `^(.+) follows? the channel$` | [Relay](../iroh.rs) |
 | Then | `^the replicas for (.+) have no channels$` | [Relay](../iroh.rs) |
 | Given | `^(\w+) creates a channel(?: with a reply limit of (\d+))?$` | [Simulator](../sim/behaviour/gherkin.rs) |
+| Given | `^(\w+) creates a hybrid channel$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Given | `^(\w+) authorizes the mailbox$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Given, When | `^(\w+) creates a private channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Given | `^(\w+) creates a channel with (\w+ as a permanent observer\|\w+(?:, \w+)* and \w+ as permanent observers)$` | [Simulator](../sim/behaviour/gherkin/membership.rs) |
@@ -229,6 +230,9 @@ frames as the answer. See [forwarding](sim/sync/forwarding.feature).
 | Given, When | `^(\w+) sends "([^"]+)" in (channel\|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Given | `these participants send messages:` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Given, When | `^(\w+) sends these messages(?: to thread (\d+))?:$` | [Simulator](../sim/behaviour/gherkin.rs) |
+| Given, When | `^(\w+) sends these messages as one batch:$` | [Simulator](../sim/behaviour/gherkin.rs) |
+| Then | `^the messages of (\w+)'s batch share one run signature:$` | [Simulator](../sim/behaviour/gherkin.rs) |
+| Then | `^the messages of (\w+)'s batch are each signed alone:$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Then | `^(.+) reads? (no messages\|these messages(?: in order)?)(?: in ((?:sub-)?channel\|the direct channel)(?: "([^"]+)")?)?(?::(?: (.+))?)?$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | When | `^(\w+) tries to send "([^"]+)"(?: as a reply to "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Then | `^the node rejects the send request because (there is no usable key\|signing is on hold)$` | [Simulator](../sim/behaviour/gherkin.rs) |

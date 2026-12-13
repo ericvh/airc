@@ -344,6 +344,10 @@ pub enum Request {
     SubchannelSubscriptions(op::SubchannelSubscriptions),
     /// Posts a message. Result: [`Written`].
     MessageSend(op::MessageSend),
+    /// Posts messages in order in one request, each run of them signed
+    /// once (ADR 0090). Result: `{"written":[Written]}`, in the order of
+    /// the messages.
+    MessageSendBatch(op::MessageSendBatch),
     /// Lists this identity's chat entries that a closed channel holds
     /// outside its cutover's boundary: written before the writer learned
     /// the cutover, stored, and not valid. Their position is 0. Result:

@@ -32,7 +32,11 @@ enum EntryParts {
 
 impl Channel {
     fn new(creator: &str, terms: airc_node::ChannelTerms) -> Self {
-        let mut world = World::new(3507);
+        Self::new_in(World::new(3507), creator, terms)
+    }
+
+    /// A channel of `world`'s suite.
+    fn new_in(mut world: World, creator: &str, terms: airc_node::ChannelTerms) -> Self {
         let admin = world.add(creator);
         let id = world
             .node(&admin.0)
@@ -133,6 +137,34 @@ impl Channel {
         reply_to: Option<&str>,
     ) -> Result<MsgId, Error> {
         self.send_in(author, text, mention, reply_to, None, None)
+    }
+
+    /// Writes `texts` as one request, signed as runs (ADR 0090).
+    fn send_batch(&mut self, author: &str, texts: &[String]) -> Result<Vec<MsgId>, Error> {
+        let (peer, key) = self.participants[author].clone();
+        let mut messages = Vec::with_capacity(texts.len());
+        let mut now_ms = 0;
+        for text in texts {
+            assert!(
+                !self.messages.contains_key(text),
+                "duplicate message label {text:?}"
+            );
+            let (_, retry, now) = self.world.fresh_request(&peer);
+            now_ms = now;
+            let body = Body::Chat {
+                content: Content::text(text),
+                reply_to: None,
+            };
+            messages.push((body, Some(retry)));
+        }
+        let ids = self
+            .world
+            .node(&peer)
+            .author_run(&key, &self.id, messages, now_ms)?;
+        for (text, id) in texts.iter().zip(&ids) {
+            self.messages.insert(text.clone(), id.clone());
+        }
+        Ok(ids)
     }
 
     fn send_in(

@@ -121,6 +121,16 @@ fn create(s: &mut Scenario, admin: String, hops: String) {
     s.channel = Some(Channel::new(&admin, terms));
 }
 
+#[given(regex = r"^(\w+) creates a hybrid channel$")]
+fn create_hybrid(s: &mut Scenario, admin: String) {
+    assert!(s.channel.is_none(), "channel already created");
+    s.channel = Some(Channel::new_in(
+        World::hybrid(3507),
+        &admin,
+        airc_node::ChannelTerms::default(),
+    ));
+}
+
 fn member_role(role: &str) -> Role {
     match role {
         "reader" => Role::Reader,
@@ -492,6 +502,53 @@ fn send_messages(
             let mention = (mention != "No mention").then_some(mention.as_str());
             channel.send(&sender, text, mention, reply_to).unwrap();
         }
+    }
+}
+
+#[given(regex = r"^(\w+) sends these messages as one batch:$")]
+#[when(regex = r"^(\w+) sends these messages as one batch:$")]
+fn send_batch(s: &mut Scenario, sender: String, #[step] step: &cucumber::gherkin::Step) {
+    let texts: Vec<String> = rows(step, ["Message"]).map(|[text]| text.clone()).collect();
+    s.channel().send_batch(&sender, &texts).unwrap();
+}
+
+/// Each message's signature is a run proof, all of one run of them.
+#[then(regex = r"^the messages of (\w+)'s batch share one run signature:$")]
+fn one_run(s: &mut Scenario, author: String, #[step] step: &cucumber::gherkin::Step) {
+    let c = s.channel();
+    let peer = c.participants[&author].0.clone();
+    let texts: Vec<String> = rows(step, ["Message"]).map(|[text]| text.clone()).collect();
+    let proofs: Vec<airc_proto::RunProof> = texts
+        .iter()
+        .map(|text| {
+            let signed = c
+                .world
+                .node(&peer)
+                .export(&c.id, &c.messages[text])
+                .unwrap();
+            airc_proto::RunProof::decode(signed.signature()).unwrap()
+        })
+        .collect();
+    assert!(proofs.iter().all(|proof| {
+        proof.signature == proofs[0].signature
+            && proof.first == proofs[0].first
+            && proof.count as usize == texts.len()
+    }));
+}
+
+/// Each message is of an envelope version signed alone.
+#[then(regex = r"^the messages of (\w+)'s batch are each signed alone:$")]
+fn signed_alone(s: &mut Scenario, author: String, #[step] step: &cucumber::gherkin::Step) {
+    let c = s.channel();
+    let peer = c.participants[&author].0.clone();
+    for [text] in rows(step, ["Message"]) {
+        let signed = c
+            .world
+            .node(&peer)
+            .export(&c.id, &c.messages[text])
+            .unwrap();
+        let verified = Envelope::open(&signed, &c.world.registry).unwrap();
+        assert_ne!(verified.envelope.version, airc_proto::RUN_ENVELOPE_VERSION);
     }
 }
 

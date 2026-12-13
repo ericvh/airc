@@ -18,7 +18,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 |---|---|---|
 | 9 | Envelopes of version 21, and a header of version 21 without its body | Reads; writes to a peer that sends sync 9 or advertises it |
 | 10 | A summary reports bare positions, headers held without the body the replica still wants, with the ID at the end of each range. Not breaking: envelopes, entries, and channels are unchanged | Reads; writes to a peer that sends sync 10 or advertises it |
-| 11 | An envelope batch carries each author's key once, and each envelope's payload without it, and also leaves out each key update recipient's key that the batch holds more than once; the receiver puts the keys back, so payloads, IDs and signatures are unchanged. A batch whose keys would join to more than a datagram's 2 MiB is refused. A summary names each author by a 48-byte fingerprint of its suite and key instead of the key; window bounds keep their keys ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Not breaking | Writes |
+| 11 | An envelope batch carries each author's key once, and each envelope's payload without it, and also leaves out each key update recipient's key that the batch holds more than once; the receiver puts the keys back, so payloads, IDs and signatures are unchanged. A batch whose keys would join to more than a datagram's 2 MiB is refused. A summary names each author by a 48-byte fingerprint of its suite and key instead of the key; window bounds keep their keys ([ADR 0089](adr/0089-carry-text-not-overhead.md)). An envelope of version 23 travels with its run proof's position, count and path, and the batch carries each run's signature once ([ADR 0090](adr/0090-signed-runs.md)). Not breaking | Writes |
 
 A node writes to a peer the higher of the supported sync version that
 peer last sent and the one its [release advertisement](#version-notices)
@@ -50,6 +50,7 @@ checked against its signed version after decryption. (stateless)
 | 20 | `Subchannel` entries that set a forge or publish a channel guide: `SubOp::Channel` and `SubChange::Forge` | Yes |
 | 21 | `Chat`, `Reaction`, `BlobChunk`, `Edit`, `Retract`, `ModerationNotice`, and `Acl(ChannelPolicy)`. Every sealed body is detachable | Yes |
 | 22 | `Acl` operations of a group channel whose key update names each recipient by the SHA-384 fingerprint of its key (`airc/wrap-recipient/v1`), 48 bytes, which the membership the operation cites holds | Yes |
+| 23 | The bodies of 21, signed in a run: the signature is a `RunProof` | Yes, for messages one request writes where a run pays |
 
 Envelopes of versions 17 to 20 that carry `Chat`, `Reaction`, or
 `BlobChunk` stay readable and valid. This build writes those bodies in
@@ -75,6 +76,23 @@ envelope of version 22: a member on such a build cannot open an epoch
 that a version 22 update creates until it upgrades. This break for
 mixed channels was agreed with ADR 0089. Envelopes of earlier versions
 stay valid, and this build still reads key updates that carry keys.
+
+Protocol revision 24 adds envelope version 23, signed in runs
+([ADR 0090](adr/0090-signed-runs.md)). An author signs consecutive
+entries of its log in one channel, at most 64, once: a signature over the
+root of a Merkle tree of their IDs, built as RFC 9162 builds one, with
+leaves under `airc/run-leaf/v1` and inner nodes under `airc/run-node/v1`.
+The signature covers `(channel, author, first, count, root)` under
+`airc/run/v1`. An entry's signature field holds its `RunProof { first,
+count, path, signature }`; its ID covers its header, as version 21's
+does. Verification folds the path from the entry's leaf at position
+`seq - first` to the root and checks the signature, so each entry
+verifies alone; a receiver checks one run's signature once. (stateless)
+A node writes the messages one request writes as runs where that carries
+fewer bytes than signing each: where a signature is longer than an
+entry's share of it and its path. Hybrid and post-quantum signatures
+are; classic ones are not, and a classic batch signs each message. Builds
+before revision 24 refuse an envelope of version 23.
 
 An envelope of any other version does not verify.
 [Envelope validation](../crates/proto/src/envelope.rs)

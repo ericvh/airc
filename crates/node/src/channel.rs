@@ -32,8 +32,8 @@ pub use attachments::Attachment;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use checkpoint::version_3_reading;
 pub(crate) use checkpoint::{
-    author_row_of, decode_row, held_in_row, inline_key_indexes, order_ids, row_key, version_3,
-    view_ids,
+    author_row_of, decode_row, held_in_row, inline_key_indexes, order_ids, row_key, run_row_of,
+    version_3, view_ids,
 };
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
@@ -295,6 +295,10 @@ pub(crate) struct Channel {
     /// Authors whose keys this process knows the store to hold in rows.
     #[serde(skip)]
     saved_authors: std::collections::HashSet<airc_crypto::KeyFingerprint>,
+    /// Runs whose signatures this process knows the store to hold in rows
+    /// (ADR 0090).
+    #[serde(skip)]
+    saved_runs: std::collections::HashSet<airc_crypto::KeyFingerprint>,
 }
 
 /// Held entries by author and log position: the index's arrival indices
@@ -486,6 +490,7 @@ impl Channel {
             saved_rows: None,
             author_names: HashMap::new(),
             saved_authors: std::collections::HashSet::new(),
+            saved_runs: std::collections::HashSet::new(),
         }
     }
 
@@ -662,8 +667,9 @@ impl Channel {
             Held::Memory(signed) => Some(signed.clone()),
             Held::Saved => {
                 let entry = self.entries.get(id)?;
-                let value = self.saved_rows.as_ref()?.row(&row_key(id).ok()?)?;
-                checkpoint::signed_in_row(&value, &entry.envelope.author)
+                let rows = self.saved_rows.as_ref()?;
+                let value = rows.row(&row_key(id).ok()?)?;
+                checkpoint::signed_in_row(&value, &entry.envelope.author, rows.as_ref())
             }
         }
     }

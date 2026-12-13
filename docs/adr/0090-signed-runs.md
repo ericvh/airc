@@ -4,8 +4,8 @@
 
 Accepted on 2026-12-13 as the design that step 8 of
 [ADR 0089](0089-carry-text-not-overhead.md) calls for, with the break for
-mixed channels that its envelope version brings. Implementation follows
-ADR 0089's compact entries.
+mixed channels that its envelope version brings. Implemented on
+2026-12-13: see [Outcome](#outcome).
 
 ## Context
 
@@ -50,6 +50,15 @@ its ID to the root.
   in form and cost, and waits for nothing. Agreed on 2026-12-13 in place of
   a signing window, since a client that awaits each reply before its next
   write would form runs of one and wait out the window each time.
+- **Where runs pay.** A node signs a request's writes as runs only where
+  that carries fewer bytes than signing each entry: where an entry's
+  share of the run's signature and its path, a hash per level of the
+  tree, are shorter than a signature of its own. Hybrid and post-quantum
+  signatures are long enough; classic ones, 64 bytes, never are, and a
+  classic batch signs each message. Measured on the catch-up harness, a
+  classic run carried 1,508 bytes per message against 1,215 signed
+  singly, for 32 µs less receiver CPU per message. Added on 2026-12-13
+  from that measurement.
 - **Root.** The binary Merkle tree over the run's entry IDs in log order,
   with leaves and nodes hashed under separate domains of the suite hash.
   The signature covers `(domain, channel, author, first seq, count, root)`,
@@ -64,11 +73,19 @@ its ID to the root.
   and ID, signs the root, attaches each entry's proof, and stores, journals
   and pushes the run as one event: a journal write still precedes every
   send, and the request is answered after it, as today.
-- **Wire.** Sync batches carry a run's signature once and each entry's path
-  (sync version 12): with 64 entries, a path is 6 hashes of 48 bytes, 288
-  bytes, and the signature's share 53 bytes per entry.
+- **Wire.** Sync batches carry a run's signature once and each entry's
+  path: with 64 entries, a path is 6 hashes of 48 bytes, 288 bytes, and
+  the signature's share 53 bytes per entry. The batch of sync 11, not yet
+  released, carries a table of run signatures, as it carries a table of
+  keys, in place of a sync 12. Its bound of eight, which ADR 0038 set to
+  bound one datagram's work, counts signatures to verify, a run's once,
+  and a batch holds up to 64 envelopes: a run travels whole. Batches of
+  eight envelopes carried 2,470 bytes per hybrid message, as each eighth
+  of a run carried its signature and its author's key again. Earlier
+  sync versions keep eight envelopes; run entries reach only peers that
+  read them, which take sync 11.
 - **Storage.** A row keeps an entry's path and names its run; one row per
-  run holds the signature, as author rows hold keys (journal version 39).
+  run holds the signature, as author rows hold keys (journal version 40).
 - **Verification.** A receiver verifies a run's signature once per batch and
   folds each entry's path to it; an entry that arrives alone is verified
   with its own proof, at the cost of one signature check.
@@ -101,6 +118,39 @@ Alternatives weighed:
 - A run's entries are journaled together, as one request's writes are now.
 - Review if runs in practice stay short: the path then costs more than it
   saves, and the bound should change.
+
+## Outcome
+
+Implemented on 2026-12-13. Measured with
+[`scripts/measure-catch-up.py`](../../scripts/measure-catch-up.py), whose
+source writes its backlog through `message send --batch`: 4,000
+messages of 130 characters, medians of three alternating runs, against
+`8cf8d2e9`, the build before this ADR.
+
+| Per message, 4,000 messages | Classic before | Classic after | Hybrid before | Hybrid after |
+|---|---:|---:|---:|---:|
+| Bytes on loopback | 1,299 | 1,213 | 5,121 | 1,757 |
+| Receiver CPU | 225 µs | 142 µs | 778 µs | 125 µs |
+| Catch-up, total | 3.2 s | 3.2 s | 15.6 s | 3.0 s |
+| Receiver state on disk | 793 B | 793 B | 4,193 B | 1,310 B |
+| Receiver footprint, total | 19.3 MB | 18.6 MB | 21.2 MB | 24.4 MB |
+
+Hybrid bytes per message are 1.45 times classic; the gate was twice.
+Classic batches sign each message, and travel in batches of eight as
+before; their fewer bytes and lower CPU come from one request writing
+the batch. The hybrid footprint grew with batches of whole runs, whose
+decoded entries are held at once.
+
+Tested: each entry of a run opens alone, and a proof moved to another
+position, of another run or with a changed path, count, first position
+or signature does not (proto features); a run of every size up to 64
+reaches its root from each position alone; a hybrid batch reaches a
+reader signed once, a different entry at a position of a run proves a
+fork, and a retracted entry of a run leaves the others valid (node
+features); a classic batch signs each message; a restart restores a
+run's entries from rows that hold its signature once; a sync 11 batch
+bounds signatures to verify. `scripts/release-upgrade.py --mixed
+compatible` passes from `df189318`, before ADR 0089, to this build.
 
 ## Verification
 

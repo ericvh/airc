@@ -12,15 +12,15 @@ their rationale, and the evidence behind them.
 Sync is judged against the text it carries.
 [ADR 0089](adr/0089-carry-text-not-overhead.md) sets the route and its
 baseline: 251 MB of receiver footprint and 31.9 MB on the wire for 0.65 MB
-of hybrid text. Most of its steps are implemented: returning to 4,000
-hybrid messages, the receiver's footprint fell from 199 MB to 25 MB and
-its CPU per message by half. A hybrid entry still costs 3.9 times a
-classic one on the wire, for its signature: amortising signatures needs a
-design of its own, which [ADR 0090](adr/0090-signed-runs.md) proposes.
-Key updates now name their recipients (envelope version 22), a break for
-mixed channels agreed on 2026-12-13. The compact entries that the live
-heap per entry needs are designed in its step 3; they, journal replay and
-the remaining forwarding work are listed under its
+of hybrid text. Its steps are implemented: returning to 4,000 hybrid
+messages written in batches, the receiver's footprint fell from 199 MB to
+24 MB, its CPU per message from 1,290 to 125 µs, and the bytes on the
+wire from 6,388 to 1,757 per message, 1.45 times classic, with
+[signed runs](adr/0090-signed-runs.md) (ADR 0090). Key updates name their
+recipients (envelope version 22) and messages one request writes are
+signed once (version 23), breaks for mixed channels agreed on 2026-12-13.
+The gates still open, the footprint against the live heap, allocations
+per entry, journal replay and a page of messages, are listed under its
 [Outcome](adr/0089-carry-text-not-overhead.md#outcome).
 
 [Sync pacing](adr/0086-paced-catch-up.md) (0086) comes first: its steps

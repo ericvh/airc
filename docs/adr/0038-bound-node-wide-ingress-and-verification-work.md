@@ -5,6 +5,10 @@
 Accepted on 2026-12-09. Implemented in the iroh transport, the daemon, and
 the mailbox. Extends [ADR 0002](0002-multi-owner-agent-guardrails.md).
 Verification outside the core lock is not implemented; see Consequences.
+Amended on 2026-12-13 by [ADR 0090](0090-signed-runs.md): in a sync 11
+batch, `MAX_BATCH` bounds the signatures to verify, a signed run's
+counted once, and the batch holds up to 64 envelopes, so that a run
+travels whole; one datagram still verifies at most eight signatures.
 
 ## Context
 

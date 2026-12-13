@@ -27,6 +27,37 @@ pub struct MessageSend {
     pub idem: Option<String>,
 }
 
+/// The arguments of [`Request::MessageSendBatch`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct MessageSendBatch {
+    /// The channel.
+    pub channel: String,
+    /// The messages, in the order they are written: at most
+    /// [`MAX_BATCH_MESSAGES`].
+    pub messages: Vec<BatchMessage>,
+}
+
+/// One message of a [`MessageSendBatch`], written in the main channel.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct BatchMessage {
+    /// Message text.
+    pub text: String,
+    /// Identities to address.
+    #[serde(default)]
+    pub mentions: Vec<String>,
+    /// Message this one replies to.
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    /// Retry key.
+    #[serde(default)]
+    pub idem: Option<String>,
+}
+
+/// Most messages one [`Request::MessageSendBatch`] writes.
+pub const MAX_BATCH_MESSAGES: usize = 256;
+
 /// The arguments of [`Request::MessagePending`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]

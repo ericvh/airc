@@ -1008,9 +1008,13 @@ mod tests {
             if super::super::author_row_of(&key).is_some() {
                 continue;
             }
-            let (id, entry, arrival) =
-                super::super::decode_row(&key, &value, &|author| authors.get(author).cloned())
-                    .unwrap();
+            let (id, entry, arrival) = super::super::decode_row(
+                &key,
+                &value,
+                &|author| authors.get(author).cloned(),
+                &|_| None,
+            )
+            .unwrap();
             assert!(
                 restored
                     .place_restored(arrival.unwrap(), id, entry)

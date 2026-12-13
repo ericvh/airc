@@ -91,6 +91,11 @@ fn verify(w: &mut Crypto) {
     let (_, key, sig) = w.signed.as_ref().unwrap();
     w.suite().verify(key, b"message", sig).unwrap();
 }
+#[then("the signature is no longer than the suite's signature length")]
+fn length(w: &mut Crypto) {
+    let (_, _, sig) = w.signed.as_ref().unwrap();
+    assert!(sig.bytes.len() <= w.suite().signature_len());
+}
 #[then("repeated signing and deriving the key give the same signature")]
 fn derived(w: &mut Crypto) {
     let suite = w.suite();

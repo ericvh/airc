@@ -80,6 +80,10 @@ impl Suite for PostQuantum {
         Self::verifying_key_bytes(public).map(drop)
     }
 
+    fn signature_len(&self) -> usize {
+        super::composite::ML_DSA_SIGNATURE_BYTES
+    }
+
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature> {
         let (key, _) = Self::signing_key(secret)?;
         let signature = key.try_sign(message).map_err(|_| Error::InvalidSignature)?;

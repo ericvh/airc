@@ -12,6 +12,7 @@
 | Then | `a {int} byte public key displays two lowercase hex digits per byte after the suite` | [Crypto](../behaviour.rs) |
 | When | `I sign a message with a kept key pair` | [Crypto](../behaviour.rs) |
 | Then | `the signature verifies under the original public key` | [Crypto](../behaviour.rs) |
+| Then | `the signature is no longer than the suite's signature length` | [Crypto](../behaviour.rs) |
 | Then | `repeated signing and deriving the key give the same signature` | [Crypto](../behaviour.rs) |
 | Then | `the signature fails for another message` | [Crypto](../behaviour.rs) |
 | Then | `another key cannot verify or sign as the original pair` | [Crypto](../behaviour.rs) |

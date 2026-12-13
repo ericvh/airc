@@ -536,15 +536,116 @@ fn keyless_batches_carry_each_author_key_once() {
         let full = wire.to_bytes_as(BARE_WIRE_VERSION).unwrap();
         assert_eq!(Wire::from_bytes(&keyless).unwrap(), wire);
         // One key for the batch instead of three; an item's key index, its
-        // tags and its empty list of other keys take a few bytes.
+        // tags, its empty list of other keys and its seal's tag take a few
+        // bytes.
         let key = encode(&alice).unwrap().len();
         assert!(
-            full.len() - keyless.len() >= 2 * (key - 8),
+            full.len() - keyless.len() >= 2 * (key - 9),
             "{suite}: {} bytes keyless, {} with every key",
             keyless.len(),
             full.len()
         );
     }
+}
+
+/// A run's signature travels once in a batch; each entry keeps its path.
+#[test]
+fn keyless_batches_carry_each_run_signature_once() {
+    let registry = airc_crypto::Registry::default();
+    let suite = airc_crypto::suites::Hybrid::ID;
+    let (secret, alice) = registry
+        .get(suite)
+        .unwrap()
+        .sig_keygen(&mut SeededEntropy::new(b"runs"))
+        .unwrap();
+    let channel = group(&alice);
+    let run: Vec<_> = (0..8)
+        .map(|seq| {
+            detachable_chat(
+                &channel,
+                &alice,
+                seq,
+                airc_proto::RUN_ENVELOPE_VERSION,
+                "hello",
+            )
+        })
+        .collect();
+    let sealed: Vec<_> = Envelope::seal_run(run, &secret, &registry)
+        .unwrap()
+        .into_iter()
+        .map(|(signed, _)| signed)
+        .collect();
+    let wire = Wire::Envelopes(sealed.clone());
+    let bytes = wire.to_bytes_as(KEYLESS_WIRE_VERSION).unwrap();
+    let Wire::Envelopes(received) = Wire::from_bytes(&bytes).unwrap() else {
+        panic!("a batch of envelopes");
+    };
+    assert_eq!(received, sealed);
+    for signed in &received {
+        Envelope::open(signed, &registry).unwrap();
+    }
+    let signature = airc_proto::RunProof::decode(sealed[0].signature())
+        .unwrap()
+        .signature;
+    let full: usize = sealed
+        .iter()
+        .map(|signed| signed.signature().bytes.len())
+        .sum();
+    let once = full - 7 * signature.bytes.len();
+    let payloads: usize = sealed.iter().map(|signed| signed.payload().len()).sum();
+    assert!(
+        bytes.len() < payloads + once,
+        "{} bytes for {payloads} of payload and {once} of proofs",
+        bytes.len()
+    );
+}
+
+/// A sync 11 batch bounds the signatures it holds to verify, a run's
+/// counted once, and holds a whole run; earlier versions bound envelopes.
+#[test]
+fn sync_11_batches_bound_signatures_to_verify() {
+    let registry = airc_crypto::Registry::default();
+    let (secret, alice) = key(Classic::ID, "alice");
+    let channel = group(&alice);
+    let run = |first: u64, count: u64| -> Vec<Signed<Envelope>> {
+        let entries = (first..first + count)
+            .map(|seq| {
+                detachable_chat(
+                    &channel,
+                    &alice,
+                    seq,
+                    airc_proto::RUN_ENVELOPE_VERSION,
+                    "hi",
+                )
+            })
+            .collect();
+        Envelope::seal_run(entries, &secret, &registry)
+            .unwrap()
+            .into_iter()
+            .map(|(signed, _)| signed)
+            .collect()
+    };
+    let decodes = |envelopes: Vec<Signed<Envelope>>, version| {
+        Wire::from_bytes(&Wire::Envelopes(envelopes).to_bytes_as(version).unwrap()).is_ok()
+    };
+    let whole = |count: usize| -> Vec<Signed<Envelope>> {
+        (0..count)
+            .map(|n| {
+                chat(&channel, &alice, Content::text(format!("whole {n}")))
+                    .seal(&secret, &registry)
+                    .unwrap()
+            })
+            .collect()
+    };
+    let most = airc_proto::limits::MAX_BATCH_ENTRIES as u64;
+    assert!(decodes(run(0, most), KEYLESS_WIRE_VERSION));
+    let mut past = run(0, most);
+    past.extend(run(most, 1));
+    assert!(!decodes(past, KEYLESS_WIRE_VERSION));
+    let signatures = airc_proto::limits::MAX_BATCH;
+    assert!(decodes(whole(signatures), KEYLESS_WIRE_VERSION));
+    assert!(!decodes(whole(signatures + 1), KEYLESS_WIRE_VERSION));
+    assert!(!decodes(run(0, signatures as u64 + 1), BARE_WIRE_VERSION));
 }
 
 #[test]

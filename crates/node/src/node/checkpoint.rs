@@ -155,7 +155,7 @@ impl Checkpoint {
     /// Whether the row `key` holds an entry, rather than the key of a
     /// channel's author that entries' rows leave out (ADR 0089).
     pub fn is_entry_row(key: &[u8]) -> bool {
-        crate::channel::author_row_of(key).is_none()
+        crate::channel::author_row_of(key).is_none() && crate::channel::run_row_of(key).is_none()
     }
 
     /// Converts a version 3 checkpoint to the version 4 state and row layout.
@@ -749,7 +749,17 @@ impl Node {
         let mut authors = std::collections::HashMap::new();
         let mut saved_authors: BTreeMap<ChannelId, Vec<airc_crypto::KeyFingerprint>> =
             BTreeMap::new();
+        // Rows of journal version 40 leave out their run's signature, which
+        // a row of the channel holds once (ADR 0090).
+        let mut runs = std::collections::HashMap::new();
+        let mut saved_runs: BTreeMap<ChannelId, Vec<airc_crypto::KeyFingerprint>> = BTreeMap::new();
         for (key, value) in &checkpoint.rows {
+            if let Some((channel, run)) = crate::channel::run_row_of(key) {
+                let signature: airc_crypto::Signature = airc_proto::decode_strict(value)?;
+                runs.insert(run, signature);
+                saved_runs.entry(channel).or_default().push(run);
+                continue;
+            }
             if let Some((channel, author)) = crate::channel::author_row_of(key) {
                 let key: airc_crypto::PublicKey = airc_proto::decode_strict(value)?;
                 authors.insert(author, key);
@@ -768,7 +778,9 @@ impl Node {
         drop(ordered);
         for (key, value) in rows {
             let (id, entry, arrival) =
-                decode_row(key, value, &|author| authors.get(author).cloned())?;
+                decode_row(key, value, &|author| authors.get(author).cloned(), &|run| {
+                    runs.get(run).cloned()
+                })?;
             let Some(replica) = snapshot.channels.get_mut(&entry.envelope.channel) else {
                 // A version 19 state skips no row by its ID: a row of a
                 // channel the tail creates again is left for the tail.
@@ -794,6 +806,11 @@ impl Node {
         for (channel, authors) in saved_authors {
             if let Some(replica) = snapshot.channels.get_mut(&channel) {
                 replica.note_saved_authors(authors);
+            }
+        }
+        for (channel, runs) in saved_runs {
+            if let Some(replica) = snapshot.channels.get_mut(&channel) {
+                replica.note_saved_runs(runs);
             }
         }
         for replica in snapshot.channels.values_mut() {

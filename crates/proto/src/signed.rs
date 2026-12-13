@@ -35,6 +35,22 @@ pub trait Signable: Serialize + DeserializeOwned {
 
     /// Structural checks that need no state. Run on both seal and open.
     fn validate(&self, registry: &Registry) -> Result<()>;
+
+    /// Checks `signature` over `input`, whose suite hash is `id`: the
+    /// signer's signature over the input, unless the type signs otherwise,
+    /// as an envelope of a signed run does (ADR 0090).
+    fn verify(
+        &self,
+        registry: &Registry,
+        input: &[u8],
+        id: &Digest,
+        signature: &Signature,
+    ) -> Result<()> {
+        let _ = id;
+        Ok(registry
+            .get(self.signer().suite)?
+            .verify(self.signer(), input, signature)?)
+    }
 }
 
 /// Bytes covered by the signature of a payload in `domain`.
@@ -216,7 +232,6 @@ impl<T: Signable> Peeked<'_, T> {
     /// Verifies the signature and validates the value: what
     /// [`Signed::open`] returns, without decoding and hashing again.
     pub fn open(self, registry: &Registry) -> Result<Opened<T>> {
-        let suite = registry.get(self.value.signer().suite)?;
         let input = match self.input {
             Some(input) => input,
             None => match self.value.signed_input()? {
@@ -224,7 +239,8 @@ impl<T: Signable> Peeked<'_, T> {
                 None => signing_input(T::DOMAIN, self.signed.payload()),
             },
         };
-        suite.verify(self.value.signer(), &input, self.signed.signature())?;
+        self.value
+            .verify(registry, &input, &self.id, self.signed.signature())?;
         self.value.validate(registry)?;
         Ok(Opened {
             value: self.value,

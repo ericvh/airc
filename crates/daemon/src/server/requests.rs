@@ -191,6 +191,7 @@ requests! {
     AttachmentGet(channel) => [Channel(channel)] handle_attachment_get.await;
 
     MessageSend(channel) => [Channel(channel)] handle_message_send.await;
+    MessageSendBatch(channel) => [Channel(channel)] handle_message_send_batch.await;
     IgnoreSet(_) => [Identity, local] handle_ignore_set;
     IgnoreList => [Identity] handle_ignore_list;
     MuteSet(channel) => [Channel(channel)] handle_mute_set;

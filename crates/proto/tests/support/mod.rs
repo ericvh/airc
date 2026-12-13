@@ -126,3 +126,37 @@ pub(crate) fn delegation(issuer: &PublicKey, subject: &PublicKey) -> Delegation 
         sub: false,
     }
 }
+
+/// Entry `seq` of `author` with a detachable chat of `text`, of `version`;
+/// a later entry follows a placeholder previous one.
+#[allow(dead_code, reason = "not every test target writes detachable chats")]
+pub(crate) fn detachable_chat(
+    channel: &ChannelId,
+    author: &PublicKey,
+    seq: u64,
+    version: u8,
+    text: &str,
+) -> Envelope {
+    let (epoch_id, keys) = epoch(channel);
+    let mut envelope = entry(channel, author, Body::KeyRequest { delivery: None });
+    envelope.seq = seq;
+    envelope.prev = (seq > 0).then(|| MsgId(channel.digest().clone()));
+    let body = Body::Chat {
+        content: Content::text(text),
+        reply_to: None,
+    };
+    let sealed = Sealed::seal(
+        envelope.slot(),
+        Chain::Content,
+        &epoch_id,
+        &keys,
+        &body,
+        &registry(),
+    )
+    .unwrap();
+    envelope.version = version;
+    envelope.body = Body::Detachable(
+        airc_proto::Detachable::new(sealed, None, channel.suite(), &registry()).unwrap(),
+    );
+    envelope
+}

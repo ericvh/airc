@@ -564,7 +564,9 @@ impl Wire {
     /// Decodes a datagram of a version [`supports_wire_version`] accepts.
     /// A datagram of another version is refused, so a later format can be
     /// told apart from a malformed message. A batch of more than
-    /// [`crate::limits::MAX_BATCH`] envelopes is refused.
+    /// [`crate::limits::MAX_BATCH`] envelopes is refused; since sync 11, a
+    /// batch of more than [`crate::limits::MAX_BATCH`] signatures to
+    /// verify or [`crate::limits::MAX_BATCH_ENTRIES`] envelopes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let wire = match bytes.split_first() {
             Some((&version, rest)) if supports_wire_version(version) => match rest {
@@ -587,7 +589,11 @@ impl Wire {
             Some(_) => return Err(Error::Invalid("unsupported wire version")),
             None => return Err(Error::Invalid("empty datagram")),
         };
-        if let Self::Envelopes(batch) = &wire {
+        if let Self::Envelopes(batch) = &wire
+            && bytes
+                .first()
+                .is_none_or(|version| *version < KEYLESS_WIRE_VERSION)
+        {
             crate::encoding::check_max("envelope batch", crate::limits::MAX_BATCH, batch.len())?;
         }
         Ok(wire)
@@ -600,10 +606,10 @@ impl Wire {
 /// more than once in the batch. The receiver joins the runs again, so
 /// payloads, IDs and signatures are unchanged.
 mod keyless {
-    use airc_crypto::{PublicKey, Signature};
+    use airc_crypto::{Digest, PublicKey, Signature};
     use serde::{Deserialize, Serialize};
 
-    use crate::{Body, ChannelId, Envelope, Error, Result, Signed};
+    use crate::{Body, ChannelId, Envelope, Error, Result, RunProof, Signed};
 
     /// The postcard tag of [`super::Wire::Envelopes`]: its variant index.
     pub(super) const ENVELOPES_TAG: u8 = 1;
@@ -620,7 +626,23 @@ mod keyless {
     #[derive(Serialize, Deserialize)]
     pub(super) struct Batch {
         keys: Vec<PublicKey>,
+        /// The signatures of the runs the batch's entries belong to, each
+        /// once (ADR 0090).
+        runs: Vec<Signature>,
         items: Vec<Item>,
+    }
+
+    /// What signs an item: its own signature, or its run proof without the
+    /// run's signature, which [`Batch::runs`] holds.
+    #[derive(Serialize, Deserialize)]
+    enum Seal {
+        Whole(Signature),
+        Run {
+            first: u64,
+            count: u32,
+            path: Vec<Digest>,
+            run: u32,
+        },
     }
 
     #[derive(Serialize, Deserialize)]
@@ -635,7 +657,7 @@ mod keyless {
         /// Each other key cut: its position in the whole payload and its
         /// index in [`Batch::keys`], ascending by position.
         inserts: Vec<(u32, u32)>,
-        signature: Signature,
+        seal: Seal,
     }
 
     /// Where the author's key lies in an envelope's payload, and the key:
@@ -708,6 +730,33 @@ mod keyless {
                 });
                 u32::try_from(index).ok()
             };
+            let mut runs: Vec<Signature> = Vec::new();
+            let mut seal = |signed: &Signed<Envelope>| {
+                // A run proof is read only from an envelope of the run
+                // version, whose payload begins with it.
+                let proof = (signed.payload().first() == Some(&crate::RUN_ENVELOPE_VERSION))
+                    .then(|| RunProof::decode(signed.signature()).ok())
+                    .flatten();
+                let Some(proof) = proof else {
+                    return Seal::Whole(signed.signature().clone());
+                };
+                let index = runs
+                    .iter()
+                    .position(|held| *held == proof.signature)
+                    .unwrap_or_else(|| {
+                        runs.push(proof.signature.clone());
+                        runs.len() - 1
+                    });
+                match u32::try_from(index) {
+                    Ok(run) => Seal::Run {
+                        first: proof.first,
+                        count: proof.count,
+                        path: proof.path,
+                        run,
+                    },
+                    Err(_) => Seal::Whole(signed.signature().clone()),
+                }
+            };
             let items = envelopes
                 .iter()
                 .zip(&spans)
@@ -738,11 +787,11 @@ mod keyless {
                         author,
                         payload,
                         inserts,
-                        signature: signed.signature().clone(),
+                        seal: seal(signed),
                     }
                 })
                 .collect();
-            Self { keys, items }
+            Self { keys, runs, items }
         }
     }
 
@@ -750,6 +799,21 @@ mod keyless {
         /// The envelopes with their keys put back.
         pub(super) fn envelopes(self) -> Result<Vec<Signed<Envelope>>> {
             let invalid = || Error::Invalid("keyless envelope batch");
+            crate::encoding::check_max(
+                "envelope batch",
+                crate::limits::MAX_BATCH_ENTRIES,
+                self.items.len(),
+            )?;
+            let wholes = self
+                .items
+                .iter()
+                .filter(|item| matches!(item.seal, Seal::Whole(_)))
+                .count();
+            crate::encoding::check_max(
+                "envelope batch signatures",
+                crate::limits::MAX_BATCH,
+                wholes + self.runs.len(),
+            )?;
             let keys = self
                 .keys
                 .iter()
@@ -802,7 +866,22 @@ mod keyless {
                         return Err(invalid());
                     }
                     check_payload(&whole)?;
-                    Ok(Signed::from_parts(whole, item.signature))
+                    let signature = match item.seal {
+                        Seal::Whole(signature) => signature,
+                        Seal::Run {
+                            first,
+                            count,
+                            path,
+                            run,
+                        } => RunProof {
+                            first,
+                            count,
+                            path,
+                            signature: self.runs.get(run as usize).ok_or_else(invalid)?.clone(),
+                        }
+                        .to_signature()?,
+                    };
+                    Ok(Signed::from_parts(whole, signature))
                 })
                 .collect()
         }
@@ -860,13 +939,14 @@ mod keyless {
             let encoded = crate::encode(&key).unwrap().len();
             let references = |count: usize| Batch {
                 keys: vec![key.clone()],
+                runs: Vec::new(),
                 items: vec![Item {
                     author: None,
                     payload: Vec::new(),
                     inserts: (0..count)
                         .map(|n| (u32::try_from(n * encoded).unwrap(), 0))
                         .collect(),
-                    signature: Signature::new(key.suite, vec![0; 8]),
+                    seal: Seal::Whole(Signature::new(key.suite, vec![0; 8])),
                 }],
             };
             // A few bytes per reference would otherwise expand to a key

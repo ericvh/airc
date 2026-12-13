@@ -358,3 +358,68 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
     }
     assert_eq!(world.chats(&b, &bob, &channel).len(), 21);
 }
+
+/// A batch written as a signed run is saved with the run's signature in
+/// one row, and a restart restores its entries from the rows: each entry
+/// still verifies alone (ADR 0090).
+#[test]
+fn a_signed_run_restores_from_one_row_of_its_signature() {
+    let mut world = World::hybrid(90);
+    let (peer, me) = world.add("alice");
+    let channel = world
+        .node(&peer)
+        .create_channel(&me, "runs", &[], idem(1), NOW)
+        .unwrap();
+    let messages = (0..5u64)
+        .map(|n| {
+            let body = Body::Chat {
+                content: Content::text(format!("run {n}")),
+                reply_to: None,
+            };
+            (body, Some(idem(10 + n)))
+        })
+        .collect();
+    let ids = world
+        .node(&peer)
+        .author_run(&me, &channel, messages, NOW)
+        .unwrap();
+    let mut saved = Saved::default();
+    saved.write(world.node(&peer));
+    let rows = saved.checkpoint().rows;
+    // The author's key and the run's signature, each once.
+    assert_eq!(
+        rows.keys()
+            .filter(|key| !Checkpoint::is_entry_row(key))
+            .count(),
+        2
+    );
+    let signature = airc_proto::RunProof::decode(
+        world
+            .node(&peer)
+            .export(&channel, &ids[0])
+            .unwrap()
+            .signature(),
+    )
+    .unwrap()
+    .signature;
+    for id in &ids {
+        let row = &rows[&airc_proto::encode(id).unwrap()];
+        assert!(row.len() < signature.bytes.len(), "{} bytes", row.len());
+    }
+
+    let (mut restarted, _) = world.detached_node("alice", "alice", "restart");
+    restarted.read_saved_rows(saved.reader());
+    restarted.restore_checkpoint(&saved.checkpoint()).unwrap();
+    restarted.restored();
+    for id in &ids {
+        let signed = restarted.export(&channel, id).unwrap();
+        assert_eq!(&Envelope::open(&signed, &world.registry).unwrap().id, id);
+    }
+    assert_eq!(
+        restarted.read(&me, &channel, 0, usize::MAX).unwrap(),
+        world
+            .node(&peer)
+            .read(&me, &channel, 0, usize::MAX)
+            .unwrap()
+    );
+}

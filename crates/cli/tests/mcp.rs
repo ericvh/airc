@@ -748,6 +748,7 @@ fn the_server_follows_the_protocol() {
             "save",
             "later",
             "send",
+            "send_batch",
             "pending",
             "resend",
             "owner_show",

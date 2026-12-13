@@ -105,6 +105,7 @@ source: crates/cli/tests/cli/output.rs
     "message_save": "LaterState",
     "message_search": "SearchResults",
     "message_send": "Written",
+    "message_send_batch": "{written: [Written]}",
     "message_thread": "ThreadPage",
     "message_timeline": "TimelinePage",
     "message_unread": "{cursor: integer, sub?: string}",
@@ -3045,6 +3046,66 @@ source: crates/cli/tests/cli/output.rs
           "op",
           "channel",
           "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Posts messages in order in one request, each run of them signed\nonce (ADR 0090). Result: `{\"written\":[Written]}`, in the order of\nthe messages.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "messages": {
+            "description": "The messages, in the order they are written: at most\n[`MAX_BATCH_MESSAGES`].",
+            "items": {
+              "description": "One message of a [`MessageSendBatch`], written in the main channel.",
+              "properties": {
+                "idem": {
+                  "default": null,
+                  "description": "Retry key.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "mentions": {
+                  "default": [],
+                  "description": "Identities to address.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "reply_to": {
+                  "default": null,
+                  "description": "Message this one replies to.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "description": "Message text.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "message_send_batch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "messages"
         ],
         "type": "object"
       },
