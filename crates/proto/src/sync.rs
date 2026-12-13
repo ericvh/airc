@@ -2,7 +2,7 @@ use airc_crypto::{KemPublicKey, PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::check_max;
-use crate::encoding::decode_strict;
+use crate::encoding::decode_whole;
 use crate::{
     ChannelId, Delegation, Envelope, Error, MsgId, Result, Signable, Signed, TransportBinding,
     limits,
@@ -333,9 +333,9 @@ impl Wire {
         let wire = match bytes.split_first() {
             Some((&version, rest)) if supports_wire_version(version) => match rest {
                 [v9::SYNC_TAG, fields @ ..] if version < BARE_WIRE_VERSION => {
-                    decode_strict::<v9::Sync>(fields)?.into()
+                    decode_whole::<v9::Sync>(fields)?.into()
                 }
-                _ => decode_strict(rest)?,
+                _ => decode_whole(rest)?,
             },
             Some(_) => return Err(Error::Invalid("unsupported wire version")),
             None => return Err(Error::Invalid("empty datagram")),

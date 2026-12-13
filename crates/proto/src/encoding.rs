@@ -39,6 +39,19 @@ pub fn decode_strict<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T>
     Ok(value)
 }
 
+/// Decodes `bytes` and rejects trailing bytes, without checking that the
+/// input is the canonical encoding. For containers that are never hashed
+/// or signed, such as a datagram: each signed value inside keeps its
+/// strict check, which gives it one ID (ADR 0089).
+pub(crate) fn decode_whole<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    let (value, rest) =
+        postcard::take_from_bytes::<T>(bytes).map_err(|e| Error::Decode(e.to_string()))?;
+    if !rest.is_empty() {
+        return Err(Error::Decode("trailing bytes".to_owned()));
+    }
+    Ok(value)
+}
+
 /// Postcard output appended to a vector, written a slice at a time.
 struct Append(Vec<u8>);
 

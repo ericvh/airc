@@ -234,9 +234,22 @@ impl Envelope {
     /// envelope, which is signed as it is.
     pub fn header(&self) -> Option<Self> {
         match &self.body {
+            // Field by field, so that the ciphertext is not copied only to
+            // be dropped.
             Body::Detachable(body) if body.has_body() => Some(Self {
+                version: self.version,
+                channel: self.channel.clone(),
+                author: self.author.clone(),
+                seq: self.seq,
+                prev: self.prev.clone(),
+                control_prev: self.control_prev.clone(),
+                parents: self.parents.clone(),
+                auth: self.auth.clone(),
+                sub: self.sub.clone(),
+                timestamp_ms: self.timestamp_ms,
+                hops: self.hops,
+                idem: self.idem,
                 body: Body::Detachable(body.header()),
-                ..self.clone()
             }),
             _ => None,
         }

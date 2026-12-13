@@ -105,6 +105,7 @@ five). Before is master at `b4dbe4c`, after is this change:
 | Verify | 38 | 141 | 814 |
 | Validate a signing key, before / after | 4 / 4 | 0 / 0 | 65 / 0.5 |
 | Encapsulate / decapsulate | 48 / 47 | 41 / 84 | 87 / 177 |
+| Decapsulate, derived key kept with the secret (ADR 0089) | 47 | 49 | 128 |
 
 - Signing keeps the decoded key pair and its encoded public key with the
   `SecretKey` (`SecretKey::prepared`), as the classic suite keeps its

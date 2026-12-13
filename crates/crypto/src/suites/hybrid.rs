@@ -66,13 +66,17 @@ impl Hybrid {
         Ok(decoded)
     }
 
-    fn decapsulation_key(secret: &KemSecretKey) -> Result<DecapsulationKeyRejectNonContrib> {
+    /// The decapsulation key derived from the seed on its first use and
+    /// kept with it, zeroized on drop (ADR 0089).
+    fn decapsulation_key(secret: &KemSecretKey) -> Result<&DecapsulationKeyRejectNonContrib> {
         check_suite(Self::ID, secret.suite)?;
-        let seed = Zeroizing::new(Key::<DecapsulationKeyRejectNonContrib>::from(fixed(
-            "X-Wing seed",
-            secret.expose(),
-        )?));
-        Ok(DecapsulationKeyRejectNonContrib::new(&seed))
+        secret.prepared(|seed| {
+            let seed = Zeroizing::new(Key::<DecapsulationKeyRejectNonContrib>::from(fixed(
+                "X-Wing seed",
+                seed,
+            )?));
+            Ok(DecapsulationKeyRejectNonContrib::new(&seed))
+        })
     }
 
     fn encapsulation_key(public: &KemPublicKey) -> Result<EncapsulationKey> {

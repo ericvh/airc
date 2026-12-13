@@ -31,10 +31,14 @@ impl PostQuantum {
         })
     }
 
-    fn decapsulation_key(secret: &KemSecretKey) -> Result<DecapsulationKey> {
+    /// The decapsulation key derived from the seed on its first use and
+    /// kept with it, zeroized on drop (ADR 0089).
+    fn decapsulation_key(secret: &KemSecretKey) -> Result<&DecapsulationKey> {
         check_suite(Self::ID, secret.suite)?;
-        let seed = Zeroizing::new(fixed::<64>("KEM seed", secret.expose())?);
-        Ok(DecapsulationKey::from_seed((*seed).into()))
+        secret.prepared(|seed| {
+            let seed = Zeroizing::new(fixed::<64>("KEM seed", seed)?);
+            Ok(DecapsulationKey::from_seed((*seed).into()))
+        })
     }
 
     fn verifying_key_bytes(public: &PublicKey) -> Result<EncodedVerifyingKey<MlDsa65>> {

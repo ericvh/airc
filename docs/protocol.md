@@ -6,6 +6,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
+- A datagram is a container that is neither hashed nor signed: trailing bytes are rejected, and the signed payloads inside it are held to the canonical rule; the datagram itself is not encoded again to compare ([ADR 0089](adr/0089-carry-text-not-overhead.md)). (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`.
 - The sync version is the first byte of each sync datagram. This build
   writes sync 10, reads sync 9 and 10, and refuses other versions.
@@ -768,7 +769,7 @@ Admission depends on the mode:
 ## Sync
 
 Each of the six `Wire` message types is sent as one datagram. The sync version
-byte comes first, followed by the canonical encoding.
+byte comes first, followed by the encoding.
 [Wire definitions](../crates/proto/src/sync.rs)
 
 | Message | Content |
