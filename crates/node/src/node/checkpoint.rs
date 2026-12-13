@@ -171,6 +171,15 @@ type Snapshot = State<
     BTreeMap<(ChannelId, IdemKey), Retention>,
 >;
 
+/// The snapshot of a node's own state, borrowed for encoding.
+type StateRef<'a> = State<
+    &'a BTreeMap<&'a ChannelId, &'a Channel>,
+    &'a BTreeMap<(PublicKey, ChannelId, Option<MsgId>), u64>,
+    &'a BTreeSet<(PublicKey, ChannelId, MsgId)>,
+    &'a BTreeMap<ChannelId, ChannelSubscriptions>,
+    &'a BTreeMap<(ChannelId, IdemKey), Retention>,
+>;
+
 /// Checkpoint state of any readable version, with what later versions
 /// added empty for earlier ones. Versions 10 and 11 hold the waiting
 /// moderation notices in clear, later versions hold them sealed.
@@ -219,6 +228,8 @@ struct Parts<'a, S> {
     migrations: SavedMigrationsRef<'a>,
     bootstraps: &'a BootstrapLocks,
     cutovers: Vec<&'a CutoverEvidence>,
+    /// Only versions 10 and 11 hold notices in clear.
+    #[cfg(any(test, feature = "test-utils"))]
     clear_notices: Vec<&'a PendingNotice>,
     sealed_notices: Vec<&'a SealedNotice>,
     evidence: BTreeMap<&'a ChannelId, &'a Vec<u8>>,
@@ -229,24 +240,39 @@ struct Parts<'a, S> {
     purged_groups: &'a PurgedGroups,
 }
 
-/// Generates `decode_state` and `encode_state` from one list of layouts:
-/// for each version, the parts its state encodes after the snapshot, in
-/// order. Both directions then agree on every version.
+/// Generates `decode_state`, `encode_current_state`, and, for fixtures,
+/// `encode_state` from one list of layouts: for each version, the parts its
+/// state encodes after the snapshot, in order. The last line is the version
+/// [`Node::checkpoint`] writes; only fixtures encode the earlier lines. Both
+/// directions then agree on every version.
 macro_rules! layouts {
-    ($($version:pat => ($($part:ident),*);)*) => {
+    (
+        $($version:pat => ($($part:ident),*);)*
+        @current $current:ident => ($($current_part:ident),*);
+    ) => {
         fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
             match state.first().copied() {
                 $(Some($version) => {
                     let (snapshot, $($part,)*) = decode_strict(state)?;
                     Ok(Decoded { $($part,)* ..Decoded::empty(snapshot) })
                 })*
+                Some($current) => {
+                    let (snapshot, $($current_part,)*) = decode_strict(state)?;
+                    Ok(Decoded { $($current_part,)* ..Decoded::empty(snapshot) })
+                }
                 _ => Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into()),
             }
         }
 
+        fn encode_current_state<S: Serialize>(parts: &Parts<'_, S>) -> crate::Result<Vec<u8>> {
+            Ok(encode(&(&parts.snapshot, $(&parts.$current_part,)*))?)
+        }
+
+        #[cfg(any(test, feature = "test-utils"))]
         fn encode_state<S: Serialize>(version: u8, parts: &Parts<'_, S>) -> crate::Result<Vec<u8>> {
             match version {
                 $($version => Ok(encode(&(&parts.snapshot, $(&parts.$part,)*))?),)*
+                $current => encode_current_state(parts),
                 _ => Err(airc_proto::Error::Invalid("no layout for this checkpoint version").into()),
             }
         }
@@ -265,7 +291,7 @@ layouts! {
     VERSION_WITH_ABANDONMENTS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments);
     VERSION_WITH_MAILBOX_REGISTRATIONS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations);
     VERSION_WITH_LIFECYCLE => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle);
-    VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
+    @current VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
@@ -279,7 +305,7 @@ impl Node {
     /// Encodes replica indexes and every held signed envelope, excluding
     /// local secret keys, decrypted bodies, and transient network state.
     pub fn checkpoint(&self) -> crate::Result<Checkpoint> {
-        self.encode_checkpoint(true, VERSION)
+        self.write_checkpoint(true, |parts| encode_current_state(parts))
     }
 
     /// As [`Node::checkpoint`], with only the rows that changed since
@@ -287,7 +313,7 @@ impl Node {
     /// removed since then. Applied to the store that holds the earlier
     /// checkpoint, it gives the same result as [`Node::checkpoint`].
     pub fn checkpoint_changes(&self) -> crate::Result<Checkpoint> {
-        self.encode_checkpoint(false, VERSION)
+        self.write_checkpoint(false, |parts| encode_current_state(parts))
     }
 
     /// Records that the last [`Node::checkpoint_changes`] is stored.
@@ -336,16 +362,21 @@ impl Node {
                 "no fixture for this checkpoint version",
             ))?;
         guard(self)?;
-        self.encode_checkpoint(true, version)
+        self.write_checkpoint(true, |parts| {
+            self.ensure_version_stores(version)?;
+            parts.snapshot.version = version;
+            if version >= VERSION_WITHOUT_ANCESTRY {
+                encode_state(version, parts)
+            } else {
+                inline_ancestry(|| encode_state(version, parts))
+            }
+        })
     }
 
-    fn encode_checkpoint(&self, all: bool, version: u8) -> crate::Result<Checkpoint> {
-        if self.migrations.has_pending() {
-            return Err(airc_proto::Error::Invalid(
-                "confirm pending migration writes before checkpointing",
-            )
-            .into());
-        }
+    /// Fails when the node holds state the earlier checkpoint `version`
+    /// cannot store.
+    #[cfg(any(test, feature = "test-utils"))]
+    fn ensure_version_stores(&self, version: u8) -> crate::Result<()> {
         if version < VERSION_WITH_EVIDENCE && !self.migrations.evidence_snapshot().is_empty() {
             return Err(airc_proto::Error::Invalid(
                 "earlier checkpoint versions cannot store bootstrap evidence",
@@ -364,8 +395,9 @@ impl Node {
             )
             .into());
         }
-        let mailbox_registrations = self.saved_mailbox_registrations();
-        if version < VERSION_WITH_MAILBOX_REGISTRATIONS && !mailbox_registrations.is_empty() {
+        if version < VERSION_WITH_MAILBOX_REGISTRATIONS
+            && !self.saved_mailbox_registrations().is_empty()
+        {
             return Err(airc_proto::Error::Invalid(
                 "earlier checkpoint versions cannot store mailbox registrations",
             )
@@ -377,10 +409,26 @@ impl Node {
             )
             .into());
         }
+        Ok(())
+    }
+
+    /// Builds the checkpoint, with the state that `encode_state` encodes
+    /// from the node's parts. The parts carry [`VERSION`].
+    fn write_checkpoint(
+        &self,
+        all: bool,
+        encode_state: impl FnOnce(&mut Parts<'_, StateRef<'_>>) -> crate::Result<Vec<u8>>,
+    ) -> crate::Result<Checkpoint> {
+        if self.migrations.has_pending() {
+            return Err(airc_proto::Error::Invalid(
+                "confirm pending migration writes before checkpointing",
+            )
+            .into());
+        }
         let channels: BTreeMap<_, _> = self.channels.iter().chain(&self.retired_channels).collect();
-        let parts = Parts {
+        let mut parts = Parts {
             snapshot: State {
-                version,
+                version: VERSION,
                 mailbox: self.mailbox,
                 channels: &channels,
                 cursors: &self.cursors,
@@ -392,20 +440,17 @@ impl Node {
             migrations: self.migrations.snapshot(),
             bootstraps: self.migrations.bootstrap_snapshot(),
             cutovers: self.cutovers.snapshot(),
+            #[cfg(any(test, feature = "test-utils"))]
             clear_notices: self.notices.iter().map(|q| &q.notice).collect(),
             sealed_notices: self.notices.iter().map(|q| &q.sealed).collect(),
             evidence: self.migrations.evidence_snapshot(),
             hold: &self.hold,
             abandonments: self.migrations.abandonments.snapshot(),
-            mailbox_registrations,
+            mailbox_registrations: self.saved_mailbox_registrations(),
             lifecycle: self.lifecycle.snapshot(),
             purged_groups: &self.purged_groups,
         };
-        let state = if version >= VERSION_WITHOUT_ANCESTRY {
-            encode_state(version, &parts)?
-        } else {
-            inline_ancestry(|| encode_state(version, &parts))?
-        };
+        let state = encode_state(&mut parts)?;
         let mut rows = BTreeMap::new();
         for replica in channels.values() {
             rows.extend(replica.rows(all)?);
