@@ -18,8 +18,16 @@ pub(super) enum Arrived {
 }
 
 pub(super) enum Arrival<'a> {
-    Network { from: &'a PeerId, now_ms: u64 },
+    Network {
+        from: &'a PeerId,
+        now_ms: u64,
+    },
+    /// From a journal the node did not write itself, verified as from
+    /// the network.
     Journal(Option<u64>),
+    /// Restored from this node's own journal, which it wrote only after
+    /// verifying the entry: not verified again (ADR 0089).
+    Written(Option<u64>),
     HistoryImport,
 }
 
@@ -30,9 +38,12 @@ impl Node {
         arrival: Arrival<'_>,
     ) -> Arrived {
         let history_import = matches!(arrival, Arrival::HistoryImport);
+        let written = matches!(arrival, Arrival::Written(_));
         let (source, network) = match arrival {
             Arrival::Network { from, now_ms } => (EntrySource::Peer(now_ms), Some((from, now_ms))),
-            Arrival::Journal(arrived_ms) => (EntrySource::Journal(arrived_ms), None),
+            Arrival::Journal(arrived_ms) | Arrival::Written(arrived_ms) => {
+                (EntrySource::Journal(arrived_ms), None)
+            }
             Arrival::HistoryImport => (EntrySource::Journal(None), None),
         };
         // Every check up to the signature reads the unverified header. A
@@ -110,7 +121,12 @@ impl Node {
             }
             charge = Some((owner, bytes, now_ms));
         }
-        let Ok(mut verified) = Envelope::open_peeked(peeked, &self.registry) else {
+        let opened = if written {
+            Envelope::reopen_peeked(peeked, &self.registry)
+        } else {
+            Envelope::open_peeked(peeked, &self.registry)
+        };
+        let Ok(mut verified) = opened else {
             return Arrived::Skipped("signature invalid");
         };
         // A member's entries share its key's bytes instead of each holding

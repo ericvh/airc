@@ -39,8 +39,13 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 
 - On start the daemon restores the latest checkpoint and replays its tail
   into the node. Replaying in the stored order reproduces the replicas, the
-  known forks, and the read positions. Replay takes about 49 µs per record
-  on an Apple M1 Pro, and the tail stays shorter than the larger of
+  known forks, and the read positions. Replay validates each record but
+  does not check its signatures again: the daemon wrote it only after they
+  verified, and the journal's integrity is the store's, as for the
+  checkpoint ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Replay takes
+  about 7 µs per classic and 22 µs per hybrid record on an Apple M1 Pro
+  (49 and 867 µs when signatures were checked again), and the tail stays
+  shorter than the larger of
   256 records and one sixteenth of the entries held. When checkpoints are written and compacted is
   described in [Checkpoints](mailbox.md#checkpoints).
   [Measurements](adr/0015-incremental-checkpoints.md#checkpoint-interval)

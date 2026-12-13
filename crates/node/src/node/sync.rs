@@ -837,10 +837,15 @@ impl Node {
                 return;
             }
         }
-        let (Ok(a), Ok(b)) = (
-            Envelope::open(&first, &self.registry),
-            Envelope::open(&second, &self.registry),
-        ) else {
+        // Without a source the proof is restored from this node's own
+        // journal, written after both envelopes verified (ADR 0089).
+        let open = |signed: &Signed<Envelope>| match source {
+            Some(_) => Envelope::open(signed, &self.registry),
+            None => signed
+                .peek(&self.registry)
+                .and_then(|peeked| Envelope::reopen_peeked(peeked, &self.registry)),
+        };
+        let (Ok(a), Ok(b)) = (open(&first), open(&second)) else {
             return;
         };
         let (x, y) = (&a.envelope, &b.envelope);

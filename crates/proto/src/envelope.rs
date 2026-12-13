@@ -390,6 +390,17 @@ impl Envelope {
         })
     }
 
+    /// What [`Envelope::open_peeked`] returns, without checking the
+    /// signature: for an envelope this node verified before it wrote it to
+    /// its own journal. See [`Peeked::reopen`].
+    pub fn reopen_peeked(peeked: Peeked<'_, Envelope>, registry: &Registry) -> Result<Verified> {
+        let opened = peeked.reopen(registry)?;
+        Ok(Verified {
+            id: MsgId(opened.id),
+            envelope: opened.value,
+        })
+    }
+
     /// Whether this envelope carries an encrypted control entry.
     pub fn is_sealed_control(&self) -> bool {
         self.body

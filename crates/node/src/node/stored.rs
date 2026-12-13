@@ -198,10 +198,10 @@ impl Node {
         let (outbox, kept) = (self.outbox.len(), self.stored.len());
         match stored {
             Stored::Envelope(signed) => {
-                self.on_envelope(signed, Arrival::Journal(None));
+                self.on_envelope(signed, Arrival::Written(None));
             }
             Stored::TimedEnvelope { signed, arrived_ms } => {
-                self.on_envelope(signed, Arrival::Journal(Some(arrived_ms)));
+                self.on_envelope(signed, Arrival::Written(Some(arrived_ms)));
             }
             Stored::Fork(first, second) => self.on_fork(None, first, second),
             Stored::Renewal {

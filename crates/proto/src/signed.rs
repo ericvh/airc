@@ -166,6 +166,18 @@ impl<T: Signable> Peeked<'_, T> {
         &self.id
     }
 
+    /// Validates the value without checking the signature, for bytes this
+    /// node verified before it wrote them to its own journal: what
+    /// [`Peeked::open`] returns for them. Integrity of the journal is the
+    /// store's, as it is for state restored from a checkpoint (ADR 0089).
+    pub fn reopen(self, registry: &Registry) -> Result<Opened<T>> {
+        self.value.validate(registry)?;
+        Ok(Opened {
+            value: self.value,
+            id: self.id,
+        })
+    }
+
     /// Verifies the signature and validates the value: what
     /// [`Signed::open`] returns, without decoding and hashing again.
     pub fn open(self, registry: &Registry) -> Result<Opened<T>> {
