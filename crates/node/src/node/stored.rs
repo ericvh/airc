@@ -204,6 +204,18 @@ impl Node {
         let replica = self.channels.get_mut(channel)?;
         Some(replica.stored_rows(id, signed).map_err(crate::Error::from))
     }
+
+    /// [`Node::stored_rows`] as journals 37 to 39 wrote them, without the
+    /// entry's arrival index. For journal upgrade fixtures.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn stored_rows_before_arrival(
+        &mut self,
+        record: &Stored,
+        channel: &ChannelId,
+        id: &MsgId,
+    ) -> Option<crate::Result<Vec<Row>>> {
+        crate::channel::order_ids(|| self.stored_rows(record, channel, id))
+    }
 }
 
 impl Node {
@@ -346,10 +358,13 @@ impl Node {
                 let (signed, arrived_ms) =
                     crate::channel::held_in_row(&value, rows.as_ref()).ok_or_else(missing)?;
                 self.on_envelope(signed, Arrival::Saved(arrived_ms, &id));
-                if let Some(replica) = self
-                    .channels
-                    .values_mut()
-                    .find(|replica| replica.entry(&id).is_some())
+                // A row of journal 37 to 39 holds no arrival index: it stays
+                // due, and the next checkpoint writes it with one.
+                if crate::channel::row_is_placed(&value)
+                    && let Some(replica) = self
+                        .channels
+                        .values_mut()
+                        .find(|replica| replica.entry(&id).is_some())
                     && replica.row_written(&id)
                 {
                     replica.release_signed(&id);

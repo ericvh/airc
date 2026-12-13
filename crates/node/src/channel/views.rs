@@ -979,7 +979,10 @@ impl Channel {
     /// Whether entry `id` counts as unread for `reader`, and whether that
     /// lasts until a change forgets it: not for a card, which compares with
     /// its author's other cards, nor for an agent reader where the hops of
-    /// the entry's reply chain decide it.
+    /// the entry's reply chain decide it, nor for an entry the reader cannot
+    /// read now, which a later entry, a reply to a hidden message or a body
+    /// fetched again, can make readable. Checking such an entry decrypts
+    /// nothing.
     fn counts_unread(
         &mut self,
         reader: &Reader<'_>,
@@ -1009,7 +1012,7 @@ impl Channel {
             .as_ref()
             .is_some_and(|body| matches!(body, Body::Subchannel(_) | Body::SubMention { .. }));
         match self.readable(reader, sub, id, registry, false) {
-            None => (false, !reader.agent && !linked),
+            None => (false, false),
             // A card that keeps its author's name is not counted.
             Some((Body::Card(card), ..)) => {
                 let envelope = &self.entries[id].envelope;

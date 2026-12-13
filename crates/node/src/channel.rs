@@ -32,8 +32,8 @@ pub use attachments::Attachment;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use checkpoint::version_3_reading;
 pub(crate) use checkpoint::{
-    author_row_of, decode_row, held_in_row, inline_key_indexes, order_ids, row_key, run_row_of,
-    version_3, view_ids,
+    author_row_of, decode_row, held_in_row, inline_key_indexes, order_ids, row_is_placed, row_key,
+    run_row_of, version_3, view_ids,
 };
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};

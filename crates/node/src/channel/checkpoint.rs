@@ -384,6 +384,13 @@ pub(super) fn signed_in_row(
     }
 }
 
+/// Whether an entry's row holds its arrival index, as rows since
+/// checkpoint version 19 do.
+pub(crate) fn row_is_placed(value: &[u8]) -> bool {
+    decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value)
+        .is_ok_and(|state| matches!(state, EntryState::Placed(..)))
+}
+
 /// Decodes a row into the entry's ID, the entry, with the authors' keys
 /// `authors` names, and the arrival index the row places it at, which rows
 /// since checkpoint version 19 hold.

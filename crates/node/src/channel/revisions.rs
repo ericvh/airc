@@ -954,6 +954,9 @@ impl Channel {
             self.discard_body(target);
             self.withhold(target, target.clone(), keyless);
         }
+        // Whether the target counts as unread changes whether or not a
+        // body was discarded here.
+        self.forget_counted();
     }
 
     /// Whether entry `id` with body `body` is an edit, a reaction, or an

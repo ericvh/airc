@@ -68,6 +68,22 @@ Feature: Read earlier checkpoints and their tails
       When I open the journal
       Then the original checkpoint and one later message survive
 
+    Scenario Outline: Rewrite a row journal <journal> saved for its tail in the current layout
+      Given journal <journal> with checkpoint <layout> and a later message saved in its row
+      When I open the journal
+      Then the original checkpoint and one later message survive
+      When I checkpoint the restored node
+      And I open the journal
+      Then the journal holds a current checkpoint
+      And the history survives another restart
+
+      Examples:
+        | journal | layout |
+        | 37      | 17     |
+        | 38      | 17     |
+        | 38      | 18     |
+        | 39      | 19     |
+
     Scenario: Preserve the envelope versions across the upgrade
       Given journal 21 with checkpoint 5 and a later message
       When I open the journal

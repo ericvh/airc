@@ -144,7 +144,14 @@ fn earlier(w: &mut Disk, version: u32, layout: u8, in_row: String) {
             .map(|record| match record.envelope() {
                 Some(_) => {
                     let (channel, id) = ids.next().unwrap();
-                    for (key, value) in node.stored_rows(record, channel, id).unwrap().unwrap() {
+                    // As the build of that layout wrote them: rows hold
+                    // their arrival index since checkpoint version 19.
+                    let written = if layout < 19 {
+                        node.stored_rows_before_arrival(record, channel, id)
+                    } else {
+                        node.stored_rows(record, channel, id)
+                    };
+                    for (key, value) in written.unwrap().unwrap() {
                         expected.rows.insert(key.clone(), value.clone());
                         rows.push((key, value));
                     }
