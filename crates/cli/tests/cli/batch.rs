@@ -133,10 +133,14 @@ fn a_refused_batch_writes_nothing_and_its_records_go_on_alone() {
     assert!(refused.is_err());
     assert!(party.chats(&channel).is_empty());
 
-    let input: String = ["b1", "b2", too_long.as_str(), "b4"]
-        .iter()
-        .map(|text| format!("{}\n", json!({ "text": text })))
-        .collect();
+    let input =
+        ["b1", "b2", too_long.as_str(), "b4"]
+            .iter()
+            .fold(String::new(), |mut input, text| {
+                input.push_str(&json!({ "text": text }).to_string());
+                input.push('\n');
+                input
+            });
     let (out, _, exit) = party.plain(
         &["--json", "message", "send", &channel, "--batch"],
         Some(&input),
