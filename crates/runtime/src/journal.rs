@@ -38,6 +38,13 @@ impl airc_node::SavedRows for StoreRows {
     fn row(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.0.row(key).ok().flatten()
     }
+
+    fn read(&self, key: &[u8]) -> Result<Option<Vec<u8>>, airc_node::RowUnreadable> {
+        self.0.row(key).map_err(|error| {
+            tracing::warn!(%error, "a checkpoint row could not be read");
+            airc_node::RowUnreadable
+        })
+    }
 }
 
 impl JournalContents {

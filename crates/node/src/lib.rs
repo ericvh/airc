@@ -37,7 +37,18 @@ pub trait SavedRows: Send + Sync {
     /// read. A row that cannot be read leaves its entry unavailable to
     /// send until the next restart, as a pruned entry is.
     fn row(&self, key: &[u8]) -> Option<Vec<u8>>;
+
+    /// [`SavedRows::row`], telling a row the store does not hold, `None`,
+    /// from one it could not read, an error. A change that would replace
+    /// what a row holds waits for a read that succeeds.
+    fn read(&self, key: &[u8]) -> std::result::Result<Option<Vec<u8>>, RowUnreadable> {
+        Ok(self.row(key))
+    }
 }
+
+/// A row of the driver's checkpoint store that could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowUnreadable;
 pub use node::activity_feed::{
     ActivityEntry, ActivityKind, ActivityOrder, ActivityPreview, ActivityReaction,
 };

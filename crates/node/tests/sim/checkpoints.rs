@@ -13,14 +13,26 @@ use std::sync::Arc;
 pub(super) struct Saved {
     state: Vec<u8>,
     rows: Arc<std::sync::Mutex<BTreeMap<Vec<u8>, Vec<u8>>>>,
+    unreadable: Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// The rows of a [`Saved`], read by key.
-struct SharedRows(Arc<std::sync::Mutex<BTreeMap<Vec<u8>, Vec<u8>>>>);
+/// The rows of a [`Saved`], read by key; while `unreadable` is set, every
+/// read fails, as a store that cannot be read does.
+struct SharedRows(
+    Arc<std::sync::Mutex<BTreeMap<Vec<u8>, Vec<u8>>>>,
+    Arc<std::sync::atomic::AtomicBool>,
+);
 
 impl airc_node::SavedRows for SharedRows {
     fn row(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.0.lock().unwrap().get(key).cloned()
+        self.read(key).ok().flatten()
+    }
+
+    fn read(&self, key: &[u8]) -> Result<Option<Vec<u8>>, airc_node::RowUnreadable> {
+        if self.1.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(airc_node::RowUnreadable);
+        }
+        Ok(self.0.lock().unwrap().get(key).cloned())
     }
 }
 
@@ -46,7 +58,10 @@ impl Saved {
     }
 
     pub(super) fn reader(&self) -> Arc<dyn airc_node::SavedRows> {
-        Arc::new(SharedRows(Arc::clone(&self.rows)))
+        Arc::new(SharedRows(
+            Arc::clone(&self.rows),
+            Arc::clone(&self.unreadable),
+        ))
     }
 
     pub(super) fn checkpoint(&self) -> Checkpoint {
@@ -406,6 +421,9 @@ fn a_signed_run_restores_from_one_row_of_its_signature() {
         let row = &rows[&airc_proto::encode(id).unwrap()];
         assert!(row.len() < signature.bytes.len(), "{} bytes", row.len());
     }
+    // Deleting the channel deletes every row a checkpoint wrote for it.
+    let removed: BTreeSet<Vec<u8>> = world.node(&peer).row_keys(&channel).into_iter().collect();
+    assert!(rows.keys().all(|key| removed.contains(key)));
 
     let (mut restarted, _) = world.detached_node("alice", "alice", "restart");
     restarted.read_saved_rows(saved.reader());
@@ -421,5 +439,53 @@ fn a_signed_run_restores_from_one_row_of_its_signature() {
             .node(&peer)
             .read(&me, &channel, 0, usize::MAX)
             .unwrap()
+    );
+}
+
+/// A retraction while the store cannot be read keeps the target's signed
+/// header: the body is discarded at a later recheck, not the header with
+/// it (review of ADR 0089).
+#[test]
+fn a_retraction_while_rows_cannot_be_read_keeps_the_signed_header() {
+    let mut world = World::new(91);
+    let (channel, parties) = shared_channel(&mut world, &["alice"]);
+    let (peer, alice) = parties[0].clone();
+    let target = world.say(&peer, &alice, &channel, "to retract");
+    let mut saved = Saved::default();
+    saved.write(world.node(&peer));
+    saved
+        .unreadable
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let key = world.fresh();
+    let now = world.now_ms;
+    world
+        .node(&peer)
+        .retract(
+            &alice,
+            &channel,
+            airc_node::RetractMessage {
+                target: target.clone(),
+                visibility: airc_proto::Visibility::Shown,
+                reason: None,
+                public: false,
+            },
+            key,
+            now,
+        )
+        .unwrap();
+    saved
+        .unreadable
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    world.say(&peer, &alice, &channel, "later");
+    saved.write(world.node(&peer));
+    let header = world.node(&peer).export(&channel, &target).unwrap();
+    let opened = Envelope::open(&header, &world.registry).unwrap();
+    assert_eq!(opened.id, target);
+    assert!(
+        opened
+            .envelope
+            .body
+            .sealed()
+            .is_some_and(|sealed| sealed.ciphertext.is_empty())
     );
 }

@@ -739,7 +739,12 @@ impl Channel {
     ) -> Option<(MsgId, RetractionKind)> {
         let found = self.authorized_retraction(target, registry)?;
         let signed = self.entries.get(target)?.is_signed();
-        let envelope = self.full_envelope(target)?;
+        // A body whose row cannot be read is judged by its header: a
+        // retraction of a detachable body applies to it.
+        let envelope = match self.full_envelope(target) {
+            Some(envelope) => envelope,
+            None => std::borrow::Cow::Borrowed(&*self.entries.get(target)?.envelope),
+        };
         self.applies_to(&envelope, signed, registry)
             .then_some(found)
     }
@@ -1027,11 +1032,21 @@ impl Channel {
         if !self.entries.get(id).is_some_and(super::Entry::holds_body) {
             return;
         }
-        let detached = (self.entries[id].envelope.version
-            >= airc_proto::DETACHABLE_ENVELOPE_VERSION)
-            .then(|| self.signed(id))
-            .flatten()
-            .and_then(|signed| Envelope::detach(&signed).ok());
+        let detachable =
+            self.entries[id].envelope.version >= airc_proto::DETACHABLE_ENVELOPE_VERSION;
+        let signed = if detachable {
+            match self.signed_or_unreadable(id) {
+                Ok(signed) => signed,
+                // The signed header is kept: the next recheck tries again.
+                Err(crate::RowUnreadable) => {
+                    self.revisions.mark_recheck();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let detached = signed.and_then(|signed| Envelope::detach(&signed).ok());
         let entry = self.entries.get_mut(id).expect("held");
         entry.held = detached.map_or(super::Held::Unsigned, super::Held::Memory);
         entry.shed = None;

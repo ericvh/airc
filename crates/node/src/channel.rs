@@ -661,6 +661,28 @@ impl Channel {
 
     /// The signed envelope of entry `id`, from memory or read back from its
     /// checkpoint row. `None` when it is pruned, or its row cannot be read.
+    /// [`Channel::signed`], telling an entry whose row could not be read,
+    /// an error, from one held without its signed envelope, `None`.
+    pub(crate) fn signed_or_unreadable(
+        &self,
+        id: &MsgId,
+    ) -> Result<Option<Signed<Envelope>>, crate::RowUnreadable> {
+        let Some(entry) = self.entries.get(id) else {
+            return Ok(None);
+        };
+        if !matches!(entry.held, Held::Saved) {
+            return Ok(self.signed(id));
+        }
+        let Some(rows) = self.saved_rows.as_ref() else {
+            return Err(crate::RowUnreadable);
+        };
+        let key = row_key(id).map_err(|_| crate::RowUnreadable)?;
+        let value = rows.read(&key)?.ok_or(crate::RowUnreadable)?;
+        checkpoint::signed_in_row(&value, &entry.envelope.author, rows.as_ref())
+            .map(Some)
+            .ok_or(crate::RowUnreadable)
+    }
+
     pub(crate) fn signed(&self, id: &MsgId) -> Option<Signed<Envelope>> {
         match &self.entries.get(id)?.held {
             Held::Unsigned => None,

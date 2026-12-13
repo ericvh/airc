@@ -404,6 +404,14 @@ impl Node {
         self.channels.values().map(Channel::signed_in_memory).sum()
     }
 
+    /// The keys of the rows that deleting `channel` removes. For tests.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn row_keys(&self, channel: &ChannelId) -> Vec<Vec<u8>> {
+        self.channels
+            .get(channel)
+            .map_or_default(|replica| replica.row_keys().collect())
+    }
+
     /// The entries of `channel` that no held entry refers to, which new
     /// entries cite as parents. For tests.
     #[cfg(any(test, feature = "test-utils"))]

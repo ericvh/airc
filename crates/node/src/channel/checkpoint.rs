@@ -771,6 +771,19 @@ impl Channel {
         self.saved_authors.extend(authors);
     }
 
+    /// Notes the run of `signed`, if it is an entry of one, as held by the
+    /// store in a row.
+    fn note_run_of(&mut self, signed: &Signed<Envelope>) {
+        if signed.payload().first() == Some(&airc_proto::RUN_ENVELOPE_VERSION)
+            && let Ok(proof) = airc_proto::RunProofView::of(signed.signature())
+        {
+            self.saved_runs.insert(run_name_of(
+                signed.signature().suite,
+                proof.signature_bytes(),
+            ));
+        }
+    }
+
     /// Notes the runs whose signatures the store holds in rows, so that
     /// they are not written again and are deleted with the replica.
     pub(crate) fn note_saved_runs(&mut self, runs: impl IntoIterator<Item = KeyFingerprint>) {
@@ -850,7 +863,13 @@ impl Channel {
     /// the signed envelopes leave memory: every entry now has its row
     /// (ADR 0089).
     pub(crate) fn saved(&mut self, rows: Option<&Arc<dyn crate::SavedRows>>) {
-        self.unsaved.clear();
+        // The rows just written hold the signatures of these entries' runs:
+        // noted, so that deleting the replica deletes them (ADR 0090).
+        for id in std::mem::take(&mut self.unsaved) {
+            if let Some(signed) = self.signed(&id) {
+                self.note_run_of(&signed);
+            }
+        }
         if let Some(rows) = rows {
             self.read_saved_rows(rows);
             for entry in self.entries.values_mut() {
