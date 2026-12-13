@@ -3,8 +3,11 @@
 ## Status
 
 Proposed on 2026-12-12. The component measurements below exist. The
-short-contact catch-up baseline, scheduling changes, and end-to-end
-attachment benchmark are pending. The order applies to performance work only.
+short-contact catch-up workload runs in the node simulator, and the
+[bounded recent share](#catch-up-results) of a sync response is
+implemented. The release-daemon measurement over a controlled link,
+batching by encoded size, and the end-to-end attachment benchmark are
+pending. The order applies to performance work only.
 
 ## Context
 
@@ -73,6 +76,60 @@ envelopes. Preserve membership, subscription, history, retention, and
 retraction rules when choosing entries. Leave
 [rarest-first scheduling](../adr-review.md#bittorrent-techniques-applicable-to-these-findings)
 for a follow-up after measuring this workload.
+
+#### Catch-up results
+
+`benchmark_catch_up_in_a_short_connection` in the
+[node simulator](../../crates/node/tests/sim/catch_up.rs) seeds a hybrid
+channel with four members and an authorised keyless mailbox. Bob holds
+the start of the conversation, then misses 1,200 messages, four 1 MiB
+attachments in 32 KiB pieces, the removal of Dave, which starts a new
+epoch, and 120 messages under that epoch. Bob then reaches one source
+over a link of 131,072 bytes per second in each direction with 40 ms
+one-way latency. Each side starts a sync round on connection and every
+two seconds after it. Datagrams still queued at 30 seconds are lost.
+Node processing takes no simulated time, and the run is deterministic.
+
+```sh
+cargo test --release --locked -p airc-node --test sim \
+  catch_up::benchmark_catch_up_in_a_short_connection -- --exact --ignored --nocapture
+```
+
+At revision `4fe8783c2b0c` with Rust 1.100.1 on an Apple M1 Pro, both
+sources gave the same result.
+
+| Response order | First recent message readable | Recent messages readable at 30 s | Envelopes delivered | Of those, new | Bytes delivered to Bob |
+|---|---:|---:|---:|---:|---:|
+| Arrival order from the start of the log | never | 0 of 120 | 648 | 256 | 3.91 MB |
+| Membership and keys, then 128 newest, then from the start | 0.61 s | 120 of 120 | 560 | 256 | 3.93 MB |
+
+After the window, Bob reconnected without a byte limit and converged in
+four rounds from Alice in both orders. From the mailbox it took four
+rounds with the old order and five with the new one. Bob retrieved and
+verified all four attachments in every case.
+
+The new order is kept. It applies only when a page lacks more than one
+response of 256 entries. Fork evidence still goes first, and the walk
+from the start fills the rest of each response, so repeated connections
+advance both ends of the backlog. The
+[catch-up scenario](../../crates/node/tests/features/sim/sync/catch-up.feature)
+fails with the old order.
+
+Cost, from eight alternating release runs of the delivery and catch-up
+benchmark with 8,000 messages under a load average near 18: the run
+retired 16.84 G instructions with the old order and 17.31 G with the new
+one, a 2.8% increase with under 0.1% spread within each variant. The
+late member's unrestricted catch-up took 19 rounds instead of 17, and
+its time per message rose from 69–72 µs to 79–82 µs, excluding one
+baseline run at 90.5 µs. The extra rounds are unexplained.
+
+Each two-second round re-sends the response that is still in transit.
+At this rate the first 256 entries take longer than the window to
+drain. 60% of the envelopes delivered under the old order, and 54% under
+the new one, repeated entries already sent. Repeats queued behind them
+accounted for about 500 datagrams lost at the cutoff. Bounding the bulk
+bytes offered per peer, below, addresses this waste and is the next
+experiment.
 
 #### Batch by encoded size and priority
 
@@ -236,7 +293,10 @@ regression. The relative costs of these workflows remain unknown.
 
 Use the [node simulator](../../crates/node/tests/sim.rs) to exercise the
 scheduling policy across repeated partitions, including a missed key
-rotation and conflicting heads. Check that old history still advances
+rotation and conflicting heads. The
+[catch-up results](#catch-up-results) cover one partition with a missed
+key rotation. Repeated short connections, conflicting heads and
+mixed-version peers remain to be exercised. Check that old history still advances
 and that both mixed-version directions converge. Measure the 30-second
 workload with release daemons through the local API over a controlled
 link. Repeat on an iroh relay and through a restarted mailbox. Record

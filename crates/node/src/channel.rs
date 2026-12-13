@@ -32,6 +32,7 @@ pub use attachments::Attachment;
 pub(crate) use checkpoint::{decode_row, row_key, version_3};
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
+pub use replication::MAX_SYNC_RESPONSE;
 pub(crate) use replication::MailboxAccess;
 pub use retention::Retention;
 pub use revisions::{Edited, Retraction, RetractionKind, Revision, RevisionText};

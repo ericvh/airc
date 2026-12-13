@@ -831,12 +831,16 @@ byte comes first, followed by the canonical encoding.
   the domain and the whole payload, so it is the same entry, verified when
   stored. Any other is verified from the same decoding and ID. An entry the node signs itself is admitted without verifying the
   signature it has just made. Every other envelope is verified.
-- A response carries at most 256 envelopes, in arrival order after any
-  conflicting heads. A replica that holds nothing in the requested page
+- A response carries at most 256 envelopes, after any conflicting heads. A replica that holds nothing in the requested page
   beyond what the summary reports, and no conflicting head, answers
   without walking its log. When the positions the summary lacks number at
   most 256, it looks them up by position and orders them from the end of
-  its log. Otherwise it walks the log from the start twice until the
+  its log. Otherwise, of the entries it holds with their body, it sends
+  first the membership and key operations the peer lacks, since content
+  citing them waits until they arrive, then up to 128 entries taken from
+  the newest end of its log, so that a short connection reaches the recent
+  conversation ([ADR 0084](adr/0084-end-to-end-performance.md#first-workload--catch-up-during-a-30-second-connection)).
+  It then walks the log from the start twice until the
   response is full: first for entries it holds with their body, then for
   headers it holds alone. A sync 9 peer does not report bare positions,
   and the first pass keeps headers it may already hold from filling every

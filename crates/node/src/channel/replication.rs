@@ -470,8 +470,8 @@ impl Channel {
 
     /// Held entries that `theirs` lacks and that one of `readers`, or a
     /// successor seat with access to the `seat` content epochs, may be
-    /// given, in arrival order. `sync` is the version the peer sent
-    /// `theirs` in.
+    /// given, in the order [`Channel::offer_lacking`] describes. `sync` is
+    /// the version the peer sent `theirs` in.
     ///
     /// Where the peer's head for an author, or the head of one of its bare
     /// ranges, differs from the entry held at that position, the author's
@@ -546,9 +546,15 @@ impl Channel {
     }
 
     /// Passes `take` the held heads of `peer`'s disputed authors, then the
-    /// entries it lacks in arrival order, until `take` reports a full
-    /// batch. Witnesses of a fork go first even if the common prefix would
-    /// fill the batch.
+    /// entries it lacks, until `take` reports a full batch. Witnesses of a
+    /// fork go first even if the common prefix would fill the batch.
+    ///
+    /// When the lacking entries fit one batch they follow arrival order.
+    /// Otherwise membership and key operations come next, since content
+    /// that cites them waits until they arrive, then at most
+    /// [`RECENT_SHARE`] of the newest entries, and then the log from its
+    /// start, so that a short connection can read the recent conversation
+    /// and repeated ones still advance older history (ADR 0084).
     fn offer_lacking(
         &mut self,
         peer: &PeerLogs<'_>,
@@ -575,25 +581,56 @@ impl Channel {
             }
             return;
         }
-        // Otherwise the log is walked from its start twice: first for
-        // entries held with their body, then for headers held alone, which
-        // a peer may hold already. A peer that does not count this
-        // replica's bare headers as held is not offered them, as in
-        // `lacking`. A full batch ends the walk early. The first pass notes
-        // where the headers are, so the second visits only those.
-        // An entry the peer reports as held is passed over without `take`.
+        // An entry held with its body that the peer does not report.
+        let offered = |this: &Self, index: usize| {
+            let id = &this.order[index];
+            let entry = &this.entries[id];
+            entry.holds_body()
+                && !peer.reports(&entry.envelope.author, entry.envelope.seq)
+                && !heads.contains(id)
+        };
+        let mut early = BTreeSet::new();
+        for index in 0..self.order.len() {
+            if offered(self, index) && is_acl(&self.entries[&self.order[index]].envelope) {
+                early.insert(index);
+                let id = self.order[index].clone();
+                if take(self, &id) {
+                    return;
+                }
+            }
+        }
+        let mut recent = 0;
+        for index in (0..self.order.len()).rev() {
+            if recent == RECENT_SHARE {
+                break;
+            }
+            if early.contains(&index) || !offered(self, index) {
+                continue;
+            }
+            early.insert(index);
+            recent += 1;
+            let id = self.order[index].clone();
+            if take(self, &id) {
+                return;
+            }
+        }
+        // Then the log is walked from its start twice: first for entries
+        // held with their body, then for headers held alone, which a peer
+        // may hold already. A peer that does not count this replica's bare
+        // headers as held is not offered them, as in `lacking`. A full
+        // batch ends the walk early. The first pass notes where the headers
+        // are, so the second visits only those. An entry the peer reports
+        // as held is passed over without `take`.
         let mut headers = Vec::new();
         for index in 0..self.order.len() {
-            let id = &self.order[index];
-            let entry = &self.entries[id];
-            if !entry.holds_body() {
+            if !self.entries[&self.order[index]].holds_body() {
                 headers.push(index);
                 continue;
             }
-            if peer.reports(&entry.envelope.author, entry.envelope.seq) || heads.contains(id) {
+            if early.contains(&index) || !offered(self, index) {
                 continue;
             }
-            let id = id.clone();
+            let id = self.order[index].clone();
             if take(self, &id) {
                 return;
             }
@@ -784,8 +821,13 @@ fn insert_position(ranges: &mut Vec<(u64, u64)>, position: u64) -> bool {
     true
 }
 
-/// Most entries [`Channel::missing_for`] returns at once.
-const BATCH: usize = 256;
+/// Most entries one sync response carries for a page of a peer's summary.
+pub const MAX_SYNC_RESPONSE: usize = 256;
+const BATCH: usize = MAX_SYNC_RESPONSE;
+
+/// Most entries a response takes from the newest end of the log when more
+/// than a response is missing.
+const RECENT_SHARE: usize = BATCH / 2;
 
 /// The positions from `start` to `end` that ascending, disjoint `ranges` do
 /// not cover, as inclusive ranges in order.

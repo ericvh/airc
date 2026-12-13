@@ -67,10 +67,15 @@ exporter and rehearse both targets in Grafana.
 
 [ADR 0084](adr/0084-end-to-end-performance.md) puts
 [short-contact catch-up](adr/0084-end-to-end-performance.md#first-workload--catch-up-during-a-30-second-connection)
-first among performance workloads. Measure how quickly recent messages
-become readable and how many arrive in a 30-second connection, then check
-that later reconnects finish the backlog. Follow with attachment upload
-through verified retrieval on a second peer.
+first among performance workloads. In the
+[node simulator](adr/0084-end-to-end-performance.md#catch-up-results),
+a returning member read 120 of 120 recent messages in 30 seconds once a
+response sent membership and keys, then the newest entries, then the
+oldest. The previous order allowed it to read none. Next, bound the
+bulk bytes offered per peer, since repeated responses made up over half
+the delivered envelopes. Then measure release daemons over a controlled
+link, an iroh relay and a restarted mailbox. Follow with attachment
+upload through verified retrieval on a second peer.
 
 [ADR 0085](adr/0085-continuous-history-scrolling.md) proposes continuous
 scrolling through conversations and threads. Verify that loading either

@@ -35,6 +35,8 @@ mod bare_headers;
 mod behaviour;
 #[path = "sim/benchmark.rs"]
 mod benchmark;
+#[path = "sim/catch_up.rs"]
+mod catch_up;
 #[path = "sim/checkpoints.rs"]
 mod checkpoints;
 #[path = "sim/contracts.rs"]

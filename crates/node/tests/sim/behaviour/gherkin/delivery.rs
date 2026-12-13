@@ -238,3 +238,53 @@ fn cannot_open_original(s: &mut Scenario, reader: String, text: String, channel:
             .is_err()
     );
 }
+
+#[when(regex = r"^(\w+) sends more messages than one sync response carries$")]
+fn send_backlog(s: &mut Scenario, author: String) {
+    let c = s.channel();
+    for index in 0..airc_node::MAX_SYNC_RESPONSE + 8 {
+        c.send(&author, &format!("Backlog {index}"), None, None)
+            .unwrap();
+    }
+}
+
+#[when(regex = r"^(\w+) receives one sync response from (\w+)$")]
+fn one_response(s: &mut Scenario, receiver: String, sender: String) {
+    let c = s.channel();
+    let now = c.world.now_ms;
+    let (to, from) = (
+        c.participants[&receiver].0.clone(),
+        c.participants[&sender].0.clone(),
+    );
+    // Only the exchange itself is delivered, not entries queued before it.
+    c.world.node(&to).take_outbox();
+    c.world.node(&from).take_outbox();
+    c.world.node(&to).sync(&from, now).unwrap();
+    for datagram in c.world.node(&to).take_outbox() {
+        if datagram.to == from {
+            c.world.node(&from).handle(&datagram, now);
+        }
+    }
+    let mut envelopes = 0;
+    for datagram in c.world.node(&from).take_outbox() {
+        if datagram.to == to {
+            if let Ok(Wire::Envelopes(batch)) = Wire::from_bytes(&datagram.bytes) {
+                envelopes += batch.len();
+            }
+            c.world.node(&to).handle(&datagram, now);
+        }
+    }
+    assert_eq!(envelopes, airc_node::MAX_SYNC_RESPONSE, "one full response");
+    // The receiver's own answer to the response is not delivered.
+    c.world.node(&to).take_outbox();
+}
+
+#[then(regex = r"^the history (\w+) reads includes these messages:$")]
+fn history_includes(s: &mut Scenario, actor: String, #[step] step: &cucumber::gherkin::Step) {
+    let c = s.channel();
+    let (peer, key) = c.participants[&actor].clone();
+    let chats = c.world.chats(&peer, &key, &c.id);
+    for [text] in rows(step, ["Message"]) {
+        assert!(chats.contains(text), "{actor} cannot read {text:?}");
+    }
+}
