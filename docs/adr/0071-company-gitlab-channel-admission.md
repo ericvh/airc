@@ -113,7 +113,8 @@ project before using the link. [Project request proposal](https://github.com/hug
 - New challenges use version 2 and sign the full GitLab instance URL.
   Version 1 proof remains readable for its original root-mounted
   instance, subject to the current admission policy. The local ledger
-  replaces a pending challenge atomically and consumes a proof only if
+  retires a pending challenge before posting a replacement. If posting
+  fails, issue a fresh challenge. The ledger consumes a proof only if
   the reviewed challenge is still current. If review fails before
   consumption, the operator can retry a still-current proof. If
   the proof has been consumed and the grant is still pending, issue a
@@ -159,12 +160,16 @@ simulated GitLab replies for a deployment under a URL path. It verifies
 an explicit reader grant, history from admission, write refusal, and
 explicit revocation after a loss of GitLab eligibility.
 
-PR #6 reports a disposable GitLab API trial with separate requester and
-operator accounts. The trial verified a signed challenge, single-use proof
-consumption, and an explicit reader grant with history from admission.
-That trial exercised the earlier workflow. Verify the reference workflow
-on the destination GitLab installation in a disposable project before
-deploying a queue.
+The [PR #6 rehearsal](https://github.com/hugoferreira/airc/pull/6) at
+`341277f32b1c` covered browser submission, confidential issue visibility,
+version 2 proof, expiry, denial, a reader grant and explicit revocation.
+The browser used a project owner account. Two Guests used the API.
+The operator changed the group requirement to test loss of eligibility.
+The trial did not remove a human member from GitLab. It preceded the
+changes to challenge replacement and final review.
+
+Before deploying a queue, verify the intended build in a disposable
+project on the destination GitLab installation.
 
 - In a disposable intake project, use two separate requesters, a reviewer,
   and an account outside the audience. Submit an admission request, verify

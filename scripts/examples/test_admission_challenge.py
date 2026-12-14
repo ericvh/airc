@@ -170,6 +170,52 @@ class AdmissionReviewTest(unittest.TestCase):
         self.answer(replacement)
         self.assertTrue(admission.run(self.args)["verified"])
 
+    def test_lost_reply_to_reissue_leaves_no_usable_proof(self):
+        self.respond()
+        old = self.args.response_note
+        post = admission.AdmissionRequest.post_note
+
+        def lose_reply(*args):
+            post(*args)
+            raise TimeoutError("GitLab saved the note but the reply was lost")
+
+        self.args.action = "issue"
+        with patch.object(admission.AdmissionRequest, "post_note", lose_reply):
+            with self.assertRaises(TimeoutError):
+                admission.run(self.args)
+        self.answer({"challenge_note": self.notes[-1]["id"], "operator": self.user})
+        for response in (old, self.args.response_note):
+            self.args.response_note = response
+            with self.assertRaisesRegex(ValueError, "No pending challenge"):
+                admission.run(self.args)
+        self.respond()
+        self.assertTrue(admission.run(self.args)["verified"])
+
+    def test_changed_reason_stops_final_review_even_without_an_edit_note(self):
+        self.respond()
+
+        def revise_reason():
+            self.issue["description"] += "\nProject work requiring access: revised purpose"
+
+        self.before_verify = revise_reason
+        with self.assertRaisesRegex(ValueError, "changed during review"):
+            admission.run(self.args)
+
+    def test_edit_undone_during_verification_requires_fresh_proof(self):
+        self.respond()
+
+        def edit_and_restore():
+            # The final description matches the original. GitLab records both edits.
+            for _ in range(2):
+                self.notes.append({"id": len(self.notes)+1, "system": True, "body": "changed the description"})
+
+        self.before_verify = edit_and_restore
+        with self.assertRaisesRegex(ValueError, "edited"):
+            admission.run(self.args)
+        self.before_verify = lambda: None
+        self.respond()
+        self.assertTrue(admission.run(self.args)["verified"])
+
     def test_edit_and_reissue_retire_first_response(self):
         self.respond()
         old = self.args.response_note
@@ -374,7 +420,7 @@ class AdmissionReviewTest(unittest.TestCase):
             with patch.dict(os.environ, {"AIRC_STATE_DIR": str(requester)}):
                 def messages():
                     result = REAL_AIRC("message", "read", self.channel, "--after", "0")
-                    return [item["text"] for item in result["items"] if item["kind"] == "chat"]
+                    return [item["text"] for item in result["items"] if item.get("kind", "chat") == "chat"]
                 self.assertEqual(self.wait_for(messages), ["After admission"])
                 denied = subprocess.run(
                     [binary, "--json", "message", "send", self.channel, "Reader write"],

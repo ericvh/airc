@@ -110,6 +110,8 @@ class Review:
     request: AdmissionRequest
     policy: AdmissionPolicy
     operator: int
+    # Compare the full text locally without putting the reason in the signed challenge.
+    description: str
 
 
 def read_request(args, instance, intake_id=None):
@@ -128,7 +130,7 @@ def read_request(args, instance, intake_id=None):
         instance=location.instance, intake_project=project.id, issue=args.issue,
         requester=gitlab.numeric_id(issue["author"]["id"]), channel=args.channel,
         **signed_fields(issue["description"]),
-    ), label
+    ), label, issue["description"]
 
 
 def active_member(member, requester):
@@ -198,12 +200,12 @@ def read_review(args):
     queue = IntakeConfig.load(args.config)
     operator = account_id(queue.instance)
     require(operator in queue.reviewers, "Use an authorized reviewer account.")
-    request, label = read_request(args, queue.instance, queue.project)
+    request, label, description = read_request(args, queue.instance, queue.project)
     require(request.requester != operator, "Use a reviewer account distinct from the issue author.")
     policy = queue.channels.get(label)
     require(policy is not None and policy.channel == request.channel,
             "The issue label does not map to the selected AiRC channel.")
-    return Review(request, policy, operator)
+    return Review(request, policy, operator, description)
 
 
 def review_again(args, review, forge_project):
@@ -223,20 +225,27 @@ def ledger(path):
 
 def issue(args, review, forge_project):
     request = review.request
+    key = request.ledger_key
     with ledger(args.ledger) as db:
-        # Serialize challenge postings so the ledger records the last successful issuance.
+        # Retire the old proof durably before GitLab can publish its replacement.
+        # A lost response or crash then requires fresh issuance. A competing
+        # issuer may have posted a new challenge while we reacquired the lock.
+        db.execute("DELETE FROM pending WHERE request = ?", (key,))
+        db.commit()
         db.execute("BEGIN IMMEDIATE")
+        require(db.execute("SELECT 1 FROM pending WHERE request = ?", (key,)).fetchone() is None,
+                "Another reviewer issued a challenge. Check the pending request.")
         now = int(time.time())
         challenge = dict(version=2, **asdict(request), forge_project=forge_project,
                          issued=now, expires=now + VALIDITY_SECONDS, nonce=secrets.token_hex(32))
         note_id = request.post_note(CHALLENGE_V2, challenge)
-        db.execute("INSERT OR REPLACE INTO pending VALUES (?, ?, ?, ?)",
-                   (request.ledger_key, note_id, json.dumps(challenge), review.operator))
+        db.execute("INSERT INTO pending VALUES (?, ?, ?, ?)",
+                   (key, note_id, json.dumps(challenge), review.operator))
         return {"challenge_note": note_id, "operator": review.operator}
 
 
 def respond(args):
-    request, _ = read_request(args, args.instance)
+    request, _, _ = read_request(args, args.instance)
     user = account_id(request.instance)
     require(request.requester == user, "Sign in as the issue author.")
     source = request.issue_api(f"/notes/{args.challenge_note}")
@@ -254,7 +263,6 @@ def verify_response(request, note_id, response_id, challenge):
     require(reply["author"]["id"] == request.requester, "Response must come from the original GitLab author.")
     proof = note_data(reply, RESPONSE)
     require(proof.get("challenge_note") == note_id, "Response refers to another challenge.")
-    unchanged_since(request, note_id)
     signature = proof["signature"]
     require(isinstance(signature, str) and len(signature) <= 32768
             and re.fullmatch(r"(?:[0-9a-fA-F]{2})+", signature), "Invalid admission signature.")
@@ -286,6 +294,8 @@ def verify(args, review, forge_project):
             "Challenge note changed.")
     verify_response(request, note_id, args.response_note, challenge)
     review_again(args, review, forge_project)
+    # GitLab records edits even when the author restores the original text.
+    unchanged_since(request, note_id)
     with ledger(args.ledger) as db:
         # Network and signature checks can run without a write lock. Consume only the row reviewed.
         changed = db.execute(

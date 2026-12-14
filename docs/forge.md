@@ -259,8 +259,10 @@ with `--resume` and their own token.
    obtain it before proceeding and compare the exact contact.
 2. If the policy requires proof, complete the signed exchange described
    below. Run `verify` immediately before granting. It checks the signed
-   response and re-reads the open issue, author, contact, channel mapping,
-   current forge and eligibility before consuming the proof. When the
+   response and re-reads the open issue, author, full description, channel
+   mapping, current forge and eligibility. Before consuming the proof,
+   it checks GitLab's edit history for changes to the description since
+   the challenge, including changes the author later undid. When the
    policy allows a review without a signed response, omit `--response-note`
    and `--ledger`. When independent confirmation is required, add
    `--confirmed-contact "$CONTACT"` with the contact from the trusted route.
@@ -314,7 +316,9 @@ python3 scripts/examples/admission_challenge.py verify "$INTAKE" 12 "$CHANNEL" \
 The version 2 challenge signs the full instance URL, configured project
 ID, intake project and issue number, issue author ID, channel, exact
 contact, requested role, default history, nonce, and validity interval.
-It expires after 15 minutes. Reissuing retires the previous challenge.
+It expires after 15 minutes. The operator's ledger retires the previous
+challenge before the helper posts its replacement. If posting fails or
+times out, issue a fresh challenge even if the note appears in GitLab.
 The verifier consumes the proof once, after the final checks. A consumed
 or lost proof needs a new challenge if the request still needs approval.
 Version 1 challenges remain readable on their original root-mounted
