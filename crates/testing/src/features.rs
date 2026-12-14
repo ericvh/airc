@@ -66,24 +66,28 @@ where
         let tag = selected_tag(selector);
         let filter_tag = tag.clone();
         let place = features.display().to_string();
-        let result = W::cucumber()
-            .with_default_cli()
-            .max_concurrent_scenarios(1)
-            .retry_options(|_, _, _, _| None)
-            .fail_on_skipped()
-            .after(move |_, _, _, finished, world| match (&after, world) {
-                (Some(after), Some(world)) => {
-                    after(world, matches!(finished, ScenarioFinished::StepPassed))
-                }
-                _ => Box::pin(async {}),
-            })
-            .filter_run(features, move |feature, rule, scenario| {
-                runs_here(feature, rule, scenario)
-                    && filter_tag
-                        .as_deref()
-                        .is_none_or(|tag| tagged(feature, rule, scenario, tag))
-            })
-            .await;
+        // On the heap: a scenario's state and steps, kept inline, fill the
+        // 2 MiB stack of a test thread in debug builds.
+        let result = Box::pin(
+            W::cucumber()
+                .with_default_cli()
+                .max_concurrent_scenarios(1)
+                .retry_options(|_, _, _, _| None)
+                .fail_on_skipped()
+                .after(move |_, _, _, finished, world| match (&after, world) {
+                    (Some(after), Some(world)) => {
+                        after(world, matches!(finished, ScenarioFinished::StepPassed))
+                    }
+                    _ => Box::pin(async {}),
+                })
+                .filter_run(features, move |feature, rule, scenario| {
+                    runs_here(feature, rule, scenario)
+                        && filter_tag
+                            .as_deref()
+                            .is_none_or(|tag| tagged(feature, rule, scenario, tag))
+                }),
+        )
+        .await;
         assert!(
             !result.execution_has_failed(),
             "{place}: {} failed or undefined steps, {} skipped steps, {} parse errors, {} hook errors",
