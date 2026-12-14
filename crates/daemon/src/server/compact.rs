@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::join::{self, CompactStage};
-use super::{Core, Request, Shared, api, channel, idem, node_error, now, result, text};
+use super::{Core, Shared, api, channel, idem, node_error, now, result, text};
 use crate::state::{self, Journal, Paths};
 
 pub(super) const JOURNAL_FAILED: &str = "journal_failed";
@@ -99,7 +99,7 @@ impl ContactReferences {
             .map(|staged| staged.token)
             .ok_or_else(|| {
                 api::Error::new(
-                    "compact_refused",
+                    api::code::COMPACT_REFUSED,
                     "this daemon has no live staged contact for that reference; stage it again",
                 )
             })
@@ -304,7 +304,7 @@ impl Shared {
         if core.journal_failed {
             return Err(journal_unavailable());
         }
-        let stored = core.node.take_stored();
+        let (stored, ids) = core.take_stored();
         let encoded = observations
             .as_ref()
             .map(|observations| observations.encode(&self.paths))
@@ -320,6 +320,7 @@ impl Shared {
             self.fail_journal(core);
             return Err(journal_unavailable());
         }
+        self.recorded(core, &stored, ids);
         core.compact = state;
         if let Some(observations) = observations {
             core.join_observations = observations;
@@ -349,144 +350,170 @@ impl Shared {
         })
     }
 
-    pub(super) async fn handle_compact(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::ChannelInviteCompact {
-                channel: id,
-                role,
-                history,
-                ttl_ms,
-                uses,
-            } => {
-                let channel = channel(&id)?;
-                if channel.is_direct()
-                    || channel.suite() != Hybrid::ID
-                    || !role.is_ordinary()
-                    || !(1..=MAX_USES).contains(&uses)
-                {
-                    return Err(api::Error::invalid(
-                        "compact invitations require a hybrid group, reader or writer, and 1 to 32 uses",
-                    ));
-                }
-                let mut core = self.core();
-                Self::check_inviter(&mut core, &self.me, &channel, history)?;
-                let capability = self.make_capability(ttl_ms)?;
-                let invitation = Invitation {
-                    capability,
-                    channel,
-                };
-                let invite = compact::invitation(&invitation).ok_or_else(too_long)?;
-                self.issue_compact(
-                    &mut core,
-                    invitation.capability.secret.invitation_verifier(),
-                    &invitation.capability,
-                    Authority::Invite {
-                        channel: invitation.channel.clone(),
-                        writer: role == api::Role::Writer,
-                        full_history: history == api::History::Full,
-                        remaining: uses,
-                        redeemed: BTreeMap::new(),
-                    },
-                )?;
-                result(api::Invite {
-                    invite,
-                    channel: text::channel(&invitation.channel),
-                    expires_ms: invitation.capability.expires_ms,
-                    uses,
-                })
-            }
-            Request::ContactIssue { ttl_ms } => {
-                let mut core = self.core();
-                let bundle = contact_bundle(&core);
-                bundle.validate(&Registry::default()).map_err(|_| {
-                    api::Error::invalid("a compact contact requires a hybrid identity")
-                })?;
-                let capability = self.make_capability(ttl_ms)?;
-                let contact = Contact {
-                    bundle: bundle.fingerprint().map_err(api::Error::internal)?,
-                    capability,
-                };
-                let encoded = compact::contact(&contact).ok_or_else(too_long)?;
-                let reference = contact.capability.secret.contact_verifier();
-                self.issue_compact(
-                    &mut core,
-                    reference,
-                    &contact.capability,
-                    Authority::Contact(bundle),
-                )?;
-                result(
-                    json!({"contact": encoded, "reference": compact::fingerprint(reference), "expires_ms": contact.capability.expires_ms}),
-                )
-            }
-            Request::ContactResolve { token } => {
-                self.resolve_compact_contact(parse_contact_token(&token)?)
-                    .await
-            }
-            Request::ContactStage { token } => {
-                let token = parse_contact_token(&token)?;
-                result(
-                    self.core()
-                        .contact_references
-                        .stage(token, now(), Instant::now())?,
-                )
-            }
-            Request::ContactResolveReference { reference } => {
-                let token =
-                    self.core()
-                        .contact_references
-                        .take(&reference, now(), Instant::now())?;
-                self.resolve_compact_contact(token).await
-            }
-            Request::ContactWithdraw { reference } => {
-                let reference = compact::parse_fingerprint(&reference)
-                    .ok_or_else(|| api::Error::argument("contact reference"))?;
-                let mut core = self.core();
-                let mut state = core.compact.clone();
-                if matches!(
-                    state.issued.get(&reference).map(|i| &i.authority),
-                    Some(Authority::Contact(_))
-                ) {
-                    state.issued.remove(&reference);
-                    self.commit_compact(&mut core, state)?;
-                }
-                result(json!({}))
-            }
-            Request::ChannelJoinResume { channel: id } => {
-                let id = channel(&id)?;
-                {
-                    let mut core = self.core();
-                    check_compact_idle(&core, &id)?;
-                    let mut state = core.compact.clone();
-                    let pending = state.pending.get_mut(&id).ok_or_else(refused)?;
-                    pending.pins = pin_policy(&core, &pending.invitation.capability.endpoint);
-                    pending.resume = true;
-                    self.commit_compact(&mut core, state)?;
-                    core.compact_running.insert(id.clone(), None);
-                }
-                self.redeem_compact(id).await
-            }
-            Request::ChannelJoinCancel { channel: id } => {
-                let id = channel(&id)?;
-                let mut core = self.core();
-                let Some(pending) = core.compact.pending.get(&id) else {
-                    return result(json!({"cancelled": false}));
-                };
-                let expires_ms = pending.invitation.capability.expires_ms;
-                let mut state = core.compact.clone();
-                state.pending.remove(&id);
-                if let Some(Some(cancellation)) = core.compact_running.get(&id) {
-                    cancellation.cancel();
-                }
-                let observation = core.join_observations.update_compact(
-                    &id,
-                    expires_ms,
-                    CompactStage::INVITATION_REQUIRED,
-                );
-                self.commit_compact_observation(&mut core, state, observation)?;
-                result(json!({"cancelled": true}))
-            }
-            _ => unreachable!("request belongs to compact key sharing"),
+    pub(super) async fn handle_channel_invite_compact(
+        &self,
+        api::op::ChannelInviteCompact {
+            channel: id,
+            role,
+            history,
+            ttl_ms,
+            uses,
+        }: api::op::ChannelInviteCompact,
+    ) -> Result<Value, api::Error> {
+        let channel = channel(&id)?;
+        if channel.is_direct()
+            || channel.suite() != Hybrid::ID
+            || !role.is_ordinary()
+            || !(1..=MAX_USES).contains(&uses)
+        {
+            return Err(api::Error::invalid(
+                "compact invitations require a hybrid group, reader or writer, and 1 to 32 uses",
+            ));
         }
+        let mut core = self.core();
+        Self::check_inviter(&mut core, &self.me, &channel, history)?;
+        let capability = self.make_capability(ttl_ms)?;
+        let invitation = Invitation {
+            capability,
+            channel,
+        };
+        let invite = compact::invitation(&invitation).ok_or_else(too_long)?;
+        self.issue_compact(
+            &mut core,
+            invitation.capability.secret.invitation_verifier(),
+            &invitation.capability,
+            Authority::Invite {
+                channel: invitation.channel.clone(),
+                writer: role == api::Role::Writer,
+                full_history: history == api::History::Full,
+                remaining: uses,
+                redeemed: BTreeMap::new(),
+            },
+        )?;
+        result(api::Invite {
+            invite,
+            channel: text::channel(&invitation.channel),
+            expires_ms: invitation.capability.expires_ms,
+            uses,
+        })
+    }
+
+    pub(super) async fn handle_contact_issue(
+        &self,
+        api::op::ContactIssue { ttl_ms }: api::op::ContactIssue,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.core();
+        let bundle = contact_bundle(&core);
+        bundle
+            .validate(&Registry::default())
+            .map_err(|_| api::Error::invalid("a compact contact requires a hybrid identity"))?;
+        let capability = self.make_capability(ttl_ms)?;
+        let contact = Contact {
+            bundle: bundle.fingerprint().map_err(api::Error::internal)?,
+            capability,
+        };
+        let encoded = compact::contact(&contact).ok_or_else(too_long)?;
+        let reference = contact.capability.secret.contact_verifier();
+        self.issue_compact(
+            &mut core,
+            reference,
+            &contact.capability,
+            Authority::Contact(bundle),
+        )?;
+        result(
+            json!({"contact": encoded, "reference": compact::fingerprint(reference), "expires_ms": contact.capability.expires_ms}),
+        )
+    }
+
+    pub(super) async fn handle_contact_resolve(
+        &self,
+        api::op::ContactResolve { token }: api::op::ContactResolve,
+    ) -> Result<Value, api::Error> {
+        self.resolve_compact_contact(parse_contact_token(&token)?)
+            .await
+    }
+
+    pub(super) async fn handle_contact_stage(
+        &self,
+        api::op::ContactStage { token }: api::op::ContactStage,
+    ) -> Result<Value, api::Error> {
+        let token = parse_contact_token(&token)?;
+        result(
+            self.core()
+                .contact_references
+                .stage(token, now(), Instant::now())?,
+        )
+    }
+
+    pub(super) async fn handle_contact_resolve_reference(
+        &self,
+        api::op::ContactResolveReference { reference }: api::op::ContactResolveReference,
+    ) -> Result<Value, api::Error> {
+        let token = self
+            .core()
+            .contact_references
+            .take(&reference, now(), Instant::now())?;
+        self.resolve_compact_contact(token).await
+    }
+
+    pub(super) async fn handle_contact_withdraw(
+        &self,
+        api::op::ContactWithdraw { reference }: api::op::ContactWithdraw,
+    ) -> Result<Value, api::Error> {
+        let reference = compact::parse_fingerprint(&reference)
+            .ok_or_else(|| api::Error::argument("contact reference"))?;
+        let mut core = self.core();
+        let mut state = core.compact.clone();
+        if matches!(
+            state.issued.get(&reference).map(|i| &i.authority),
+            Some(Authority::Contact(_))
+        ) {
+            state.issued.remove(&reference);
+            self.commit_compact(&mut core, state)?;
+        }
+        result(json!({}))
+    }
+
+    pub(super) async fn handle_channel_join_resume(
+        &self,
+        api::op::ChannelJoinResume { channel: id }: api::op::ChannelJoinResume,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&id)?;
+        {
+            let mut core = self.core();
+            check_compact_idle(&core, &id)?;
+            let mut state = core.compact.clone();
+            let pending = state.pending.get_mut(&id).ok_or_else(refused)?;
+            pending.pins = pin_policy(&core, &pending.invitation.capability.endpoint);
+            pending.resume = true;
+            self.commit_compact(&mut core, state)?;
+            core.compact_running.insert(id.clone(), None);
+        }
+        self.redeem_compact(id).await
+    }
+
+    pub(super) async fn handle_channel_join_cancel(
+        &self,
+        api::op::ChannelJoinCancel { channel: id }: api::op::ChannelJoinCancel,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&id)?;
+        let mut core = self.core();
+        let Some(pending) = core.compact.pending.get(&id) else {
+            return result(json!({"cancelled": false}));
+        };
+        let expires_ms = pending.invitation.capability.expires_ms;
+        let mut state = core.compact.clone();
+        state.pending.remove(&id);
+        if let Some(Some(cancellation)) = core.compact_running.get(&id) {
+            cancellation.cancel();
+        }
+        let observation = core.join_observations.update_compact(
+            &id,
+            expires_ms,
+            CompactStage::INVITATION_REQUIRED,
+        );
+        self.commit_compact_observation(&mut core, state, observation)?;
+        result(json!({"cancelled": true}))
     }
 
     fn issue_compact(
@@ -685,7 +712,7 @@ impl Shared {
     ) -> Result<(), api::Error> {
         if invite.capability.expires_ms <= at {
             return Err(api::Error::new(
-                "invitation_expired",
+                api::code::INVITATION_EXPIRED,
                 "the invitation has expired",
             ));
         }
@@ -838,7 +865,8 @@ impl Shared {
             core.join_observations
                 .update_compact(&id, expires_ms, CompactStage::AWAITING_GRANT);
         self.commit_compact_observation(&mut core, state, observation)?;
-        core.node.sync(&address.peer, now()).map_err(node_error)?;
+        self.request_sync(&mut core, &address.peer, now())
+            .map_err(node_error)?;
         result(self.channel_info(&mut core, &id))
     }
 
@@ -1037,7 +1065,7 @@ pub(super) fn invitation_pin(
 fn check_compact_idle(core: &Core, id: &ChannelId) -> Result<(), api::Error> {
     if core.compact_running.contains_key(id) {
         return Err(api::Error::new(
-            "compact_pending",
+            api::code::COMPACT_PENDING,
             "compact admission is already in progress",
         ));
     }
@@ -1045,7 +1073,10 @@ fn check_compact_idle(core: &Core, id: &ChannelId) -> Result<(), api::Error> {
 }
 
 fn refused() -> api::Error {
-    api::Error::new("compact_refused", "the compact capability was refused")
+    api::Error::new(
+        api::code::COMPACT_REFUSED,
+        "the compact capability was refused",
+    )
 }
 
 pub(super) fn journal_unavailable() -> api::Error {
@@ -1066,7 +1097,7 @@ pub(super) fn parse_invitation_token(token: &str) -> Result<Invitation, api::Err
 
 fn expired_contact() -> api::Error {
     api::Error::new(
-        "compact_refused",
+        api::code::COMPACT_REFUSED,
         "the compact contact has expired; ask for a new one",
     )
 }
@@ -1084,17 +1115,17 @@ fn token_error(token: &str, kind: &str) -> api::Error {
 fn exchange_error(error: airc_net::iroh::Error) -> api::Error {
     match error {
         airc_net::iroh::Error::CompactRoute => api::Error::new(
-            "compact_route",
+            api::code::COMPACT_ROUTE,
             "configure the compact token's route before retrying",
         ),
         airc_net::iroh::Error::PeerAuthUnpinned | airc_net::iroh::Error::PeerAuthFailed(_) => {
             api::Error::new(
-                "peer_auth_failed",
+                api::code::PEER_AUTH_FAILED,
                 "the compact peer did not prove the expected key",
             )
         }
         _ => api::Error::new(
-            "compact_exchange",
+            api::code::COMPACT_EXCHANGE,
             "the peer did not complete compact key sharing; check its route and version",
         ),
     }
@@ -1164,6 +1195,40 @@ mod tests {
         );
         // A wall-clock adjustment cannot prolong the local reference.
         assert!(references.0.is_empty());
+    }
+
+    #[test]
+    fn retiring_a_closed_group_preserves_each_invitation_deadline() {
+        let group = ChannelId::Group(Hybrid.hash(&[b"group"]));
+        let closed = |channel: &ChannelId| channel == &group;
+        let mut state = State::default();
+        let invitations = [
+            (KeyFingerprint::from_bytes([1; 48]), 10_000),
+            (KeyFingerprint::from_bytes([2; 48]), 300_000),
+        ];
+        for (verifier, expires_ms) in invitations {
+            state.issued.insert(
+                verifier,
+                Issued {
+                    expires_ms,
+                    peer_auth: KeyFingerprint::of("test peer key", &[]),
+                    authority: Authority::Invite {
+                        channel: group.clone(),
+                        writer: true,
+                        full_history: true,
+                        remaining: 2,
+                        redeemed: BTreeMap::new(),
+                    },
+                },
+            );
+        }
+
+        state.retire_closed(closed, 1_000);
+
+        assert!(!state.has_closed_residue(closed));
+        for (verifier, expires_ms) in invitations {
+            assert_eq!(state.issued[&verifier].expires_ms, expires_ms);
+        }
     }
 
     #[test]

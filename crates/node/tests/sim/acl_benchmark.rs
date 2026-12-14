@@ -192,7 +192,12 @@ fn benchmark_membership_history() {
         .split(',')
         .map(|count| count.trim().parse().expect("AIRC_ACL_OPERATIONS"))
         .collect();
-    let mut world = World::new(17);
+    let mut world = if std::env::var_os("AIRC_ACL_HYBRID").is_some() {
+        World::hybrid(17)
+    } else {
+        World::new(17)
+    };
+    println!("suite={}", world.suite.0);
     let (a, alice) = world.add("alice");
     let (b, bob) = world.add("bob");
     let channel = world

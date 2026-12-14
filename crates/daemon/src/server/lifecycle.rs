@@ -12,9 +12,7 @@ use airc_proto::{ChannelId, Genesis, encode};
 use airc_runtime::LifecycleReceiptOutcome;
 use serde_json::Value;
 
-use super::{
-    Core, MAX_WAIT, Request, Shared, api, channel, journal_failed, node_error, now, result, text,
-};
+use super::{Core, Shared, api, channel, journal_failed, node_error, now, result, text, waiting};
 
 const UPLOAD_IDLE: Duration = Duration::from_mins(1);
 const MAX_UPLOADS: usize = 2;
@@ -139,45 +137,50 @@ impl Uploads {
 }
 
 impl Shared {
-    pub(super) async fn handle_lifecycle(
+    pub(super) async fn handle_channel_archive_preview(
         self: &Arc<Self>,
-        request: Request,
+        api::op::ChannelArchivePreview {
+            channel: token,
+            accept_partial,
+            wait_ms,
+        }: api::op::ChannelArchivePreview,
     ) -> Result<Value, api::Error> {
-        match request {
-            Request::ChannelArchivePreview {
-                channel: token,
-                accept_partial,
-                wait_ms,
-            } => result(
-                self.preview_archive(&channel(&token)?, accept_partial, wait_ms)
-                    .await?,
-            ),
-            Request::ChannelDeletePrepare { channel: token } => {
-                let id = channel(&token)?;
-                let core = self.core();
-                let statement = LifecycleStatement::delete(id.clone(), core.node.registry())
-                    .map_err(|error| node_error(error.into()))?;
-                let genesis = core.node.lifecycle_genesis(&id).map_err(node_error)?;
-                result(proposal(&core, &genesis, &statement)?)
-            }
-            Request::ChannelLifecycleStatus { channel: token } => {
-                result(lifecycle_out(&self.core(), &channel(&token)?)?)
-            }
-            Request::ChannelLifecycleSubmit {
-                channel: token,
-                digest,
-                total_bytes,
-                offset,
-                part,
-            } => result(self.submit_lifecycle(
-                channel(&token)?,
-                &digest,
-                total_bytes,
-                offset,
-                &part,
-            )?),
-            _ => unreachable!("lifecycle dispatch"),
-        }
+        result(
+            self.preview_archive(&channel(&token)?, accept_partial, wait_ms)
+                .await?,
+        )
+    }
+
+    pub(super) async fn handle_channel_delete_prepare(
+        self: &Arc<Self>,
+        api::op::ChannelDeletePrepare { channel: token }: api::op::ChannelDeletePrepare,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        let core = self.core();
+        let statement = LifecycleStatement::delete(id.clone(), core.node.registry())
+            .map_err(|error| node_error(error.into()))?;
+        let genesis = core.node.lifecycle_genesis(&id).map_err(node_error)?;
+        result(proposal(&core, &genesis, &statement)?)
+    }
+
+    pub(super) async fn handle_channel_lifecycle_status(
+        self: &Arc<Self>,
+        api::op::ChannelLifecycleStatus { channel: token }: api::op::ChannelLifecycleStatus,
+    ) -> Result<Value, api::Error> {
+        result(lifecycle_out(&self.core(), &channel(&token)?)?)
+    }
+
+    pub(super) async fn handle_channel_lifecycle_submit(
+        self: &Arc<Self>,
+        api::op::ChannelLifecycleSubmit {
+            channel: token,
+            digest,
+            total_bytes,
+            offset,
+            part,
+        }: api::op::ChannelLifecycleSubmit,
+    ) -> Result<Value, api::Error> {
+        result(self.submit_lifecycle(channel(&token)?, &digest, total_bytes, offset, &part)?)
     }
 
     async fn preview_archive(
@@ -186,7 +189,7 @@ impl Shared {
         accept_partial: bool,
         wait_ms: u64,
     ) -> Result<api::ChannelArchivePreview, api::Error> {
-        let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
+        let deadline = waiting::deadline(wait_ms);
         {
             let mut core = self.core();
             let preview = core.node.preview_archive(id).map_err(node_error)?;
@@ -194,16 +197,16 @@ impl Shared {
                 return preview_out(&core, id, &preview, accept_partial);
             }
             for peer in self.peers(&core) {
-                let _ = core.node.sync(&peer, now());
+                let _ = self.request_sync(&mut core, &peer, now());
             }
-            if wait.is_zero() {
+            if wait_ms == 0 {
                 return preview_out(&core, id, &preview, accept_partial);
             }
         }
         if !self.flush() {
             return Err(journal_failed());
         }
-        tokio::time::sleep(wait).await;
+        tokio::time::sleep_until(deadline).await;
         let mut core = self.core();
         let preview = core.node.preview_archive(id).map_err(node_error)?;
         preview_out(&core, id, &preview, accept_partial)
@@ -343,6 +346,15 @@ fn submission_out(
     })
 }
 
+impl Core {
+    /// Both the journal and the managed state must have completed cleanup.
+    pub(super) fn deletion_reclaimed(&self, channel: &ChannelId) -> bool {
+        !self.node.has_retired_history()
+            && !self.journal.history_purge_pending()
+            && self.reclaimed_history.contains(channel)
+    }
+}
+
 fn lifecycle_out(core: &Core, channel: &ChannelId) -> Result<api::ChannelLifecycle, api::Error> {
     let status = core.node.lifecycle_status(channel).map_err(node_error)?;
     let state = match status.selected.map(|(action, _)| action) {
@@ -354,14 +366,12 @@ fn lifecycle_out(core: &Core, channel: &ChannelId) -> Result<api::ChannelLifecyc
     };
     let purge = if state != api::ChannelLifecycleState::Deleted {
         api::LifecyclePurge::None
-    } else if core.node.has_retired_history()
-        || core.journal.history_purge_pending()
-        || !core.reclaimed_history.contains(channel)
-    {
-        api::LifecyclePurge::Pending
-    } else {
+    } else if core.deletion_reclaimed(channel) {
         api::LifecyclePurge::Complete
+    } else {
+        api::LifecyclePurge::Pending
     };
+    let at = now();
     Ok(api::ChannelLifecycle {
         channel: text::channel(channel),
         state,
@@ -369,6 +379,24 @@ fn lifecycle_out(core: &Core, channel: &ChannelId) -> Result<api::ChannelLifecyc
         proof: status
             .selected
             .map(|(_, proof)| text::hex(&proof.digest.bytes)),
+        proof_peers: status.selected.map_or_else(Vec::new, |(_, proof)| {
+            core.node
+                .lifecycle_proof_peers(proof, at)
+                .map(text::peer)
+                .collect()
+        }),
+        archive_claim_peers: status.selected.map_or_else(Vec::new, |(_, proof)| {
+            core.node
+                .archive_claim_peers(proof, at)
+                .map(text::peer)
+                .collect()
+        }),
+        deletion_claim_peers: status.selected.map_or_else(Vec::new, |(_, proof)| {
+            core.node
+                .deletion_claim_peers(proof, at)
+                .map(text::peer)
+                .collect()
+        }),
         awaiting_history: status
             .pending_archive
             .map(|proof| text::hex(&proof.digest.bytes)),

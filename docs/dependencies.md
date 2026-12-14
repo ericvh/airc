@@ -8,8 +8,16 @@ Rule: code that implements a published standard, a platform convention, or a com
 
 ### Runtime
 
+The browser protocol crate `airc-web` uses the existing `base64`, `zeroize`,
+`serde` and `serde_json` libraries. On browser WASM, `airc-crypto` enables
+`getrandom/wasm_js` for browser entropy.
+
 | Library | Used in | For | Replaced |
 |---|---|---|---|
+| `tokio-tungstenite` 0.30, `futures-util` 0.3, `tungstenite` 0.30 (tests) | `airc-daemon`, `airc-cli` tests | WebSocket upgrades, bounded frames and loopback clients | New browser transport |
+| `eframe` and `egui` 0.38 | `airc-browser`, `airc-conversation` | WebGL rendering, shared message layout and editor commands | New browser client |
+| `wasm-bindgen`, `wasm-bindgen-futures` and `web-sys` | `airc-browser` | Browser events, canvas, origin and WebSocket | New browser client |
+| `playwright-core` | `web/smoke.cjs` only | Test the release bundle in Chromium | New browser rehearsal |
 | `egui` and `eframe` 0.38 (wgpu on macOS, Glow elsewhere; AccessKit; the system clipboard through `arboard`; links through `webbrowser`) | `airc-gui` | Layout, drawing, input, the clipboard, opening a clicked link in the browser, and the native window | New client |
 | `wgpu` 30 (Metal and WGSL only) | `airc-gui` on macOS | Present frames through Metal: three window buffers in place of five | OpenGL presentation on macOS, which kept 70 MB of window buffers |
 | `logicraft-ui` (git, `hugoferreira/logicraft` at `7a8e842`, `neutral-palette`; MIT AND GPL-2.0-or-later) | `airc-gui` | Property rows, text fields, and menus of forms, and the accent (`set_accent`) and one-line text layout that AiRC's own segmented choices (`widgets::segments`, taken from it) read | Radio buttons, a checkbox, and a hand-drawn tab row |
@@ -18,7 +26,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `image` 0.25 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |
 | `pulldown-cmark` 0.13 | `airc-gui` | Parse CommonMark and Markdown extensions for the chat UI | Hand-written Markdown parser |
 | `syntect` 5.3 (MIT, bundled grammars and pure-Rust regex) | `airc-gui` | Colour fenced code on a background worker | Monochrome code fences |
-| `url` 2.5 | `airc-gui`, `airc-state` | Validate and construct desktop forge links; check relay URLs in `daemon.yaml`, `--relay`, and the desktop's network settings | String-built destinations |
+| `url` 2.5 | `airc-gui`, `airc-state`, `airc-daemon` | Check canonical browser origins. Validate and construct desktop forge links; check relay URLs in `daemon.yaml`, `--relay`, and the desktop's network settings | String-built destinations |
 | `linkify` 0.12 | `airc-gui` | Find bare `http` and `https` addresses in message text | Hand-written address scanner |
 | `emojis` 0.9 ((MIT or Apache-2.0) and Unicode-3.0; Unicode 18.0 data) | `airc-gui` | Emoji picker catalog, groups, order, and name lookup. The picker offers emoji up to Unicode 17.0 | Bundled Unicode 17.0 `catalog.txt` and its licence |
 | `roaring` 0.12 | `airc-node` | Ancestor sets of ACL operations by local index, rebuilt on load | `BTreeMap<MsgId, BTreeSet<MsgId>>` stored in the checkpoint |
@@ -38,11 +46,11 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |
 | `clap_mangen` 0.3 | `airc-cli` | `airc man` | Nothing; new command |
 | `toml_edit` 0.25 | `airc-cli` | Edit project Codex configuration while preserving comments and other settings | Nothing; new config editing |
-| `rustix` 1.1 (`process`) | `airc-cli` on macOS | Real user ID for the launchd `gui/UID` domain | Running `/usr/bin/id -u` |
+| `rustix` 1.1 (`process`) | `airc-cli` on macOS, `airc-api` on Unix | Real user ID for the launchd `gui/UID` domain and a process existence check for older local daemon registrations | Running `/usr/bin/id -u` |
 | `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
 | `schemars` 1 | `airc-api`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
 | `rusqlite` 0.43 (`bundled`) | `airc-store`, `airc-cli` (test), `airc-runtime` (test) | Daemon and mailbox checkpoints, durable appends, compaction, and testing compaction blocked by a reader | The journal file format: header, length and payload checks, cutting off an interrupted record |
-| `zstd` 0.14 | `airc-store` | Compression of the checkpoint's replica state | Nothing; the state was stored uncompressed |
+| `zstd` 0.14 | `airc-store` | Compression of the checkpoint's replica state where it saves an eighth, and reading the compressed values of journals up to version 38 | Nothing; the state was stored uncompressed |
 | `tempfile` 3 | `airc-state`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-cli`, `airc-store` | Atomic state replacement, attachment downloads, journal backup staging, daemon registrations, and private SSH forwarding sockets | Hand-written temporary names and renames |
 | `same-file` 1 | `airc-store` | Check that a journal upgrade backup has an independent file identity | Platform-specific file identity checks |
 | `serde_yaml_ng` 0.10 | `airc-state` | Read and write the YAML settings files `daemon.yaml` and `gui.yaml` | Nothing; new settings files |
@@ -53,10 +61,11 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `base64` 0.22 | `airc-api` | Canonical base64url for compact key sharing tokens | A hand-written encoder and decoder |
 | `semver` 1 | `airc-api` | Semantic Versioning precedence of release versions: the program check and the update check | Nothing; new version comparison |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
-| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets`. CLI tests observe compact grant commit events to stop a fixture daemon at a known point | `eprintln!` |
+| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-node`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli`; `tracing-subscriber` in `airc-node` only for its simulator tests | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets`, including the node's sync decisions. The node simulator writes the same events under the same variable. CLI tests observe compact grant commit events to stop a fixture daemon at a known point | `eprintln!` |
 | `tokio` 1 | `airc-net`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node`, `airc-gui`, and `airc-testing` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, test subprocess I/O, and the Runtime outbox tests' paused clock | — |
 | `tokio-util` 0.7 (`codec`), `futures-core` 0.3 | `airc-api`, `airc-daemon` | Length-bounded line framing of the local API, read as a stream | A hand-written bounded line reader for helper connections; owner connections had no limit |
 | `interprocess` 2.4, `widestring` 1 | `airc-api` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
+| `bytes` 1.10 | `airc-net` | Immutable datagrams and shared slices passed to and from QUIC | Per-recipient copies of encoded frames |
 | `iroh` 1.6 | `airc-net` | Transport: QUIC, hole punching, relays. The [local source override](../vendor/iroh/AIRC.md) adds fixed-path dialing for tentative compact routes | — |
 | `noq` 1.6 with Rustls and AWS-LC | `airc-net` | Hybrid TLS provider and negotiated key exchange group from peer QUIC handshake data. Shares the version used by iroh | iroh’s ring preset, which offers classical groups |
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
@@ -73,7 +82,8 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `zeroize` 1 | `airc-crypto`, `airc-state`, `airc-keys`, `airc-daemon`, `airc-mailbox` | Clearing secret keys and the decrypted key file, saved state, sub-identity keys, and mailbox key files in memory |
 | `argon2` 0.6 | `airc-keys` | Key-file passphrase derivation |
 | `x-wing` 0.1.1 | `airc-crypto` | X-Wing KEM of suite `0x0003` (CFRG draft -04), using caller-supplied entropy, zeroized key storage, and `DecapsulationKeyRejectNonContrib` |
-| `p384` 0.14 and `sha2` 0.11 | `airc-crypto` | ECDSA P-384 component, SHA-512 pre-hash of suite `0x0003`, and SHA-384 fingerprints for compact key sharing |
+| `p384` 0.14 (`ecdsa`, `precomputed-tables`, `std`) and `sha2` 0.11 | `airc-crypto` | ECDSA P-384 signing with a precomputed table of the generator's multiples, verification in the browser and signature parsing, SHA-512 pre-hash of suite `0x0003`, and SHA-384 fingerprints for compact key sharing |
+| `aws-lc-rs` 1.19, without default features | `airc-crypto` on native targets | ECDSA P-384 verification of suite `0x0003`, about four times faster than `p384` (ADR 0089). Already linked through the transport's TLS. Signing stays with `p384`, whose RFC 6979 nonces give one signature per signer and message |
 
 ### Packaging
 
@@ -98,7 +108,8 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `tempfile` 3 | `airc-cli`, `airc-gui`, `airc-store`, `airc-mailbox` tests | Temporary state directories, attachment files, and CLI subprocess I/O | Hand-written scratch directories |
 | `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
 | `smallvec` 1 | `airc-crypto` benchmark | Comparison in the `DigestBytes` benchmark | Nothing; `DigestBytes` was kept: `SmallVec` was 25–67% slower on insert, lookup, and sort |
-| `cucumber` 0.23 | `airc-testing`, a development dependency of `airc-node`, `airc-cli`, `airc-store`, `airc-proto`, `airc-daemon`, `airc-state`, and `airc-runtime` | Execute behaviour examples in Gherkin at the owning test boundary | Compared with typed Rust tables in the [legibility experiment](test-legibility-review.md) |
+| `cargo-mutants` 27.1.0 | Weekly mutation workflow | Generate Store and Protocol mutants for [ADR 0054](adr/0054-mutation-testing.md) | Manual changes for each generated case |
+| `cucumber` 0.23 | `airc-testing`, a development dependency of `airc-crypto`, `airc-keys`, `airc-node`, `airc-cli`, `airc-store`, `airc-proto`, `airc-daemon`, `airc-state`, and `airc-runtime` | Execute behaviour examples in Gherkin at the owning test boundary | Compared with typed Rust tables in the [legibility experiment](test-legibility-review.md) |
 | `futures-lite` 2 | `airc-testing` | Run features from a synchronous test, outside any Tokio runtime, as the CLI subprocess fixture needs | Nothing; reuse the executor from an existing workspace dependency |
 | `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |
 | `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Decoders of peer input, pasted tokens, diffs, and migration evidence. [Targets](../fuzz/AGENTS.md) | Nothing; new tests |

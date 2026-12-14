@@ -43,3 +43,56 @@ Feature: Private state alongside journal records
       And the log gives no records
       And the log gives the private state "redeemed"
       And the log gives join progress "awaiting grant"
+
+  Rule: A conditional write fails if a different writer already changed the private state
+
+    Scenario: A delayed approval cannot replace a withdrawal
+      Given the caller opens a new log
+      When the caller writes "pending" expecting no private state
+      Then the conditional write succeeds
+      When the caller writes "other" expecting no private state
+      Then the conditional write is stale
+      When the caller writes "withdrawn" expecting private state "pending"
+      Then the conditional write succeeds
+      When the caller writes "approved" expecting private state "pending"
+      Then the conditional write is stale
+      When the caller opens the log again
+      Then the log gives the private state "withdrawn"
+
+    Scenario: A delayed update cannot create an absent record
+      Given the caller opens a new log
+      When the caller writes "approved" expecting private state "pending"
+      Then the conditional write is stale
+      When the caller writes "pending" expecting no private state
+      Then the conditional write succeeds
+      And the log gives the private state "pending"
+
+    Scenario: A block prevents a new conditional insert
+      Given the caller opens a new log
+      When the caller records a block
+      And the caller attempts a guarded insert
+      Then the conditional write is stale
+
+    Scenario: A block also prevents a pending update or an unchanged retry
+      Given the caller opens a new log
+      When the caller attempts a guarded insert
+      Then the conditional write succeeds
+      When the caller attempts a guarded update
+      Then the conditional write succeeds
+      When the caller attempts a guarded retry
+      Then the conditional write succeeds
+      When the caller records a block
+      And the caller opens the log again
+      And the caller attempts a guarded update
+      Then the conditional write is stale
+      When the caller attempts a guarded retry
+      Then the conditional write is stale
+      And the log gives the private state "pending"
+
+  Rule: A page lists private keys of one width in byte order
+
+    Scenario: Continue a page from an exclusive key after a restart
+      Given the caller opens a new log
+      When the caller saves private keys of different widths out of order
+      And the caller opens the log again
+      Then two private keys fit the first page and one remains on the next

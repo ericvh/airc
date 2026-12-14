@@ -1,10 +1,12 @@
 mod activity;
+mod attachment_profile;
 mod attachments;
 mod batch;
 mod behaviour;
 mod channels;
 mod conversations;
 mod coordination;
+mod crash;
 mod discovery;
 #[cfg(unix)]
 mod fixtures;
@@ -12,6 +14,7 @@ mod forward;
 mod helper_connections;
 mod identities;
 mod ignores;
+mod journal;
 mod later;
 mod mailbox;
 mod mutes;
@@ -30,3 +33,4 @@ mod runtime;
 mod signing;
 mod update;
 mod versions;
+mod web;

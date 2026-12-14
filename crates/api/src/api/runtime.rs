@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Version of this API, reported by [`Request::Status`](super::Request::Status).
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 
 /// A path on the daemon's machine. Unicode paths use a JSON string.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
@@ -91,6 +91,9 @@ pub struct Backup {
 pub struct Status {
     /// [`API_VERSION`].
     pub api_version: u32,
+    /// This daemon filters third-party DM references against local membership.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private_dm_references: bool,
     /// Process ID of the daemon.
     pub pid: u32,
     /// Transport endpoint ID in hexadecimal.
@@ -102,7 +105,7 @@ pub struct Status {
     pub owner: String,
     /// `human` or `agent` as asserted by the owner; absent without a
     /// delegation.
-    pub kind: Option<String>,
+    pub kind: Option<super::AssertedKind>,
     /// Contact token: what to give someone who is to admit this identity
     /// or message it directly. Of version 2, carrying the advertised name,
     /// when `name` is set.

@@ -22,6 +22,7 @@ use crate::channel::{Channel, Locals, Reader, Reject, Retention};
 pub(crate) mod activity_feed;
 mod attachments;
 mod authoring;
+mod bounded;
 mod checkpoint;
 mod contacts;
 mod continuity;
@@ -36,6 +37,7 @@ mod history_archive;
 mod history_keys;
 mod identities;
 mod ingest;
+pub mod introduction;
 mod leases;
 mod lifecycle;
 mod lifecycle_exchange;
@@ -79,6 +81,7 @@ pub use stored::Stored;
 pub use subchannels::SubchannelDraft;
 pub use subs::{SubGrant, SubIdentityAdmission};
 pub use succession::{CutoverEvidence, Succession};
+pub use sync::RELAY_WINDOW_MS;
 pub use versions::{UnsupportedSuccessor, VersionKind, VersionObservation};
 
 /// Join requests held for the driver. Further ones are dropped.
@@ -198,6 +201,26 @@ pub struct Node {
     subscriptions: BTreeMap<ChannelId, subchannels::ChannelSubscriptions>,
     peer_interest: BTreeMap<PeerId, BTreeMap<ChannelId, sync::PeerInterest>>,
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
+    /// When this node last started a sync round with each peer.
+    own_rounds: BTreeMap<PeerId, u64>,
+    /// Where the signed envelopes of saved entries are read back from.
+    saved_rows: Option<Arc<dyn crate::SavedRows>>,
+    /// When this node last sent its transport bindings to each peer, their
+    /// latest expiry then, and whether the peer has shown it holds them.
+    bindings_sent: BTreeMap<PeerId, sync::BindingsSent>,
+    /// Entries stored since the outbound datagrams were last taken, to be
+    /// forwarded in shared frames.
+    pushes: Vec<sync::QueuedPush>,
+    /// Entries whose rows the driver wrote, to leave memory once queued
+    /// pushes are sent.
+    written_rows: Vec<(ChannelId, MsgId)>,
+    /// Entries recently sent to each peer, by channel.
+    in_transit: BTreeMap<(PeerId, ChannelId), sync::InTransit>,
+    /// Peers whose earlier responses still wait in the driver's queue.
+    bulk_waiting: BTreeSet<PeerId>,
+    /// Summaries of each peer, with their sync version, whose responses
+    /// continue once the earlier ones have left.
+    pending_pages: BTreeMap<PeerId, Vec<(u8, airc_proto::Summary)>>,
     versions: versions::Observations,
     names: names::Names,
     /// The mailbox process's own key, independent of live connections.
@@ -211,9 +234,14 @@ pub struct Node {
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<OutboundDatagram>,
+    /// Class given to datagrams queued now; control unless a push or a
+    /// sync response sets it.
+    sending: crate::SendClass,
     outbound_permit: DatagramPermit,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
+    /// IDs already computed at admission, in pending envelope order.
+    stored_envelopes: Vec<(ChannelId, MsgId)>,
     readable_streams: BTreeSet<ReadableStream>,
     invalidated_streams: BTreeSet<ChannelId>,
     addressed_changes: BTreeSet<PublicKey>,
@@ -229,7 +257,9 @@ pub struct Node {
     renewing: BTreeSet<(PublicKey, ChannelId, MsgId)>,
     /// Entries of discarded replicas, removed since the last checkpoint
     /// was written.
-    removed_rows: BTreeSet<MsgId>,
+    /// Keys of rows to delete at the next checkpoint: of removed replicas'
+    /// entries and authors.
+    removed_rows: BTreeSet<Vec<u8>>,
     /// Transport bindings whose signature verified. A peer sends its
     /// bindings with every sync frame.
     opened_bindings: sync::OpenedBindings,
@@ -278,6 +308,14 @@ impl Node {
             subscriptions: BTreeMap::new(),
             peer_interest: BTreeMap::new(),
             sync_offsets: BTreeMap::new(),
+            own_rounds: BTreeMap::new(),
+            saved_rows: None,
+            bindings_sent: BTreeMap::new(),
+            pushes: Vec::new(),
+            written_rows: Vec::new(),
+            in_transit: BTreeMap::new(),
+            bulk_waiting: BTreeSet::new(),
+            pending_pages: BTreeMap::new(),
             versions: versions::Observations::default(),
             names: names::Names::default(),
             mailbox_key: None,
@@ -288,8 +326,10 @@ impl Node {
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),
+            sending: crate::SendClass::Control,
             outbound_permit: DatagramPermit::default(),
             stored: Vec::new(),
+            stored_envelopes: Vec::new(),
             readable_streams: BTreeSet::new(),
             invalidated_streams: BTreeSet::new(),
             addressed_changes: BTreeSet::new(),
@@ -445,6 +485,8 @@ impl Node {
 
     /// Takes queued datagrams with any proof required by their authorization.
     pub fn take_outbound(&mut self) -> Vec<OutboundDatagram> {
+        self.send_pushes();
+        self.release_written_rows();
         std::mem::take(&mut self.outbox)
     }
 
@@ -454,6 +496,7 @@ impl Node {
         self.outbound_permit.revoke();
         self.outbound_permit = DatagramPermit::default();
         self.outbox.clear();
+        self.pushes.clear();
     }
 
     /// Channels this node holds a live replica of.
@@ -546,7 +589,7 @@ impl Node {
                 if self.channels[&id].awaiting_genesis()
                     && let Some(replica) = self.channels.remove(&id)
                 {
-                    self.removed_rows.extend(replica.entry_ids().cloned());
+                    self.removed_rows.extend(replica.row_keys());
                 }
                 return Err(error);
             }
@@ -584,7 +627,30 @@ impl Node {
     /// restart gets the same replicas, the same known forks, and the same
     /// read positions.
     pub fn take_stored(&mut self) -> Vec<Stored> {
-        std::mem::take(&mut self.stored)
+        self.take_stored_with_ids().0
+    }
+
+    /// As [`Self::take_stored`], with the channel and message ID of each
+    /// envelope in the batch. Drivers can identify a committed entry
+    /// without decoding or hashing the signed bytes again.
+    pub fn take_stored_with_ids(&mut self) -> (Vec<Stored>, Vec<(ChannelId, MsgId)>) {
+        (
+            std::mem::take(&mut self.stored),
+            std::mem::take(&mut self.stored_envelopes),
+        )
+    }
+
+    /// Classify a newly recorded envelope from the reader's existing view.
+    /// Does not open uncached bodies, including attachment pieces.
+    pub fn inspect_recorded<T>(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        id: &MsgId,
+        classify: impl FnOnce(&Body) -> T,
+    ) -> Option<T> {
+        let (reader, replica, registry) = self.reading(me, channel).ok()?;
+        replica.inspect_recorded(reader, id, registry, classify)
     }
 
     /// Streams that gained readable entries since the last call. Replay
@@ -860,6 +926,25 @@ impl Node {
         Ok(members)
     }
 
+    /// Effective role of one current group member, including archive limits.
+    /// Session checks need no copy of the other members or their delegations.
+    pub fn member_role(
+        &mut self,
+        channel: &ChannelId,
+        identity: &PublicKey,
+    ) -> Option<airc_proto::Role> {
+        let replica = self.channels.get_mut(channel)?;
+        if channel.is_direct() || !replica.permits_archive_member(identity) {
+            return None;
+        }
+        let current = replica.lifecycle_routing().members.get(identity)?.role;
+        Some(
+            replica
+                .archive_member(identity)
+                .map_or(current, |archived| current.min(archived.role)),
+        )
+    }
+
     /// Whether this replica currently admits `identity` in `channel`.
     pub fn has_member(&mut self, channel: &ChannelId, identity: &PublicKey) -> bool {
         self.channels.get_mut(channel).is_some_and(|replica| {
@@ -923,16 +1008,30 @@ impl Node {
     ///
     /// Creates missing key epochs and advances coordination contracts.
     pub fn tick(&mut self, now_ms: u64) {
+        self.tick_with_idle_deadline(now_ms, now_ms);
+    }
+
+    /// Advances the node like [`Self::tick`]. Returns true if pending work
+    /// needs the normal tick interval before the next idle tick at
+    /// `idle_until_ms`. New input can always introduce earlier deadlines.
+    pub fn tick_with_idle_deadline(&mut self, now_ms: u64, idle_until_ms: u64) -> bool {
         self.expire_version_observations(now_ms);
         self.expire_names(now_ms);
         self.owner_exchanges.expire(now_ms);
         self.cutover_pulls.expire(now_ms);
         self.lifecycle_transfers.expire(now_ms);
-        self.maintain(now_ms);
-        self.expire_subs(now_ms);
-        self.coordinate(now_ms);
-        self.coordinate_quorums(now_ms);
+        // Run every phase, even when an earlier one needs a follow-up.
+        let recovery = self.maintain(now_ms);
+        let subs = self.expire_subs(now_ms, idle_until_ms);
+        let leases = self.coordinate(now_ms);
+        let quorums = self.coordinate_quorums(now_ms, idle_until_ms);
         self.send_pending_notices(now_ms);
+        recovery
+            || subs
+            || leases
+            || quorums
+            || !self.notices.is_empty()
+            || self.signing_hold().is_some()
     }
 }
 
@@ -942,6 +1041,8 @@ pub struct OutboundDatagram {
     pub datagram: Datagram,
     /// Fingerprint that the sending connection must have proven.
     pub required_proof: Option<KeyFingerprint>,
+    /// What the datagram carries, which orders a peer's sends (ADR 0086).
+    pub class: crate::SendClass,
     permit: DatagramPermit,
 }
 

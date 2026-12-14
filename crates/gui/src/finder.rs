@@ -67,7 +67,7 @@ struct ResultRow {
     target: Target,
     location: String,
     preview: String,
-    timestamp: String,
+    timestamp_ms: u64,
 }
 
 impl Finder {
@@ -244,7 +244,7 @@ impl ResultRow {
         let path = hit.sub_path.as_deref().or(hit.sub.as_deref().map(short));
         Self {
             location: location(channels, dms, &hit.channel, path),
-            timestamp: theme::time(hit.timestamp_ms, "%b %d, %H:%M"),
+            timestamp_ms: hit.timestamp_ms,
             target: Target {
                 channel: hit.channel.clone(),
                 message: hit.message.clone(),
@@ -290,10 +290,13 @@ fn show_rows(
                     (inner.width() - 126.0).max(40.0),
                     &row.location,
                 );
+                let timestamp = crate::time::Local::of(ui.ctx())
+                    .date_time(row.timestamp_ms)
+                    .unwrap_or_default();
                 ui.painter().text(
                     inner.right_top() + vec2(0.0, 2.0),
                     Align2::RIGHT_TOP,
-                    &row.timestamp,
+                    timestamp,
                     FontId::proportional(11.0),
                     MUTED,
                 );

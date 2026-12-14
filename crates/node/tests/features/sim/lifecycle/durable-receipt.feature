@@ -45,6 +45,43 @@ Feature: Record lifecycle decisions and authority evidence
       When the prepared receipt is replayed after commit
       Then the replica for Alice selects "renewed"
 
+    Scenario: Renewing an archive after owner recovery reconciles different receipt orders
+      Given Alice creates a channel
+      And Ben joins as a reader
+      And Alice sends "After genesis"
+      And the replicas synchronize
+      And the replica for Alice pins Alice's owner enrollment with Olive as recovery signer
+      And the replica for Ben pins Alice's owner enrollment with Olive as recovery signer
+      And the lifecycle statement archives the group at genesis
+      When Alice approves the lifecycle statement as the creating owner under the owner enrollment
+      And the parties package the portable lifecycle proof with owner history as "original"
+      And Alice prepares receipt of "original"
+      And the prepared receipt is replayed after commit
+      Then the replica for Alice selects "original"
+      Given the replica for Alice learns that Olive recovered owner signing authority to Cara
+      And the replica for Ben learns that Olive recovered owner signing authority to Cara from enrollment
+      When Alice restarts from the checkpoint
+      Then the replica for Alice selects "original"
+      And Alice reads no messages
+      When Ben prepares receipt of "original"
+      Then the receipt check refuses the signer
+      When the prepared receipt is replayed after commit
+      Then the replica for Ben holds no selected lifecycle proof
+      And Ben reads these messages: "After genesis"
+      Given the lifecycle statement archives the group at genesis
+      When Cara approves the lifecycle statement as the creating owner under the latest owner history
+      And the parties package the portable lifecycle proof with owner history as "renewed"
+      And Alice prepares receipt of "renewed"
+      And the prepared receipt is replayed after commit
+      And Ben prepares receipt of "renewed"
+      And the prepared receipt is replayed after commit
+      And Alice restarts from the checkpoint
+      And Ben restarts from the checkpoint
+      Then the replica for Alice selects "renewed"
+      And the replica for Ben selects "renewed"
+      And Alice reads no messages
+      And Ben reads no messages
+
   Rule: Deletion takes precedence and archives prefer complete evidence
 
     Scenario: Two verified archive cuts give the same decision in either receipt order
@@ -263,6 +300,21 @@ Feature: Record lifecycle decisions and authority evidence
       Then the receipt check refuses the held rotation
       And the replica for Ben selects "deletion"
 
+
+    Scenario: An unchanged seat does not let a retired key approve deletion
+      Given Alice creates a channel with Helen as a permanent observer
+      And the replicas synchronize
+      When Ben follows the channel without a grant
+      Given the replica for Ben pins Helen's owner enrollment with Olive as recovery signer
+      And the replica for Ben learns that Helen rotated owner signing authority to Joan
+      And the lifecycle statement deletes the group
+      When Alice approves the lifecycle statement as the creating owner
+      And Helen approves the lifecycle statement as observer Helen
+      And the parties package the portable lifecycle proof as "retired approval"
+      And Ben prepares receipt of "retired approval"
+      Then the receipt check refuses the signer
+      When the prepared receipt is replayed after commit
+      Then the replica for Ben holds no selected lifecycle proof
 
     Scenario: A retired observer key cannot establish a previously unlearned move
       Given Alice creates a channel with Helen as a permanent observer

@@ -105,16 +105,91 @@ Feature: Checkpoints
         | with incompressible data |
         | with repeating data      |
 
-  Rule: The store keeps the checkpoint value compressed
+  Rule: The store compresses the checkpoint value only where that saves an eighth of it
+
+    A value shorter than the compression threshold is stored as it is. A longer value is stored compressed when compression saves at least an eighth of it, and as it is otherwise.
 
     Scenario: The store keeps a long repetitive checkpoint value in fewer bytes
       When the caller writes the checkpoint with repeating data
       Then the database stores the checkpoint value in fewer bytes than the value
 
-  Rule: The store refuses to open a log whose checkpoint value does not decompress
+    Scenario Outline: The store keeps the checkpoint <value> as it is
+      When the caller writes the checkpoint <value>
+      Then the database stores the checkpoint value as it is
+
+      Examples:
+        | value                    |
+        | "state"                  |
+        | with incompressible data |
+
+  Rule: The store refuses to open a log whose compressed checkpoint value does not decompress
 
     Scenario: The store reports a log with such a checkpoint value as damaged
-      Given the caller writes the checkpoint "state"
+      Given the caller writes the checkpoint with repeating data
       And the stored checkpoint value of the log does not decompress
       When the caller opens the log again
       Then the store refuses to open the log because it is damaged
+
+    Scenario: The store reports a log whose checkpoint value has an unknown encoding as damaged
+      Given the caller writes the checkpoint "state"
+      And the stored checkpoint value of the log has an encoding the store does not know
+      When the caller opens the log again
+      Then the store refuses to open the log because it is damaged
+
+  Rule: An append can change rows with its records
+
+    An append changes rows as a checkpoint does, in the same transaction as its records. A later checkpoint keeps the rows that it does not name.
+
+    Scenario: A checkpoint keeps the rows of an earlier append that it does not name
+      When the caller appends the record "names a" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      And the caller writes the checkpoint "state"
+      And the caller opens the log again
+      Then the log gives these rows:
+        | Key | Value |
+        | a   | one   |
+
+    Scenario: The log gives the record and the row of one append
+      When the caller appends the record "names a" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      And the caller opens the log again
+      Then the log gives the record "names a"
+      And the log gives these rows:
+        | Key | Value |
+        | a   | one   |
+
+  Rule: A row reader reads the committed rows by key
+
+    A row reader has a connection of its own: its reads wait neither for appends nor for compaction.
+
+    Scenario: A row reader reads a row by its key
+      Given the caller writes the checkpoint "" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      When the row reader reads the row "a"
+      Then the row reader gives "one"
+
+    Scenario: A row reader gives no row for a key that the checkpoint does not hold
+      Given the caller writes the checkpoint "" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      When the row reader reads the row "b"
+      Then the row reader gives no row
+
+    Scenario: A row reader reads a row of a checkpoint written after the reader was made
+      Given the caller has a row reader of the log
+      When the caller writes the checkpoint "" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | two   |
+      And the row reader reads the row "a"
+      Then the row reader gives "two"
+
+    Scenario: A row reader reads a row that an append put
+      Given the caller has a row reader of the log
+      When the caller appends the record "names a" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      And the row reader reads the row "a"
+      Then the row reader gives "one"

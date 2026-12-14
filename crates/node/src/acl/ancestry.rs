@@ -172,6 +172,55 @@ mod tests {
     use airc_proto::{decode_strict, encode};
     use proptest::prelude::*;
 
+    #[test]
+    #[ignore = "isolated storage for sequential and interleaved ACL ancestor sets"]
+    fn benchmark_ancestry_layout() {
+        use airc_crypto::{
+            Digest,
+            suites::{Classic, Hybrid},
+        };
+        use std::time::Instant;
+        for suite in [Classic::ID, Hybrid::ID] {
+            let ids = (0..10_000u32)
+                .map(|i| {
+                    let mut bytes = vec![0; 32];
+                    bytes[..4].copy_from_slice(&i.to_le_bytes());
+                    MsgId(Digest::new(suite, bytes))
+                })
+                .collect::<Vec<_>>();
+            for branches in [1, 2, 8] {
+                let mut ancestry = Ancestry::default();
+                let start = Instant::now();
+                for (n, id) in ids.iter().enumerate() {
+                    let parents = if n == 0 {
+                        &[][..]
+                    } else {
+                        std::slice::from_ref(&ids[n.saturating_sub(branches)])
+                    };
+                    ancestry.insert(id, parents);
+                }
+                let insert = start.elapsed();
+                let mut storage = 0;
+                let mut cardinality = 0;
+                for (i, id) in ids.iter().enumerate() {
+                    let set = ancestry.get(id).unwrap().set;
+                    assert_eq!(set.len(), i.div_ceil(branches) as u64);
+                    let stats = set.statistics();
+                    storage += stats.n_bytes_array_containers
+                        + stats.n_bytes_bitset_containers
+                        + stats.n_bytes_run_containers;
+                    cardinality += set.len();
+                }
+                println!(
+                    "suite={} branches={branches} operations={} ancestors={cardinality} container_bytes={storage} insert_us={}",
+                    suite.0,
+                    ids.len(),
+                    insert.as_micros()
+                );
+            }
+        }
+    }
+
     /// Operation `n` of a random graph: the genesis, then grants by the
     /// creator that cite the earlier operations `parents` selects.
     fn operation(n: u8, parents: u32) -> (u8, AclEntry) {

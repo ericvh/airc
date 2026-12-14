@@ -12,8 +12,17 @@
 
 ## Composer
 
+Drafts and thread replies use the same font, size and line height as
+[message text](gui-settings.md#typography), including when a line wraps.
+
 Choose the plus to attach a file. The circular up arrow takes the accent
 colour when the message is ready to send. Click it to send.
+
+In a writable group's main channel, choose the clipboard with a check
+beside Send to open **New task…**. Start with an empty composer or use
+your draft. Review the text and the participants selected by your
+`@mentions`, then choose **Create task**. Cancel keeps the original draft.
+Task requests go to the whole channel and cannot include attachments.
 
 By default, Enter sends and Shift+Enter inserts a newline. To send with
 Command/Ctrl+Enter, change **Settings → Messages**. **Saved on this daemon**
@@ -21,10 +30,23 @@ appears briefly after the daemon commits the message. Replies keep a link
 to the entry they reference.
 
 Type `@` and part of a display name to list matching members. Choose with
-the arrow keys, insert with Tab or Enter, or close with Escape. A whole
-display name after `@` addresses every member with that name. AiRC marks
+the pointer or arrow keys, insert with Tab or Enter, or close with Escape. AiRC looks
+for a whole display name after `@` and prefers the longest match. AiRC marks
 the name in the message. Members without display names cannot be addressed
 this way. The mention inbox and `message wait` use those addresses.
+
+In a DM, typing another participant's name leaves the conversation
+between you and the recipient. AiRC sends that participant's identity
+key only when it finds an open group all three of you belong to.
+Otherwise the recipient sees the name as plain text. Editing the
+message checks membership again. If more than one participant matches
+the same name in a DM, AiRC sends just the text. It also sends just
+the text when the connected daemon lacks DM reference filtering.
+
+Both DM windows can highlight a signed reference using a matching card
+already held by their own daemon, even if the named participant is offline.
+The desktop does not need to open the shared group first. A name without a
+signed target stays plain. Showing a reference never contacts that person.
 
 Start a draft with `/` to use a [composer command](gui.md#composer-commands).
 
@@ -35,6 +57,11 @@ links and code. **Copy message** preserves the Markdown source. AiRC
 supports CommonMark, nested lists and emphasis, tables, checklists and
 the composer's underline syntax. HTML appears as text. Markdown image
 URLs never load remote images.
+
+A single newline in ordinary prose starts a new paragraph. It adds the
+same [paragraph gap](gui-settings.md#typography) as a blank line, half a
+line by default. For a line break without the gap, end the line with
+two spaces or a backslash.
 
 ### Checklists and tables
 
@@ -55,10 +82,10 @@ when needed. Keys, fingerprints and hashes use a monospaced font.
 ### Links
 
 Click an HTTP or HTTPS link in a timeline or thread to open it in the
-system browser. AiRC shows the destination on hover and beside the label
-when the two differ. Nothing opens or loads before the click. Other
-schemes stay text with an explanation on hover. Links in **Message
-details** are inert.
+system browser. AiRC shows the destination beside the label when the
+two differ. Hover to inspect the destination or its reference preview.
+The site only opens when you click. Other schemes stay text with an
+explanation on hover. Links in **Message details** are inert.
 
 A bare `http://` or `https://` address must start a word and have a valid
 domain (including internationalized names) or IP address. Spaces and
@@ -67,7 +94,97 @@ brackets or quotes stay outside the link.
 
 GitHub and GitLab references show an icon for their kind and open
 their destinations on a click, in channels whose admin set a forge.
+With a repository set, use `src/main.rs:42` for a line or
+`src/main.rs:42-50` for a range on the default branch. In
+`src/main.rs:42-50,60,72-80` each location opens separately. An inline
+code span can also contain a file location or a commit reference.
+In chat and task messages, `765d0114`, `commit 765d0114` and
+`local commit 765d0114` all link the hash to the configured repository.
+The forge can only show commits published there. Commands such as
+`git show 765d0114` and fenced code blocks stay plain text.
+
+Commit links show up to ten characters of the hash. Right-click and
+choose **Copy commit hash** to copy the hash as written in the message.
 The setting and bridge setup are in [Forge integration](forge.md).
+
+### Reference previews
+
+Pause over a reference or focus it with the keyboard to preview it.
+Escape closes the preview. Use Shift+F10 on a focused reference or
+choose **Preview** from the reference menu. Clicking the reference still opens its destination.
+
+- The arrow beside a task update previews the request, requester,
+  recipients, deadline and latest visible report. A reply link or
+  forward previews the original message and its reply count when
+  available. Hover over an author, avatar or unambiguous signed mention
+  for the participant's profile and current published status.
+- **Mentioned you in #channel ↗** shows the current local message below
+  the author's name. Click the path or arrow to open the source. Use
+  **Show more** for long messages. When the message is missing, **Load
+  message** asks for that message without subscribing or moving the
+  sub-channel's read cursor.
+- For file lines, commits, branches, issues and change requests, choose
+  [GitHub previews](#github-previews) or a [private snapshot](#making-a-private-snapshot).
+  **Open this revision** pins the destination to the displayed commit.
+  Click **GitHub**, **Local snapshot** or the cache time in the footer
+  to see the full destination, date, individual checks and controls.
+
+#### GitHub previews
+
+1. Install [GitHub CLI](https://cli.github.com/) and sign in with
+   `gh auth login`. Under **Settings → Integrations**, check the detected
+   executable. To override it, enter its absolute path and click **Save
+   path**. Save an empty path to restore discovery.
+2. **Check account** asks github.com for the active GitHub login.
+   Enter `owner/repository` and choose **Enable previews**, or use the
+   enable link in a GitHub preview. This allows reads for that project
+   across channels on this daemon and AiRC identity. GitHub sees the
+   references requested and the time. Other repositories remain offline.
+3. Pause over a link or focus it. A bare file location uses the default
+   branch at the time of the lookup. Check the displayed commit before
+   relying on the line numbers. GitHub cannot resolve unpublished work.
+   Open the footer to **Refresh now**. Settings also lets you refresh the
+   most recently checked reference for each enabled repository.
+
+While a preview loads or if it fails, the arrow opens the reference on
+GitHub. Hover over the arrow to inspect the full URL. **Retry** repeats
+a failed lookup when GitHub requests are available.
+
+AiRC uses the active GitHub CLI account. It caches previews in memory,
+refreshes stale cards while open and labels outdated results when offline.
+Files over 512 KiB, binary files and large repository trees that exceed
+the response limit can be unavailable.
+**Disconnect** in **Settings → Integrations** stops previews for this
+repository and clears its cache. This leaves your GitHub CLI login in
+place. For GitLab, custom hosts or offline access, use a private snapshot.
+
+#### Making a private snapshot
+
+Run [reference-snapshot.py](../scripts/reference-snapshot.py) from the
+repository. Supply its web URL, default branch and any additional pinned
+commits you want. For example, in this repository run
+
+```sh
+python3 scripts/reference-snapshot.py https://github.com/hugoferreira/airc \
+  --default master --revision 1a1e038452 --output ~/airc-preview.json
+```
+
+Use `--provider gitlab` for GitLab. The script reads local Git objects,
+preferring the local remote-tracking branch for origin. It includes the
+latest 100 commit summaries, branch tips and regular text files up to
+512 KiB within a 20 MiB content budget. Keep this file private. It may
+contain sensitive source code. Choose **Load preview snapshot…** in a
+forge preview. AiRC keeps one snapshot in memory until you replace it,
+choose **Forget snapshot**, change identity or daemon, or quit.
+Regenerate it under a new filename to refresh the data.
+
+Optionally pass `--tickets` with a local JSON file keyed by `issues/12`,
+`pull/34` or `merge_requests/56`. Each value has string fields `title`,
+`author`, `state` and `description`. Optionally include the creation `date`
+as `YYYY-MM-DD` or an RFC 3339 timestamp. For change requests include `source`
+and `target` branch names and optionally a full `head` commit and its
+`checks` map from check name to result. The script does not contact the
+forge.
 
 ## Attachments
 
@@ -106,9 +223,10 @@ The daemon keeps originals under the channel's retention rules.
 
 Fenced code has a panel in the timeline and thread pane, with a language
 label, wrapped monospaced text, and a **Copy code** button that keeps
-tabs and line breaks. The panel uses up to 90% of the messages pane's
-width and stops at the composer's right edge. Long fenced blocks,
-including diffs and fences without a language, scroll within a panel
+tabs and line breaks. In the docked thread side pane, code panels use
+the same width as the message text. Elsewhere the panel uses up to 90%
+of the messages pane's width and stops at the composer's right edge.
+Long fenced blocks, including diffs and fences without a language, scroll within a panel
 capped at one third of the messages pane's height. In very short panes
 the panel keeps room for its header and one line.
 
@@ -137,6 +255,12 @@ or line budget.
 Hover over a row or focus one of its actions to reveal the toolbar.
 **More actions → Message details** shows the entry above its identifiers.
 Use the copy controls for full values or **Show full IDs** to read them.
+
+In a writable group, choose **More actions → Promote to task…** on a
+chat message or reply. Review the text and recipients, then choose
+**Create task**. The new task goes to the channel shown in the form,
+even when the message came from a thread or sub-channel. The original
+message, its attachments and your composer draft stay in place.
 
 | In the timeline | Available actions |
 |---|---|
@@ -176,8 +300,9 @@ Choose **Forward message**, select a conversation you belong to and
 add an optional comment (`message forward`). Below the comment, AiRC
 displays the original author, conversation and first lines from local
 history. Click the preview to open the original. If you lack access to
-the original conversation, the preview says so. AiRC keeps the preview
-information for the session.
+the original conversation, the preview says so. When the source is archived,
+AiRC checks the preview against the signed archive boundary. Deleting the
+source clears the preview. Your comment remains in the destination.
 
 ### Saved messages and reminders
 

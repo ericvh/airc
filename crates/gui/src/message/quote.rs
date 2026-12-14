@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use egui::{FontId, Galley, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
-use jiff::tz::TimeZone;
 
 use crate::theme::{self, BORDER, MUTED, SURFACE, TEXT, accent, literal};
 use crate::typography::Typography;
@@ -36,7 +35,7 @@ impl Quote {
     ) -> Self {
         use crate::forward::Original;
         let key = (original.channel.clone(), original.message.clone());
-        let known = crate::forward::get(ui.ctx(), &key).unwrap_or(Original::Loading);
+        let known = crate::forward::get(ui.ctx(), &key);
         let inner = (width - 2.0 * Self::PAD - 3.0).max(40.0);
         let size = typography.label_size();
         let muted = egui::TextFormat {
@@ -48,12 +47,12 @@ impl Quote {
         heading.wrap.max_width = inner;
         heading.wrap.max_rows = 1;
         let (body, target) = match &known {
-            Original::Held {
+            Some(Original::Held {
                 author,
                 location,
                 timestamp_ms,
                 text,
-            } => {
+            }) => {
                 heading.append(
                     &literal(author, false),
                     0.0,
@@ -63,11 +62,9 @@ impl Quote {
                         ..Default::default()
                     },
                 );
-                let when = theme::timestamp(*timestamp_ms).map_or_else(String::new, |at| {
-                    at.to_zoned_datetime(TimeZone::system())
-                        .strftime("%b %d, %H:%M")
-                        .to_string()
-                });
+                let when = crate::time::Local::of(ui.ctx())
+                    .date_time(*timestamp_ms)
+                    .unwrap_or_default();
                 heading.append(
                     &format!("  {}  ·  {when}", literal(location, false)),
                     0.0,
@@ -77,11 +74,11 @@ impl Quote {
                 job.wrap.max_rows = Self::ROWS;
                 (Some(ui.painter().layout_job(job)), Some(key))
             }
-            Original::Loading => {
+            None | Some(Original::Loading(_)) => {
                 heading.append("Loading the forwarded message…", 0.0, muted);
                 (None, None)
             }
-            Original::Unreadable => {
+            Some(Original::Unreadable) => {
                 heading.append("Forwarded from a conversation you cannot read", 0.0, muted);
                 (None, None)
             }
@@ -162,9 +159,9 @@ impl Quote {
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Link, true, "Open the forwarded message")
         });
+        crate::reference::local::preview(&response, channel, message, false);
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Open the forwarded message")
             .clicked()
             .then(|| Action::Original {
                 channel: channel.clone(),

@@ -7,6 +7,7 @@ use crate::{
     attachment::Destination,
     commands::{self, Command},
     composer,
+    daemon::{Anchor, Stream},
     dialog::Content,
     finder::FinderAction,
     message,
@@ -70,7 +71,7 @@ impl Chat {
                 self.app.online && !overlay && self.app.is_group() && self.app.group.is_some()
             }
             Command::FirstUnread => self.app.online && !overlay && self.app.stream.is_some(),
-            Command::MarkRead => self.app.online && !overlay && self.last_position().is_some(),
+            Command::MarkRead => self.app.online && !overlay && self.mark_read_target().is_some(),
             Command::CopyChannel => self.app.stream.is_some() && !overlay,
             Command::Search
             | Command::Filter
@@ -213,8 +214,8 @@ impl Chat {
                 })
             }
             Command::MarkRead => {
-                if let Some(position) = self.last_position() {
-                    self.mark_read(position);
+                if let Some((stream, position)) = self.mark_read_target() {
+                    self.mark_read(stream.clone(), position);
                 }
                 return;
             }
@@ -323,13 +324,28 @@ impl Chat {
         )
     }
 
-    fn last_position(&self) -> Option<u64> {
-        self.app
-            .timeline
-            .page
-            .as_ref()?
+    fn mark_read_target(&self) -> Option<(&Stream, Option<u64>)> {
+        let stream = self.app.stream.as_ref()?;
+        let page = self.app.timeline.page.as_ref()?;
+        let reply = self
+            .app
+            .thread
+            .as_ref()
+            .filter(|thread| &thread.key.stream == stream)
+            .and_then(|thread| thread.timeline.page.as_ref())
+            .and_then(|thread| thread.items.last());
+        let position = page
             .items
             .last()
-            .map(|message| message.position)
+            .into_iter()
+            .chain(reply)
+            .map(|item| item.position)
+            .max();
+        // The daemon can find the stream end even if filtering hid the entire latest page.
+        if self.app.anchor == Anchor::Latest && (position.is_some() || page.omitted > 0) {
+            Some((stream, None))
+        } else {
+            Some((stream, Some(position?)))
+        }
     }
 }

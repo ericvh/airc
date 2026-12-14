@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use airc_api::api::{Message, MessageKind};
+use airc_api::api::{ContractAction, Message, MessageKind};
 use egui::{Context, Event, Modifiers, MouseWheelUnit, RawInput, Rect, pos2, vec2};
 
 use super::*;
@@ -38,7 +38,7 @@ fn fixture(count: u64) -> HistoryPage {
                 ignored: false,
                 position, id: format!("message-{position}"), author: "0001:7a3a780b".to_owned(),
                 owner: "0001:4b719c24".to_owned(), sub: None,
-                author_kind: Some("agent".to_owned()), timestamp_ms: 1_785_000_000_000,
+                author_kind: Some(airc_api::api::AssertedKind::Agent), timestamp_ms: 1_785_000_000_000,
                 kind: serde_json::from_value(serde_json::json!(kind)).unwrap(),
                 text: if position % 5 == 0 { format!("{para}\n{}", para.repeat(6)) } else { para.to_owned() },
                 refers_to: (position > 1 && !matches!(kind, "membership" | "card" | "sealed")).then(|| format!("message-{}", position - 1)),
@@ -47,6 +47,7 @@ fn fixture(count: u64) -> HistoryPage {
                 edited: None, retraction: None, notice: None,
                 first_card: false,
                 renamed_from: (kind == "card").then(|| "Earlier name".to_owned()),
+                contract: None,
             }
         }).collect(),
     }
@@ -160,6 +161,154 @@ fn read_through(count: u64, cursor: u64) -> HistoryPage {
     }
 }
 
+fn history_timeline() -> Timeline {
+    let mut page = read_through(2, 2);
+    page.older = true;
+    for (item, (author, text)) in page.items.iter_mut().zip([
+        ("Rosa", "Yes, the release notes are ready."),
+        ("Hugo", "Can we publish the update today?"),
+    ]) {
+        item.kind = MessageKind::Chat;
+        item.author = author.into();
+        item.text = text.into();
+        item.refers_to = None;
+    }
+    // The answer arrived before the question on this device.
+    page.items[0].timestamp_ms += 60_000;
+    let mut timeline = Timeline {
+        newer: true,
+        ..Default::default()
+    };
+    timeline.accept(page);
+    timeline
+}
+
+#[test]
+fn history_links_follow_read_positions_even_when_display_order_is_reversed() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = history_timeline();
+    assert_eq!(timeline.order, [1, 0]);
+    let mut draw = |events| {
+        let mut action = None;
+        let mut output = ctx.run_ui(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                action = timeline.show(ui, &HashMap::new(), WRITE, composer::PANE_INSET, None);
+            },
+        );
+        output.textures_delta.clear();
+        (output, action)
+    };
+    let (output, _) = draw(Vec::new());
+    let mut click = |label: &str| {
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(vec![Event::PointerMoved(pos), button(true)]);
+        draw(vec![button(false)]).1
+    };
+    assert!(matches!(
+        click("Earlier messages"),
+        Some(Action::Earlier(1))
+    ));
+    assert!(matches!(click("Newer messages"), Some(Action::Newer(2))));
+    timeline.reset(true);
+    assert!(!timeline.newer);
+}
+
+#[test]
+fn page_links_scroll_with_their_respective_ends() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = history_timeline();
+    timeline.accept(fixture(30));
+    let links = |timeline: &mut Timeline, frame| {
+        let output = draw(&ctx, timeline, frame, 0., None);
+        ["Earlier messages", "Newer messages"].map(|label| {
+            output.shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label),
+            )
+        })
+    };
+    assert_eq!(links(&mut timeline, 0), [false, true]);
+    timeline.next_offset = Some(timeline.row_top(12));
+    assert_eq!(links(&mut timeline, 1), [false, false]);
+    timeline.next_offset = Some(0.);
+    assert_eq!(links(&mut timeline, 2), [true, false]);
+}
+
+#[test]
+#[ignore = "renders conversation history controls"]
+fn render_history_controls() {
+    let image = crate::icons::inspector::render(vec2(460., 310.), None, |ui| {
+        egui::CentralPanel::default()
+            .frame(theme::panel(theme::BACKGROUND, 0, 0))
+            .show(ui, |ui| {
+                crate::widgets::ConversationHeader {
+                    title: "releases",
+                    icon: crate::icons::Icon::Channel,
+                    details_open: Some(false),
+                    history: true,
+                    online: true,
+                    ignored: None,
+                }
+                .show(ui, |_| {});
+                let mut timeline = history_timeline();
+                timeline.show(ui, &HashMap::new(), WRITE, composer::PANE_INSET, None);
+            });
+    });
+    image
+        .save(std::env::var("AIRC_ROW_IMAGE").unwrap())
+        .unwrap();
+}
+
+#[test]
+fn jump_and_addressed_highlights_expire_without_changing_the_menu_target() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = read_through(2, 1);
+    page.items[0].addressed = true;
+    page.items[1].addressed = true;
+    timeline.accept(page.clone());
+    let marks = |timeline: &mut Timeline, frame| {
+        draw(&ctx, timeline, frame, 0.0, None)
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == theme::MESSAGE_TARGET)
+            })
+            .count()
+    };
+    assert_eq!(marks(&mut timeline, 0), 1);
+    timeline.jump_to("message-1".into());
+    assert_eq!(marks(&mut timeline, 1), 2);
+    page.items[1].text.push('!');
+    timeline.accept(page);
+    assert_eq!(marks(&mut timeline, 60), 2);
+    assert_eq!(marks(&mut timeline, 122), 0);
+    assert_eq!(timeline.menu_target(), Some("message-1"));
+    timeline.jump_to("message-1".into());
+    assert_eq!(marks(&mut timeline, 123), 1);
+}
+
 #[test]
 fn the_new_line_stays_above_the_first_message_unread_on_opening() {
     let mut timeline = Timeline::default();
@@ -237,7 +386,12 @@ fn a_card_has_a_row_when_it_is_the_first_or_changes_the_display_name() {
             .zip([(true, None), (false, None), (false, Some("Erik"))])
     {
         item.kind = MessageKind::Card;
-        item.text = "Eric".into();
+        item.text = if renamed_from.is_some() {
+            "Eric"
+        } else {
+            "Erik"
+        }
+        .into();
         item.refers_to = None;
         item.first_card = first_card;
         item.renamed_from = renamed_from.map(str::to_owned);
@@ -252,7 +406,8 @@ fn a_card_has_a_row_when_it_is_the_first_or_changes_the_display_name() {
             |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == wanted),
         )
     };
-    assert!(drawn("Joined the channel"));
+    assert!(drawn("Set display name to Erik"));
+    assert!(!drawn("Joined") && !drawn("Joined the channel"));
     assert!(drawn("Changed name from Erik to Eric"));
 }
 
@@ -383,6 +538,72 @@ fn a_click_on_a_link_opens_its_web_address_and_nothing_else_does() {
 }
 
 #[test]
+fn task_progress_opens_each_inline_commit_on_the_subchannel_forge() {
+    use airc_api::api;
+
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let sub = api::Subchannel {
+        id: "msg:review".into(),
+        parent: None,
+        name: "review".into(),
+        path: None,
+        description: String::new(),
+        archived: false,
+        forge: Some(api::Forge {
+            provider: api::ForgeProvider::Github,
+            base_url: "https://github.com".into(),
+            repository: Some("team/project".into()),
+        }),
+    };
+    crate::forge::Links::new(&[], Some(("test channel", &[sub]))).store(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = fixture(1);
+    let message = &mut page.items[0];
+    message.kind = MessageKind::Progress;
+    message.sub = Some("msg:review".into());
+    message.refers_to = Some("msg:task".into());
+    message.text = "**ADR 0075 late delivery passed** in `local commit 7eca0f50d` and `local commit e59783e50`.".into();
+    timeline.accept(page);
+    let mut cache = previews::Cache::default();
+    let mut frame = 0;
+    let mut run = |events| {
+        frame += 1;
+        draw_input(&ctx, &mut timeline, frame, events, Some(&mut cache))
+    };
+    run(vec![]);
+    let output = run(vec![]);
+    let text = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text().starts_with("ADR 0075") => Some(text),
+            _ => None,
+        })
+        .expect("task progress body");
+    for hash in ["7eca0f50d", "e59783e50"] {
+        let (prefix, _) = text.galley.text().split_once(hash).unwrap();
+        let cursor = egui::text::CCursor::new(prefix.chars().count() + 4);
+        let pos = text.pos + text.galley.pos_from_cursor(cursor).center().to_vec2();
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        run(vec![Event::PointerMoved(pos), click(true)]);
+        let output = run(vec![click(false)]);
+        let expected = format!("https://github.com/team/project/commit/{hash}");
+        assert!(
+            output.platform_output.commands.iter().any(|command| {
+                matches!(command, egui::OutputCommand::OpenUrl(open) if open.url == expected)
+            }),
+            "expected {expected}"
+        );
+    }
+}
+
+#[test]
 fn first_and_continued_rows_wrap_at_one_width() {
     let ctx = Context::default();
     theme::install(&ctx);
@@ -444,11 +665,13 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
                         &HashMap::new(),
                         RowLayout {
                             width: 660.0,
+                            docked_thread: false,
                             fence_width: 550.0,
                             max_fence_height: 200.0,
                             continued: true,
                             zone: &TimeZone::UTC,
                             prior_syntax: None,
+                            lease: None,
                             channel: None,
                         },
                     );
@@ -502,6 +725,66 @@ fn the_newest_message_counts_as_below_once_all_of_it_left_the_view() {
         frame(&ctx, &mut timeline, i, 0.0);
     }
     assert!(timeline.at_end && !timeline.below);
+}
+
+#[test]
+fn pinning_new_rows_does_not_start_a_bounce_but_trackpad_scrolling_does() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.accept(fixture(20));
+    for i in 0..5 {
+        draw(&ctx, &mut timeline, i, 0.0, None);
+    }
+    timeline.accept(fixture(40));
+    let button = |pressed| Event::PointerButton {
+        pos: pos2(2.0, 2.0),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    draw_input(&ctx, &mut timeline, 5, vec![button(true)], None);
+    assert_eq!(timeline.state.unwrap().velocity().y, 0.0);
+    timeline.accept(fixture(60));
+    draw_input(&ctx, &mut timeline, 6, vec![button(false)], None);
+    let pinned = timeline.state.unwrap();
+    assert!(timeline.at_end);
+    assert_eq!(pinned.velocity().y, 0.0);
+    assert_eq!(pinned.overscroll().y, 0.0);
+
+    let trackpad = |phase, delta| Event::MouseWheel {
+        source: egui::MouseWheelSource::Trackpad,
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, delta),
+        phase,
+        modifiers: Modifiers::NONE,
+    };
+    draw_input(
+        &ctx,
+        &mut timeline,
+        7,
+        vec![
+            Event::PointerMoved(pos2(300.0, 300.0)),
+            trackpad(egui::TouchPhase::Start, 0.0),
+            trackpad(egui::TouchPhase::Move, -80.0),
+        ],
+        None,
+    );
+    assert!(timeline.state.unwrap().overscroll().y > 0.0);
+    draw_input(
+        &ctx,
+        &mut timeline,
+        8,
+        vec![trackpad(egui::TouchPhase::End, 0.0)],
+        None,
+    );
+    for i in 9..70 {
+        draw(&ctx, &mut timeline, i, 0.0, None);
+    }
+    let settled = timeline.state.unwrap();
+    assert_eq!(settled.overscroll().y, 0.0);
+    assert_eq!(settled.velocity().y, 0.0);
+    assert!(timeline.at_end);
 }
 
 #[test]
@@ -657,6 +940,53 @@ fn painted_y(output: &egui::FullOutput, needle: &str) -> Option<f32> {
         .shapes
         .iter()
         .find_map(|clipped| find(&clipped.shape, needle))
+}
+
+#[test]
+fn docking_a_thread_gives_unboxed_tasks_and_replies_the_same_insets() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut page = fixture(2);
+    page.items[0].kind = MessageKind::Request;
+    page.items[0].text = "Review this change.\n\n```\nexample\n```".into();
+    page.items[1].kind = MessageKind::Chat;
+    page.items[1].text = "A reply in the same pane.".into();
+    let mut thread = Timeline {
+        thread_root: Some(page.items[0].id.clone()),
+        ..Timeline::default()
+    };
+    thread.accept(page);
+    for docked in [false, true, false] {
+        thread.set_docked_thread(docked);
+        let mut pane = Rect::NOTHING;
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(340.0, 500.0))),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    pane = ui.available_rect_before_wrap();
+                    thread.show(ui, &HashMap::new(), WRITE, 9, None);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        let mut frames = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == theme::SURFACE => Some(rect.rect),
+            _ => None,
+        });
+
+        let code = frames.next().unwrap();
+        let usable = pane.right() - crate::message::INSET - code.left();
+        assert!(frames.next().is_none(), "only the code fence is boxed");
+        let share = if docked { 1.0 } else { 0.9 };
+        assert!((thread.rows[&2].wrap_width() - usable * share).abs() < 1.0);
+        assert_eq!(thread.rows[&1].wrap_width(), thread.rows[&2].wrap_width());
+        if docked {
+            assert!((code.width() - usable).abs() < 1.0);
+        }
+    }
 }
 
 #[test]
@@ -1127,4 +1457,313 @@ fn a_profile_rename_refreshes_its_header_and_mentions_without_rebuilding_unrelat
             && &updated.text()[section.byte_range.start.0..section.byte_range.end.0] == "@Ally"
     }));
     assert_ne!(mention.job.sections, updated.job.sections);
+}
+
+fn reference_rows(ctx: &Context) -> (HistoryPage, HashMap<String, String>, Message) {
+    let mut page = fixture(2);
+    page.older = false;
+    let progress = &mut page.items[0];
+    progress.kind = MessageKind::Progress;
+    progress.refers_to = Some("request".into());
+    progress.text="**Late delivery passed** in both runs. The journal replayed the original request after restart and kept the earlier deadline.".into();
+    let notice = &mut page.items[1];
+    notice.kind = MessageKind::SubMention;
+    notice.author = "pascal".into();
+    notice.sub = Some("review".into());
+    notice.refers_to = Some("reply".into());
+    notice.text = "Notice metadata".into();
+    let mut reply = notice.clone();
+    reply.id = "reply".into();
+    reply.kind = MessageKind::Chat;
+    reply.refers_to = Some("original thread".into());
+    reply.text="@Hugo Could you check whether the invitation still expires after a restart? The test passes locally, even with archive history pending.".into();
+    reply.mentions = vec!["reader".into()];
+    let names = HashMap::from([
+        ("0001:7a3a780b".into(), "Sleepy Gauss".into()),
+        ("pascal".into(), "Surprised Pascal".into()),
+        ("reader".into(), "Hugo".into()),
+    ]);
+    crate::people::People {
+        names: names.clone(),
+        group: Some("test channel".into()),
+        paths: HashMap::from([("review".into(), "code-review".into())]),
+        ..Default::default()
+    }
+    .store(ctx);
+    (page, names, reply)
+}
+
+#[test]
+fn a_mention_renders_only_its_current_visible_source_without_changing_the_notice() {
+    use crate::reference::local::{self, Key, Value};
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let (page, _, mut reply) = reference_rows(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.accept(page.clone());
+    let mut previews = previews::Cache::default();
+    let key = Key::new("test channel", "reply", false);
+    let mut render = |index, value| {
+        local::store(&ctx, [(key.clone(), value)].into());
+        draw(&ctx, &mut timeline, index, 0., Some(&mut previews));
+        assert_eq!(timeline.page.as_ref().unwrap().items, page.items);
+        let (wanted, load) = local::poll(&ctx);
+        assert!(wanted.contains(&key) && load.is_none());
+        timeline.rows[&2].body_galley().text().to_owned()
+    };
+    assert!(render(1, Value::Missing).contains("locally"));
+    assert!(render(2, Value::Message(reply.clone().into(), None)).contains("invitation"));
+    reply.text = "**Changed**".into();
+    assert_eq!(
+        render(3, Value::Message(reply.clone().into(), None)),
+        "Changed"
+    );
+    reply.sub = Some("other".into());
+    assert_eq!(
+        render(4, Value::Message(reply.clone().into(), None)),
+        "Message unavailable"
+    );
+    reply.sub = Some("review".into());
+    reply.kind = MessageKind::Retracted;
+    assert_eq!(
+        render(5, Value::Message(reply.into(), None)),
+        "Message retracted"
+    );
+    assert_eq!(render(6, Value::Unavailable), "Message unavailable");
+}
+
+#[test]
+#[ignore]
+fn render_reference_rows() {
+    use crate::reference::local::{self, Key, Value};
+    let image = crate::icons::inspector::render(vec2(735., 282.), None, |ui| {
+        let (page, names, reply) = reference_rows(ui.ctx());
+        local::store(
+            ui.ctx(),
+            [(
+                Key::new("test channel", "reply", false),
+                Value::Message(reply.into(), None),
+            )]
+            .into(),
+        );
+        let mut timeline = Timeline::default();
+        timeline.accept(page);
+        egui::CentralPanel::default().show(ui, |ui| {
+            timeline.show(
+                ui,
+                &names,
+                WRITE,
+                composer::PANE_INSET,
+                Some(previews::View {
+                    cache: &mut previews::Cache::default(),
+                    channel: "test channel",
+                }),
+            );
+        });
+    });
+    image
+        .save(std::env::var("AIRC_ROW_IMAGE").unwrap())
+        .unwrap();
+}
+
+fn lease_history() -> HistoryPage {
+    let mut page = read_through(4, 4);
+    for (item, (author, action, text)) in page.items.iter_mut().zip([
+        (
+            "hugo",
+            ContractAction::Declare,
+            "declared contract 'Work assignments': 1 per token, leases of 300 s, arbiter hugo",
+        ),
+        (
+            "rosa",
+            ContractAction::Request,
+            "asked for 'roadmap.open-adrs'",
+        ),
+        ("hugo", ContractAction::Grant, "granted"),
+        ("hugo", ContractAction::EndExpired, "ended: expired"),
+    ]) {
+        item.kind = MessageKind::Contract;
+        item.contract = Some(action);
+        item.author = author.into();
+        item.text = text.into();
+        item.timestamp_ms = 1_797_094_620_000 + item.position * 300_000;
+    }
+    page
+}
+
+#[test]
+fn lease_expiry_follows_the_grant_and_request_across_pages() {
+    use crate::reference::local::{self, Key, Value};
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = lease_history();
+    let mut history = page.items.drain(..3).collect::<Vec<_>>();
+    timeline.accept(page.clone());
+    let mut previews = previews::Cache::default();
+    let mut render = |index, items: &[Message]| {
+        local::store(
+            &ctx,
+            items
+                .iter()
+                .map(|item| {
+                    (
+                        Key::new("test channel", &item.id, false),
+                        Value::Message(item.clone().into(), None),
+                    )
+                })
+                .collect(),
+        );
+        let output = draw(&ctx, &mut timeline, index, 0., Some(&mut previews));
+        assert_eq!(timeline.page.as_ref().unwrap().items, page.items);
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.text().starts_with("Lease expired"))));
+        let (_, load) = local::poll(&ctx);
+        assert!(load.is_none());
+        timeline.rows[&4].body_galley().text().to_owned()
+    };
+    assert_eq!(render(1, &[]), "Grant message-3");
+    assert_eq!(render(2, &history), "“roadmap.open-adrs” · Held by @rosa");
+    history[1].ignored = true;
+    assert_eq!(render(3, &history), "Grant message-3");
+    history[1].ignored = false;
+    history[2].author = "other".into();
+    assert_eq!(render(4, &history), "Grant message-3");
+}
+
+#[test]
+#[ignore = "renders a lease expiry with synthetic local history"]
+fn render_lease_expiry() {
+    use crate::reference::local::{self, Key, Value};
+    let image = crate::icons::inspector::render(vec2(555., 100.), None, |ui| {
+        let mut page = lease_history();
+        let people = lease_people();
+        people.clone().store(ui.ctx());
+        local::store(
+            ui.ctx(),
+            page.items
+                .drain(..3)
+                .map(|item| {
+                    (
+                        Key::new("test channel", &item.id, false),
+                        Value::Message(item.into(), None),
+                    )
+                })
+                .collect(),
+        );
+        let mut timeline = Timeline::default();
+        timeline.accept(page);
+        egui::CentralPanel::default().show(ui, |ui| {
+            timeline.show(
+                ui,
+                &people.names,
+                WRITE,
+                composer::PANE_INSET,
+                Some(previews::View {
+                    cache: &mut previews::Cache::default(),
+                    channel: "test channel",
+                }),
+            );
+        });
+    });
+    image
+        .save(std::env::var("AIRC_ROW_IMAGE").unwrap())
+        .unwrap();
+}
+
+fn lease_people() -> crate::people::People {
+    crate::people::People {
+        names: HashMap::from([
+            ("hugo".into(), "Hugo".into()),
+            ("rosa".into(), "Sleepy Gauss".into()),
+            ("other".into(), "Sleepy Gauss".into()),
+        ]),
+        group: Some("test channel".into()),
+        paths: HashMap::from([("msg:roadmap".into(), "roadmap.open-adrs".into())]),
+        subchannels: HashMap::from([("roadmap.open-adrs".into(), "msg:roadmap".into())]),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn lease_expiry_links_identify_the_grant_participant_and_subchannel() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let people = lease_people();
+    people.clone().store(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.accept(lease_history());
+    let mut paint = |events| {
+        let mut action = None;
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(680., 530.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                action = timeline.show(
+                    ui,
+                    &people.names,
+                    WRITE,
+                    composer::PANE_INSET,
+                    Some(previews::View {
+                        cache: &mut previews::Cache::default(),
+                        channel: "test channel",
+                    }),
+                );
+            },
+        );
+        output.textures_delta.clear();
+        (action, output)
+    };
+    paint(vec![]);
+    let (_, output) = paint(vec![]);
+    let body = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t)
+                if t.galley.text() == "#roadmap.open-adrs · Held by @Sleepy Gauss" =>
+            {
+                Some(t)
+            }
+            _ => None,
+        })
+        .expect("lease body");
+    let point = |label: &str| {
+        let (before, _) = body.galley.text().split_once(label).unwrap();
+        let cursor = egui::text::CCursor::new(before.chars().count() + 3);
+        body.pos + body.galley.pos_from_cursor(cursor).center().to_vec2()
+    };
+    let mut activate = |pos| {
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        paint(vec![Event::PointerMoved(pos), click(true)]);
+        paint(vec![click(false)]).0
+    };
+    assert!(matches!(activate(point("@Sleepy")), Some(Action::Participant(id)) if id == "rosa"));
+    assert!(
+        matches!(activate(point("#roadmap")), Some(Action::Subchannel(s)) if s.channel == "test channel" && s.sub.as_deref() == Some("msg:roadmap"))
+    );
+    let probe = egui::Id::unique(("view-task-probe", "message-4"));
+    let pos = ctx
+        .read_response(ctx.data(|data| data.get_temp(probe)).unwrap())
+        .unwrap()
+        .rect
+        .center();
+    assert!(matches!(activate(pos), Some(Action::Reference { id }) if id == "message-3"));
+    assert!(
+        people
+            .subchannel("other channel", "roadmap.open-adrs")
+            .is_none()
+    );
+    assert!(people.subchannel("test channel", "open-adrs").is_none());
+    assert_eq!(
+        people.subchannel("test channel", "msg:roadmap"),
+        people.subchannel("test channel", "#roadmap.open-adrs")
+    );
 }

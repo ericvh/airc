@@ -37,15 +37,29 @@ fn database(path: &Path, version: u32, contents: Contents) {
     if version >= 32 {
         db.execute_batch(crate::PRIVATE_TABLE).unwrap();
     }
+    if version >= 39 {
+        db.execute_batch("ALTER TABLE checkpoint ADD COLUMN encoding INTEGER NOT NULL DEFAULT 1")
+            .unwrap();
+    }
     db.pragma_update(None, "user_version", version).unwrap();
     if let Some(value) = contents.checkpoint {
-        let stored = if version == 17 {
-            value
-        } else {
-            zstd::bulk::compress(&value, LEVEL).unwrap()
-        };
-        db.execute("INSERT INTO checkpoint VALUES (1, ?1)", [stored])
+        // Version 17 stores the value as given, 18 to 38 as a zstd frame,
+        // and 39 tags it: a short value is stored as given.
+        if version >= 39 {
+            db.execute(
+                "INSERT INTO checkpoint VALUES (1, ?1, ?2)",
+                rusqlite::params![value, crate::RAW],
+            )
             .unwrap();
+        } else {
+            let stored = if version == 17 {
+                value
+            } else {
+                zstd::bulk::compress(&value, LEVEL).unwrap()
+            };
+            db.execute("INSERT INTO checkpoint VALUES (1, ?1)", [stored])
+                .unwrap();
+        }
     }
     for row in contents.rows {
         db.execute("INSERT INTO rows VALUES (?1, ?2)", row).unwrap();
@@ -160,6 +174,19 @@ fn invalid_file(s: &mut Journal, kind: String) {
 #[given(regex = r#"^a directory at "([^"]+)"$"#)]
 fn directory(s: &mut Journal, name: String) {
     std::fs::create_dir(s.at(&name)).unwrap();
+}
+
+#[given(regex = r#"^the database at "([^"]+)" has private state "([^"]+)"$"#)]
+fn stage_private(s: &mut Journal, name: String, value: String) {
+    let path = s.at(&name);
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "INSERT OR REPLACE INTO private_state (key, value) VALUES (?1, ?2)",
+        [b"private".as_slice(), value.as_bytes()],
+    )
+    .unwrap();
+    drop(db);
+    s.stage(&path);
 }
 
 #[given(

@@ -30,33 +30,37 @@ pub(crate) struct Choices<'a> {
     pub connecting: bool,
 }
 
+#[derive(Default)]
 pub(super) struct Discovery {
+    started: bool,
     waiting: Option<Receiver<Result<Vec<LocalDaemon>, std::io::Error>>>,
     running: Vec<LocalDaemon>,
 }
 
-impl Discovery {
-    pub(super) fn new(ctx: &Context) -> Self {
-        let mut discovery = Self {
-            waiting: None,
-            running: Vec::new(),
-        };
-        discovery.refresh(ctx);
-        discovery
-    }
-
-    fn refresh(&mut self, ctx: &Context) {
-        if self.waiting.is_none() {
+impl DaemonPane {
+    fn refresh_discovery(&mut self, ctx: &Context) {
+        if self.discovery.waiting.is_none() {
+            self.discovery.started = true;
             let (send, receive) = mpsc::channel();
             let ctx = ctx.clone();
+            #[cfg(not(test))]
+            let list = discovery::running;
+            #[cfg(test)]
+            let list = {
+                // The fixture keeps sibling daemon states under a common root.
+                let registry = self.paths.dir.parent().unwrap().join(discovery::DIRECTORY);
+                move || discovery::running_in(&registry)
+            };
             std::thread::spawn(move || {
-                let _ = send.send(discovery::running());
+                let _ = send.send(list());
                 ctx.request_repaint();
             });
-            self.waiting = Some(receive);
+            self.discovery.waiting = Some(receive);
         }
     }
+}
 
+impl Discovery {
     pub(super) fn collect(&mut self) -> Option<std::io::Error> {
         let waiting = self.waiting.as_ref()?;
         match waiting.try_recv() {
@@ -229,6 +233,12 @@ fn probe_with(
 }
 
 impl DaemonPane {
+    /// Whether Other daemons has requested its first registry scan.
+    #[cfg(test)]
+    pub(crate) fn discovery_started(&self) -> bool {
+        self.discovery.started
+    }
+
     /// The Other daemons pane: the local daemons, the recent state folders,
     /// and the saved SSH connections. Returns the daemon chosen.
     pub(super) fn daemons(
@@ -237,6 +247,11 @@ impl DaemonPane {
         status: Option<&api::Status>,
         choices: &Choices<'_>,
     ) -> Option<PaneAction> {
+        // Only this list needs the local registry. Keep the result, including
+        // an empty list or a failure, until the user asks for a refresh.
+        if !self.discovery.started {
+            self.refresh_discovery(ui.ctx());
+        }
         let free = !choices.pending_write && !choices.connecting && self.busy.is_none();
         ui.label(caption(if choices.connecting {
             "Connecting over SSH…"
@@ -274,7 +289,7 @@ impl DaemonPane {
                 .inner
                 .clicked()
             {
-                self.discovery.refresh(ui.ctx());
+                self.refresh_discovery(ui.ctx());
             }
         });
         title(ui, THIS_COMPUTER);
@@ -303,6 +318,9 @@ impl DaemonPane {
                     Health::Good,
                     format!("Running · {}", theme::short(&daemon.identity)),
                 ),
+                None if self.discovery.waiting.is_some() => {
+                    (Health::Waiting, "Checking…".to_owned())
+                }
                 None => (Health::Off, "Not running".to_owned()),
             };
             seen.push(directory.clone());
@@ -350,7 +368,7 @@ impl DaemonPane {
                             chosen = Some(PaneAction::Switch(directory.clone()));
                         }
                     }
-                    if first {
+                    if first && self.discovery.waiting.is_none() {
                         ui.label(caption("No other daemon or state folder is known."));
                     }
                 });
@@ -447,6 +465,8 @@ impl DaemonPane {
                     let name = local_name(&chosen, &self.home);
                     let text = if self.discovery.running(&chosen).is_some() {
                         format!("Found {name}, running.")
+                    } else if self.discovery.waiting.is_some() {
+                        format!("Found {name}, checking whether it is running…")
                     } else {
                         format!("Found {name}, stopped. Start it from Status after you attach.")
                     };

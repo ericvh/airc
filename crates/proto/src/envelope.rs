@@ -9,7 +9,20 @@ use crate::{
 
 /// Protocol revision implemented by this build. Revision 22 adds an
 /// encrypted channel guide while keeping the version-20 outer envelope.
-pub const PROTOCOL_VERSION: u8 = 22;
+/// Revision 23 adds envelope version 22, whose key updates name their
+/// recipients. Revision 24 adds envelope version 23, signed in runs.
+pub const PROTOCOL_VERSION: u8 = 24;
+
+/// Envelope version signed as one of a run of its author's entries: its
+/// signature is a [`crate::RunProof`], which places the entry in a run
+/// the author signed once (ADR 0090). It holds the bodies of version 21.
+pub const RUN_ENVELOPE_VERSION: u8 = 23;
+
+/// Envelope version whose key updates name each recipient by a 48-byte
+/// fingerprint of its key, which the channel's membership holds, instead
+/// of carrying the key: a group channel's membership and key operations
+/// (ADR 0089).
+pub const NAMED_RECIPIENTS_ENVELOPE_VERSION: u8 = 22;
 
 /// First envelope version whose sealed bodies are detachable, with edits,
 /// retractions, moderation notices, and channel policies.
@@ -38,7 +51,7 @@ pub const FORWARD_VERSION: u8 = 16;
 pub const LEGACY_ENVELOPE_VERSION: u8 = 15;
 
 /// Highest envelope version this build can open.
-pub const MAX_ENVELOPE_VERSION: u8 = DETACHABLE_ENVELOPE_VERSION;
+pub const MAX_ENVELOPE_VERSION: u8 = RUN_ENVELOPE_VERSION;
 
 /// One entry in an author's log of one channel.
 ///
@@ -48,6 +61,7 @@ pub const MAX_ENVELOPE_VERSION: u8 = DETACHABLE_ENVELOPE_VERSION;
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Envelope {
     /// Format version of the signed content.
+    #[serde(deserialize_with = "version_names_recipients")]
     pub version: u8,
     /// Channel the entry belongs to.
     pub channel: ChannelId,
@@ -89,7 +103,27 @@ pub struct Envelope {
     /// Retry key. See [`IdemKey`].
     pub idem: Option<IdemKey>,
     /// Payload.
+    #[serde(deserialize_with = "body_then_keys")]
     pub body: Body,
+}
+
+/// Reads the version, and with it the form of the wrap recipients in the
+/// body that follows.
+fn version_names_recipients<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u8, D::Error> {
+    let version = u8::deserialize(deserializer)?;
+    crate::keys::decode_named_recipients(version == NAMED_RECIPIENTS_ENVELOPE_VERSION);
+    Ok(version)
+}
+
+/// Reads the body, then reads wrap recipients as keys again.
+fn body_then_keys<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Body, D::Error> {
+    let body = Body::deserialize(deserializer);
+    crate::keys::decode_named_recipients(false);
+    body
 }
 
 /// An envelope whose signature and structure have been checked.
@@ -114,6 +148,37 @@ impl Signable for Envelope {
         self.header()
             .map(|header| crate::encode(&header))
             .transpose()
+    }
+
+    fn signed_input(&self) -> Result<Option<Vec<u8>>> {
+        let domain = Self::DOMAIN.as_bytes();
+        let length = u8::try_from(domain.len()).expect("domain strings are shorter than 256 bytes");
+        let prefix = [&[length][..], domain].concat();
+        self.header()
+            .map(|header| crate::encoding::encode_frame(&prefix, &header))
+            .transpose()
+    }
+
+    fn verify(
+        &self,
+        registry: &Registry,
+        input: &[u8],
+        id: &airc_crypto::Digest,
+        signature: &airc_crypto::Signature,
+    ) -> Result<()> {
+        if self.version == RUN_ENVELOPE_VERSION {
+            return crate::run::verify(
+                registry,
+                &self.channel,
+                &self.author,
+                self.seq,
+                id,
+                signature,
+            );
+        }
+        Ok(registry
+            .get(self.author.suite)?
+            .verify(&self.author, input, signature)?)
     }
 
     fn validate(&self, registry: &Registry) -> Result<()> {
@@ -226,6 +291,8 @@ impl Envelope {
                 | HISTORY_KEYS_ENVELOPE_VERSION
                 | FORGE_ENVELOPE_VERSION
                 | DETACHABLE_ENVELOPE_VERSION
+                | NAMED_RECIPIENTS_ENVELOPE_VERSION
+                | RUN_ENVELOPE_VERSION
         )
     }
 
@@ -234,9 +301,22 @@ impl Envelope {
     /// envelope, which is signed as it is.
     pub fn header(&self) -> Option<Self> {
         match &self.body {
+            // Field by field, so that the ciphertext is not copied only to
+            // be dropped.
             Body::Detachable(body) if body.has_body() => Some(Self {
+                version: self.version,
+                channel: self.channel.clone(),
+                author: self.author.clone(),
+                seq: self.seq,
+                prev: self.prev.clone(),
+                control_prev: self.control_prev.clone(),
+                parents: self.parents.clone(),
+                auth: self.auth.clone(),
+                sub: self.sub.clone(),
+                timestamp_ms: self.timestamp_ms,
+                hops: self.hops,
+                idem: self.idem,
                 body: Body::Detachable(body.header()),
-                ..self.clone()
             }),
             _ => None,
         }
@@ -311,8 +391,14 @@ impl Envelope {
                 "retraction target differs from the envelope's",
             ));
         }
+        let named =
+            matches!(body, Body::Acl(op) if op.keys().is_some_and(crate::KeyUpdate::is_named));
+        if named != (self.version == NAMED_RECIPIENTS_ENVELOPE_VERSION) {
+            return Err(Error::Invalid("recipients are named in version 22 alone"));
+        }
         let legal = match self.version {
-            DETACHABLE_ENVELOPE_VERSION => {
+            NAMED_RECIPIENTS_ENVELOPE_VERSION => !self.channel.is_direct(),
+            DETACHABLE_ENVELOPE_VERSION | RUN_ENVELOPE_VERSION => {
                 revision
                     || matches!(
                         body,
@@ -338,9 +424,12 @@ impl Envelope {
                 | Body::HistoryKeys { .. } => false,
                 Body::Subchannel(op) if op.admin_only() => false,
                 Body::Acl(AclOp::Grant(grant)) => grant.role != Role::Operator,
-                Body::Quorum(QuorumOp::Declare { declaration, .. }) => {
-                    declaration.electorate != Electorate::Role(Role::Operator)
-                }
+                Body::Quorum(op) => match &**op {
+                    QuorumOp::Declare { declaration, .. } => {
+                        declaration.electorate != Electorate::Role(Role::Operator)
+                    }
+                    _ => true,
+                },
                 _ => true,
             },
             _ => false,
@@ -352,9 +441,87 @@ impl Envelope {
         }
     }
 
-    /// Validates and signs the envelope with the author's key.
+    /// Validates and signs the envelope with the author's key: one of
+    /// [`RUN_ENVELOPE_VERSION`] as a run of one.
     pub fn seal(&self, secret: &SecretKey, registry: &Registry) -> Result<Signed<Envelope>> {
+        if self.version == RUN_ENVELOPE_VERSION {
+            return Ok(self.clone().seal_verified(secret, registry)?.0);
+        }
         Signed::seal(self, secret, registry)
+    }
+
+    /// The ID the envelope has once signed, alone or in a run: the suite
+    /// hash of its signing input, which covers its header.
+    pub fn unsigned_id(&self, registry: &Registry) -> Result<MsgId> {
+        let input = match self.signed_input()? {
+            Some(input) => input,
+            None => crate::signing_input(Self::DOMAIN, &crate::encode(self)?),
+        };
+        Ok(MsgId(registry.get(self.author.suite)?.hash(&[&input])))
+    }
+
+    /// Validates `run`, consecutive entries of one author's log in one
+    /// channel, each of [`RUN_ENVELOPE_VERSION`], and signs them once: each
+    /// comes back signed with its [`crate::RunProof`], and opened, as
+    /// [`Envelope::open`] would return it (ADR 0090).
+    pub fn seal_run(
+        run: Vec<Envelope>,
+        secret: &SecretKey,
+        registry: &Registry,
+    ) -> Result<Vec<(Signed<Envelope>, Verified)>> {
+        let first = run.first().ok_or(Error::Invalid("an empty run"))?;
+        check_max("run entries", limits::MAX_RUN_ENTRIES, run.len())?;
+        let (channel, author, start) = (first.channel.clone(), first.author.clone(), first.seq);
+        let suite = registry.get(author.suite)?;
+        let mut payloads = Vec::with_capacity(run.len());
+        let mut ids = Vec::with_capacity(run.len());
+        for (offset, envelope) in run.iter().enumerate() {
+            if envelope.version != RUN_ENVELOPE_VERSION {
+                return Err(Error::Invalid("a run entry is not of the run version"));
+            }
+            if envelope.channel != channel
+                || envelope.author != author
+                || Some(envelope.seq) != start.checked_add(offset as u64)
+            {
+                return Err(Error::Invalid(
+                    "a run is not consecutive entries of one author in one channel",
+                ));
+            }
+            envelope.validate(registry)?;
+            let payload = crate::encode(envelope)?;
+            check_max("payload", Self::MAX_PAYLOAD_BYTES, payload.len())?;
+            let input = match envelope.signed_input()? {
+                Some(input) => input,
+                None => crate::signing_input(Self::DOMAIN, &payload),
+            };
+            ids.push(suite.hash(&[&input]));
+            payloads.push(payload);
+        }
+        let count = u32::try_from(run.len()).map_err(|_| Error::Invalid("a run is too long"))?;
+        let (root, paths) = crate::run::tree(suite, &ids);
+        let input = crate::run::signing_input(&channel, &author, start, count, &root)?;
+        let signature = suite
+            .sign_as(secret, &author, &input)?
+            .ok_or(Error::SignerMismatch)?;
+        run.into_iter()
+            .zip(payloads)
+            .zip(ids.into_iter().zip(paths))
+            .map(|((envelope, payload), (id, path))| {
+                let proof = crate::RunProof {
+                    first: start,
+                    count,
+                    path,
+                    signature: signature.clone(),
+                };
+                Ok((
+                    Signed::from_parts(payload, proof.to_signature()?),
+                    Verified {
+                        id: MsgId(id),
+                        envelope,
+                    },
+                ))
+            })
+            .collect()
     }
 
     /// Validates and signs the envelope, and returns it verified as well:
@@ -365,6 +532,11 @@ impl Envelope {
         secret: &SecretKey,
         registry: &Registry,
     ) -> Result<(Signed<Envelope>, Verified)> {
+        if self.version == RUN_ENVELOPE_VERSION {
+            return Self::seal_run(vec![self], secret, registry)?
+                .pop()
+                .ok_or(Error::Invalid("an empty run"));
+        }
         let (signed, opened) = Signed::seal_opened(self, secret, registry)?;
         Ok((
             signed,
@@ -384,6 +556,17 @@ impl Envelope {
     /// [`Envelope::open`] does, without decoding and hashing it again.
     pub fn open_peeked(peeked: Peeked<'_, Envelope>, registry: &Registry) -> Result<Verified> {
         let opened = peeked.open(registry)?;
+        Ok(Verified {
+            id: MsgId(opened.id),
+            envelope: opened.value,
+        })
+    }
+
+    /// What [`Envelope::open_peeked`] returns, without checking the
+    /// signature: for an envelope this node verified before it wrote it to
+    /// its own journal. See [`Peeked::reopen`].
+    pub fn reopen_peeked(peeked: Peeked<'_, Envelope>, registry: &Registry) -> Result<Verified> {
+        let opened = peeked.reopen(registry)?;
         Ok(Verified {
             id: MsgId(opened.id),
             envelope: opened.value,

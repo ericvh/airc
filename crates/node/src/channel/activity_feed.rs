@@ -36,10 +36,11 @@ pub(super) fn feed_candidate(body: &Body, tagged: bool) -> bool {
         | Body::Result { .. }
         | Body::Cancel { .. }
         | Body::Reaction { .. }
-        | Body::Contract(ContractOp::End { .. } | ContractOp::Grant { .. })
-        | Body::Quorum(
-            QuorumOp::Declare { .. } | QuorumOp::Propose(_) | QuorumOp::Certificate { .. },
-        ) => true,
+        | Body::Contract(ContractOp::End { .. } | ContractOp::Grant { .. }) => true,
+        Body::Quorum(op) => matches!(
+            **op,
+            QuorumOp::Declare { .. } | QuorumOp::Propose(_) | QuorumOp::Certificate { .. }
+        ),
         _ => false,
     }
 }
@@ -52,14 +53,18 @@ impl Channel {
         if view.feed.is_some() {
             return;
         }
+        let order = &self.order;
         let streams = std::iter::once((&view.order, false))
             .chain(view.tagged.values().map(|entries| (entries, true)));
         let ids: Vec<_> = streams
             .flat_map(|(entries, tagged)| {
-                entries
-                    .iter()
-                    .enumerate()
-                    .map(move |(position, id)| (id.clone(), position as u64 + 1, tagged))
+                entries.iter().enumerate().map(move |(position, arrival)| {
+                    (
+                        order[*arrival as usize].clone(),
+                        position as u64 + 1,
+                        tagged,
+                    )
+                })
             })
             .collect();
         let mut candidates = BTreeMap::new();
@@ -87,7 +92,10 @@ impl Channel {
         };
         let mut candidates = view.feed.clone().unwrap_or_default();
         for &position in &view.addressed.positions {
-            candidates.insert(view.order[position].clone(), position as u64 + 1);
+            candidates.insert(
+                self.order[view.order[position] as usize].clone(),
+                position as u64 + 1,
+            );
         }
         let votes_and_leases = self.feed_quorum(reader, now_ms, registry);
         let lease_events = self.feed_arbiter(reader, now_ms, registry);
@@ -224,15 +232,23 @@ impl Channel {
                     events.push(row);
                     continue;
                 }
-                Body::Quorum(QuorumOp::Declare { declaration, .. })
-                    if votes_and_leases.ballots.contains(&id) =>
+                Body::Quorum(op)
+                    if matches!(**op, QuorumOp::Declare { .. })
+                        && votes_and_leases.ballots.contains(&id) =>
                 {
-                    preview = ActivityPreview::Text(declaration.name.clone());
+                    if let QuorumOp::Declare { declaration, .. } = &**op {
+                        preview = ActivityPreview::Text(declaration.name.clone());
+                    }
                     ActivityKind::Task
                 }
-                Body::Quorum(
-                    QuorumOp::Propose(proposal) | QuorumOp::Certificate { proposal, .. },
-                ) => {
+                Body::Quorum(op)
+                    if matches!(**op, QuorumOp::Propose(_) | QuorumOp::Certificate { .. }) =>
+                {
+                    let (QuorumOp::Propose(proposal) | QuorumOp::Certificate { proposal, .. }) =
+                        &**op
+                    else {
+                        continue;
+                    };
                     if let Ok(decision) = proposal.id(registry)
                         && let Some(label) = votes_and_leases.lease_ends.get(&decision)
                     {

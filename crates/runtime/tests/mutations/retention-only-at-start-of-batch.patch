@@ -1,0 +1,11 @@
+--- a/crates/runtime/src/driver.rs
++++ b/crates/runtime/src/driver.rs
+@@ -50,6 +50,6 @@
+ ) -> Result<(), state::Error> {
+     let retention_changed = stored
+-        .iter()
+-        .any(|entry| matches!(entry, Stored::Retention { .. }));
++        .first()
++        .is_some_and(|entry| matches!(entry, Stored::Retention { .. }));
+     if node.take_compaction_request()
+         || retention_changed

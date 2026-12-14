@@ -2,3 +2,6 @@
 
 #[path = "behaviour/outbox.rs"]
 mod outbox;
+
+#[path = "behaviour/journal.rs"]
+mod journal;

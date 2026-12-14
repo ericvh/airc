@@ -111,6 +111,11 @@ pub(crate) fn attach_button(ui: &mut Ui, id: Id, enabled: bool) -> Response {
     .inner
 }
 
+/// Open the task request form next to Send, even with an empty draft.
+pub(crate) fn task_button(ui: &mut Ui, id: Id, enabled: bool) -> Response {
+    round_button(ui, id.with("new-task"), enabled, Icon::NewTask, "New task…")
+}
+
 /// The three appearances of the Send button.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum SendState {
@@ -123,10 +128,12 @@ pub(crate) enum SendState {
 }
 
 impl SendState {
-    /// Paint the same 27 pt circle and 19 pt arrow in the app and the study.
-    pub(crate) fn paint(self, p: &Painter, pal: Palette, at: Pos2) {
+    /// Both actions share a 27 pt circle and a 19 pt glyph. The action
+    /// that opens a form has a quieter fill until hovered or focused.
+    pub(crate) fn paint(self, p: &Painter, pal: Palette, at: Pos2, icon: Icon) {
         let (bg, ink) = match self {
             Self::Empty => (BORDER, PLACEHOLDER),
+            Self::Ready if icon == Icon::NewTask => (pal.selected, pal.on_selected),
             Self::Ready => (pal.accent, pal.on_accent),
             Self::Hover => (
                 pal.accent.lerp_to_gamma(Color32::WHITE, 0.22),
@@ -134,7 +141,7 @@ impl SendState {
             ),
         };
         p.circle_filled(at, 13.5, bg);
-        Icon::Send.paint_duotone(
+        icon.paint_duotone(
             p,
             at,
             19.,
@@ -147,15 +154,19 @@ impl SendState {
     }
 }
 
-/// Send keeps the full rectangular target around the circular button.
+/// Post the current draft as a message.
 pub(crate) fn send_button(ui: &mut Ui, id: Id, enabled: bool) -> Response {
+    round_button(ui, id, enabled, Icon::Send, "Send message")
+}
+
+fn round_button(ui: &mut Ui, id: Id, enabled: bool, icon: Icon, label: &str) -> Response {
     let response = ui
         .add_enabled_ui(enabled, |ui| {
             let (_, rect) = ui.allocate_space(vec2(42., 27.));
             ui.interact(rect, id, Sense::click())
         })
         .inner;
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, response.enabled(), "Send message"));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, response.enabled(), label));
     let state = if !response.enabled() {
         SendState::Empty
     } else if response.hovered() || response.has_focus() {
@@ -164,8 +175,8 @@ pub(crate) fn send_button(ui: &mut Ui, id: Id, enabled: bool) -> Response {
         SendState::Ready
     };
     // The empty state already has muted colours. Avoid dimming them a second time.
-    state.paint(ui.painter(), theme::palette(), response.rect.center());
-    response.on_hover_text("Send message")
+    state.paint(ui.painter(), theme::palette(), response.rect.center(), icon);
+    response.on_hover_text(label)
 }
 
 #[cfg(test)]

@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/introduction.rs
++++ b/crates/node/src/node/introduction.rs
+@@ -434,5 +434,5 @@
+                 Action::Answer(signed) => {
+                     let answer = signed.open(&self.registry)?;
+-                    if answer.value.acceptance.is_none() {
++                    if answer.value.acceptance.is_none() && !exchange.committed() {
+                         exchange.refusal(answer, &self.registry)?;
+                     } else if held {

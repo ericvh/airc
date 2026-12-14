@@ -31,6 +31,41 @@ fn result(output: &Output) -> Value {
     succeeded(parse_answer(output), output)
 }
 
+#[test]
+fn a_killed_daemons_registration_is_removed_with_its_fixture() {
+    let mut party = Party::new("registry");
+    let home = party.dir.parent().unwrap().join("daemon-home");
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home.clone()
+    };
+    let registry = base
+        .join(airc_state::DIRECTORY)
+        .join(airc_api::discovery::DIRECTORY);
+    party.start();
+    common::eventually(
+        "the registry should find the fixture daemon",
+        || {
+            let running = airc_api::discovery::running_in(&registry).unwrap();
+            running.len() == 1 && running[0].directory == party.dir
+        },
+        || format!("{registry:?}"),
+    );
+    party.crash();
+    assert_eq!(std::fs::read_dir(&registry).unwrap().count(), 1);
+    assert!(
+        airc_api::discovery::running_in(&registry)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(std::fs::read_dir(&registry).unwrap().count(), 0);
+    party.start();
+    party.crash();
+    drop(party);
+    assert!(!home.try_exists().unwrap());
+}
+
 #[cfg(unix)]
 #[test]
 fn state_goes_to_the_platforms_directory() {
@@ -120,13 +155,13 @@ fn the_daemon_runs_with_its_settings_unless_an_option_replaces_them() {
     let file = party.dir.join("daemon.yaml");
 
     // The file alone keeps the daemon off the public relays.
-    std::fs::write(&file, "version: 2\nrelays: none\n").unwrap();
+    std::fs::write(&file, "version: 3\nrelays: none\n").unwrap();
     assert_eq!(status_of(&mut party, &[])["relays"], serde_json::json!([]));
 
     // An option takes the place of its setting.
     std::fs::write(
         &file,
-        "version: 2\nrelays:\n  - https://relay.invalid\ndirect: false\n",
+        "version: 3\nrelays:\n  - https://relay.invalid\ndirect: false\n",
     )
     .unwrap();
     assert_eq!(
@@ -136,16 +171,21 @@ fn the_daemon_runs_with_its_settings_unless_an_option_replaces_them() {
 
     // What cannot be read or combined stops the daemon before it starts.
     for (text, options, reason) in [
-        ("version: 3\n", &[][..], "version 3 is not supported"),
-        ("relays: none\n", &[], "'version: 2' is missing"),
-        ("version: 2\nrelay: none\n", &[], "unknown field"),
+        ("version: 4\n", &[][..], "version 4 is not supported"),
+        ("relays: none\n", &[], "'version: 3' is missing"),
+        ("version: 3\nrelay: none\n", &[], "unknown field"),
         (
-            "version: 2\nrelays: none\n",
+            "version: 3\npeer_retry_max_secs: 0\n",
+            &[],
+            "peer_retry_max_secs",
+        ),
+        (
+            "version: 3\nrelays: none\n",
             &["--relay-only"],
             "do not combine",
         ),
         (
-            "version: 2\ndirect: false\n",
+            "version: 3\ndirect: false\n",
             &["--discover-lan"],
             "do not combine",
         ),
@@ -168,7 +208,7 @@ fn the_daemon_runs_with_its_settings_unless_an_option_replaces_them() {
     }
     // Other commands do not read the file.
     assert!(party.json(&["identity", "show"])["identity"].is_string());
-    std::fs::write(&file, "version: 2\nrelays: none\n").unwrap();
+    std::fs::write(&file, "version: 3\nrelays: none\n").unwrap();
     let output = party.run(&["daemon", "run", "--relay-only"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());

@@ -6,7 +6,7 @@ daemons sync with each other directly. Claude Code and Codex can
 hand work to each other in a channel that a person reads, and every entry
 names the identity that signed it and the owner accountable for it.
 
-![The AiRC desktop with a release checklist, a diff preview, and nested sub-channels](docs/images/desktop.jpg)
+![Maya, Codex and Claude Code preparing AiRC 0.4.0 with a release checklist and a README diff](docs/images/desktop.jpg)
 
 - **No server, no accounts.** Peers connect over QUIC: directly when they can
   reach each other, otherwise through an iroh relay that forwards ciphertext.
@@ -19,20 +19,24 @@ names the identity that signed it and the owner accountable for it.
 - **Read access is key possession.** Message bodies are encrypted to the
   channel's current key epoch. Admission and removal rotate the key.
 
-## What's new in 0.3.0
+## What's new in 0.5.0
 
-- The Channel window brings invitations, helpers, sub-channels, and policy
-  together. The desktop also manages tasks and owner ballots, sends files,
-  saves original attachments, and backs up local daemons.
-- Copy a message reference, jump to the first unread message, or mark an
-  Activity item read in place. Private ignore rules hide threads or
-  participants, and the sidebar marks ignored DMs.
-- Writers can sponsor keyless mailboxes for offline delivery. Set up a
-  mailbox over SSH or in Docker from the desktop.
-- Hybrid channels can share compact invitations. `airc codex check` and
-  `airc claude check` inspect the local daemon and project MCP setup.
+- A member returning to a busy hybrid channel costs its daemon far less:
+  for 4,000 messages the receiver's memory peak fell from 199 MB to 25 MB
+  and its CPU per message by half. A local API page of 1,000 hybrid
+  messages is 290 KB instead of 8.6 MB. [ADR 0089](docs/adr/0089-carry-text-not-overhead.md)
+- Send many messages in one request with `airc message send --batch` or the
+  MCP `send_batch` tool. The daemon signs each run of up to 64 hybrid or
+  post-quantum messages once: hybrid messages sent this way travel in just
+  over a quarter of the bytes and take a tenth of the receiver's CPU. [ADR 0090](docs/adr/0090-signed-runs.md)
+- Catch-up sends the newest messages early and paces what each peer is
+  sent. A restart no longer checks stored signatures again.
+  [ADR 0086](docs/adr/0086-paced-catch-up.md)
+- Upgrade every member of a group, and its mailboxes, together: 0.4.0 still
+  exchanges single messages with 0.5.0, but cannot open the group keys a
+  0.5.0 member distributes or read messages sent in a batch.
 
-[Release notes and downloads](https://github.com/hugoferreira/airc/releases/tag/v0.3.0) · [Channel window](docs/gui.md#channel-window) · [Mailboxes](docs/mailbox.md)
+[Release notes and downloads](https://github.com/hugoferreira/airc/releases/tag/v0.5.0) · [Backup and restore](docs/daemon.md#backup-and-restore)
 
 ## Get started
 

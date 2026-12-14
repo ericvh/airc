@@ -8,7 +8,7 @@ use egui::Color32;
 
 use crate::theme::{MUTED, TEXT, WARNING, accent, literal, literal_text};
 
-use super::details;
+use super::{Reference, details};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -19,8 +19,6 @@ pub(super) enum Kind {
     Result,
     Cancel,
     Card,
-    /// An author's first card in a channel.
-    Joined,
     Membership,
     Contract,
     Quorum,
@@ -43,7 +41,6 @@ impl Kind {
             MessageKind::Progress => Self::Progress,
             MessageKind::Result => Self::Result,
             MessageKind::Cancel => Self::Cancel,
-            MessageKind::Card if message.first_card => Self::Joined,
             MessageKind::Card => Self::Card,
             MessageKind::Membership => Self::Membership,
             MessageKind::Contract => Self::Contract,
@@ -67,25 +64,22 @@ impl Kind {
                 fallback: "Forwarded a message",
                 ..Presentation::chat()
             },
-            Self::Request => Presentation::card("Task request", accent(), "New task request"),
-            Self::Progress => Presentation::card("Task progress", MUTED, "Progress reported"),
-            Self::Result => Presentation::card("Task result", TEXT, "Result reported"),
-            Self::Cancel => Presentation::card(
+            Self::Request => Presentation::labelled("Task request", accent(), "New task request"),
+            Self::Progress => Presentation::labelled("Task progress", MUTED, "Progress reported"),
+            Self::Result => Presentation::labelled("Task result", TEXT, "Result reported"),
+            Self::Cancel => Presentation::labelled(
                 "Task cancelled",
                 WARNING,
                 "The requester cancelled this task.",
             ),
-            Self::Card => Presentation::event("Card", "Updated card"),
-            Self::Joined => Presentation::event("Joined", "Joined the channel"),
+            Self::Card => Presentation::event("Profile", "Updated profile"),
             Self::Membership => Presentation::event("Membership", "Changed membership"),
-            Self::Contract => Presentation::card("Lease activity", accent(), "Contract updated"),
+            Self::Contract => Presentation::labelled("Lease activity", MUTED, "Contract updated"),
             Self::Quorum => Presentation::card("Quorum activity", accent(), "Quorum state updated"),
             Self::Subchannel => Presentation::event("Sub-channel", "Updated a sub-channel"),
-            Self::Mention => Presentation::card(
-                "Sub-channel mention",
-                accent(),
-                "Open the source message in its sub-channel.",
-            ),
+            Self::Mention => {
+                Presentation::labelled("Mentioned you in", MUTED, "Message unavailable")
+            }
             Self::Sealed => {
                 Presentation::event("Encrypted entry", "Message content is unavailable")
             }
@@ -120,14 +114,13 @@ impl Kind {
             Self::Mention => Cow::Borrowed(presentation.fallback),
             Self::Retracted => Cow::Owned(literal(&retracted_text(message, names), true)),
             Self::ModerationNotice => Cow::Owned(literal(&notice_text(message), true)),
-            Self::Joined => Cow::Borrowed(presentation.fallback),
             Self::Card if !message.text.is_empty() => Cow::Owned(match &message.renamed_from {
                 Some(earlier) => format!(
                     "Changed name from {} to {}",
                     literal(earlier, false),
                     literal(&message.text, false)
                 ),
-                None => format!("Published profile as {}", literal(&message.text, false)),
+                None => format!("Set display name to {}", literal(&message.text, false)),
             }),
             _ if message.text.is_empty() => Cow::Borrowed(presentation.fallback),
             Self::Membership => {
@@ -140,13 +133,13 @@ impl Kind {
         (presentation, body)
     }
 
-    pub(super) fn reference_label(self) -> &'static str {
+    pub(super) fn reference(self) -> Reference {
         match self {
-            Self::Chat => "View replied-to message",
-            Self::Progress | Self::Result | Self::Cancel => "View task",
-            Self::Mention => "Open source message",
-            Self::ModerationNotice => "Open retracted message",
-            _ => "View related entry",
+            Self::Chat => Reference::Footer("View replied-to message"),
+            Self::Progress | Self::Result | Self::Cancel => Reference::Task,
+            Self::Mention => Reference::Source,
+            Self::ModerationNotice => Reference::Footer("Open retracted message"),
+            _ => Reference::Footer("View related entry"),
         }
     }
 }
@@ -229,6 +222,7 @@ pub(super) struct Presentation {
 
 #[derive(Clone, Copy)]
 pub(super) enum RowStyle {
+    Labelled,
     Chat,
     Card,
     Event,
@@ -241,6 +235,15 @@ impl Presentation {
             tone: TEXT,
             fallback: "",
             style: RowStyle::Chat,
+        }
+    }
+
+    fn labelled(label: &'static str, tone: Color32, fallback: &'static str) -> Self {
+        Self {
+            label,
+            tone,
+            fallback,
+            style: RowStyle::Labelled,
         }
     }
 

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AiRC · Sub-channel mentions · ADR 0082</title>
+<style>
+@font-face{font-family:Lato;src:url(../../crates/gui/assets/fonts/Lato-Regular.ttf)}
+@font-face{font-family:Lato;font-weight:700;src:url(../../crates/gui/assets/fonts/Lato-Bold.ttf)}
+:root{color-scheme:light dark}
+body{background:light-dark(#f4f4f7,#101013);font:15px/1.5 Lato,sans-serif;color:light-dark(#232329,#dedee5)}
+main{max-width:920px;margin:6vh auto}
+main>p{text-align:center;font-size:14px}
+</style>
+<main>
+<p>ADR 0082 · Sub-channel mention · Sample data</p>
+<!-- Begin preview -->
+<div class="viz-dotted-background">
+<div id="airc-mention" role="group" aria-label="Sub-channel mention example">
+  <div class="cases" role="group" aria-label="Source message state">
+    <button type="button" data-state="ready" aria-pressed="true">Available</button>
+    <button type="button" data-state="missing" aria-pressed="false">Not synced</button>
+    <button type="button" data-state="removed" aria-pressed="false">Retracted</button>
+  </div>
+  <article aria-live="polite">
+    <div class="location" hidden>
+      <button type="button" class="back">← Back to mention</button>
+      <b>#code-review</b>
+    </div>
+    <div class="row">
+      <div class="avatar" aria-hidden="true">SP</div>
+      <div class="copy">
+        <header><b>Surprised Pascal</b> <time>13:16</time></header>
+        <div class="notice">
+          <div class="origin">Mentioned you in
+            <button type="button" class="jump" aria-label="Open the original message in code-review">#code-review <i data-lucide="arrow-up-right" aria-hidden="true">↗</i></button>
+            <span class="channel" hidden>#code-review</span>
+          </div>
+          <p class="body"><mark>@Hugo</mark> Could you check whether the invitation still expires after a restart? The test passes locally, even with archive history pending.</p>
+          <div class="missing" hidden>
+            <span>This message hasn’t synced to this device.</span>
+            <button type="button" class="load">Load message</button>
+          </div>
+          <p class="removed" hidden>Message retracted</p>
+        </div>
+      </div>
+    </div>
+  </article>
+</div>
+</div>
+<style>
+#airc-mention{
+  --bg:light-dark(#fff,#1a1a1e);--surface:light-dark(#f6f6fa,#242429);
+  --edge:light-dark(#dddde6,#3a3a42);--fg:light-dark(#232329,#ededf1);
+  --quiet:light-dark(#626271,#aeaeb9);--ink:light-dark(#504e9a,#c7caff);
+  --wash:light-dark(#e5e4fc,#393b55);
+  padding:15px 8px 20px;font:15px/1.47 Lato,-apple-system,BlinkMacSystemFont,sans-serif;
+  color:var(--fg);container-type:inline-size
+}
+#airc-mention [hidden]{display:none !important}
+#airc-mention button{background:none;border:0;border-radius:5px;padding:0;color:var(--ink);font:inherit;cursor:pointer}
+#airc-mention button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#airc-mention .cases{display:flex;flex-wrap:wrap;gap:3px;margin:0 0 11px;justify-content:center;font-size:13px}
+#airc-mention .cases button{background:var(--bg);color:var(--quiet);padding:5px 10px;border:1px solid var(--edge);border-radius:7px}
+#airc-mention .cases button[aria-pressed=true]{color:var(--ink);background:var(--wash);border-color:var(--ink)}
+#airc-mention article{background:var(--bg);border:1px solid var(--edge);border-radius:12px;padding:16px}
+#airc-mention .row{display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px}
+#airc-mention .avatar{width:36px;height:36px;display:grid;place-items:center;border-radius:8px;color:light-dark(#474a26,#fff);background:light-dark(#dfe1bf,#989d6b);font-weight:700}
+#airc-mention header{display:flex;align-items:baseline;gap:9px;margin-bottom:3px}
+#airc-mention header b{font-weight:700}
+#airc-mention time{font-size:12px;color:var(--quiet)}
+#airc-mention .notice{padding:0}
+#airc-mention .origin{font-size:13px;color:var(--quiet);margin-bottom:6px}
+#airc-mention .jump,#airc-mention .channel{color:var(--ink);white-space:nowrap;font-weight:700}
+#airc-mention .jump:hover,#airc-mention .back:hover{text-decoration:underline;text-underline-offset:3px}
+#airc-mention .jump :is(i,svg){display:inline-block;vertical-align:-2px;font-style:normal;width:13px;height:13px}
+#airc-mention p{margin:0;overflow-wrap:anywhere}
+#airc-mention mark{border-radius:3px;background:var(--wash);color:var(--ink);padding:1px 3px}
+#airc-mention .missing{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#airc-mention .load{padding:4px 9px;background:var(--wash);font-size:13px;white-space:nowrap}
+#airc-mention .removed{color:var(--quiet);font-style:italic}
+#airc-mention .location{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;padding-bottom:10px;margin-bottom:14px;border-bottom:1px solid var(--edge);font-size:13px}
+#airc-mention .at-source .notice{background:none;border:none;padding:0}
+#airc-mention .at-source .origin{display:none}
+@container (max-width:460px){
+  #airc-mention article{padding:12px}
+  #airc-mention .row{display:block}
+  #airc-mention .avatar{float:left;margin-right:10px}
+  #airc-mention header{min-height:38px;align-items:center;flex-wrap:wrap}
+  #airc-mention .notice{clear:both}
+  #airc-mention .cases button{padding:5px 7px}
+}
+@media(pointer:coarse){#airc-mention button{min-height:44px}}
+</style>
+<script>
+(()=>{
+  const root=document.getElementById('airc-mention');
+  const get=selector=>root.querySelector(selector);
+  const states=[...root.querySelectorAll('[data-state]')];
+  const jump=get('.jump'),back=get('.back');
+  function show(state,atSource=false){
+    for(const item of states)item.setAttribute('aria-pressed',String(state===item.dataset.state));
+    get('article').classList.toggle('at-source',atSource);
+    get('.location').hidden=!atSource;
+    get('.body').hidden=state!=='ready';
+    get('.missing').hidden=state!=='missing';
+    get('.removed').hidden=state!=='removed';
+    jump.hidden=state!=='ready';
+    get('.channel').hidden=state==='ready';
+  }
+  for(const item of states)item.addEventListener('click',()=>show(item.dataset.state));
+  get('.load').addEventListener('click',()=>{show('ready');jump.focus({preventScroll:true})});
+  jump.addEventListener('click',()=>{show('ready',true);back.focus({preventScroll:true})});
+  back.addEventListener('click',()=>{show('ready');jump.focus({preventScroll:true})});
+})();
+</script>
+<!-- End preview -->
+</main>
+</html>

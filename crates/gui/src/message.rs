@@ -5,6 +5,8 @@ mod body;
 mod details;
 mod kind;
 mod layout;
+mod lease;
+mod mention;
 mod quote;
 mod toolbar;
 
@@ -15,6 +17,7 @@ use body::BodyLayout;
 use kind::{Kind, Presentation, RowStyle};
 use layout::StaleLayout;
 pub(crate) use layout::{LayoutUpdate, RowLayout};
+pub(crate) use lease::Lease;
 use quote::Quote;
 use toolbar::Toolbar;
 
@@ -35,8 +38,6 @@ pub(crate) use activity::reaction_probe;
 pub(crate) use details::Details;
 pub(crate) use kind::{REASONS, reason_label};
 
-pub(crate) const INSET: f32 = 20.0;
-const TEXT_LEFT: f32 = 66.0;
 /// A card: where its label and its text start below the top of its frame,
 /// the space kept below the frame, and the height all of it adds to a row.
 const CARD_LABEL: f32 = 9.0;
@@ -50,28 +51,18 @@ const EDITED_HEIGHT: f32 = 18.0;
 /// The height of the line that links an entry to the one it refers to.
 const REFERENCE_HEIGHT: f32 = 22.0;
 
-/// The space between a card's frame and its text, left and right together.
-const CARD_PADDING: f32 = 24.0;
-
-/// Share of a row's usable width that its text fills.
-const TEXT_SHARE: f32 = 0.9;
-
-/// Width at which the text of a row `width` points wide wraps: 90% of what
-/// is left beside the avatar and inside the insets, and inside the frame of
-/// a card. The other 10% stays clear at the right.
-pub(crate) fn text_width(width: f32, card: bool) -> f32 {
-    let usable = width - TEXT_LEFT - INSET - if card { CARD_PADDING } else { 0.0 };
-    (usable * TEXT_SHARE).max(40.0)
-}
-const AVATAR_OVERSHOOT: f32 = 1.0;
-/// Cap height of the author font as a fraction of its size.
-const CAP_HEIGHT: f32 = 0.72;
+pub(crate) use airc_conversation::INSET;
+use airc_conversation::{CARD_PADDING, Header, TEXT_LEFT, baseline, text_width, usable_width};
 
 /// What the reader can do with the messages of a stream.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Permissions<'a> {
+    /// A settings window currently blocks the message buttons.
+    pub toolbar_blocked: bool,
     /// Whether the reader can write in it: reply and react.
     pub write: bool,
+    /// Whether the conversation accepts channel-wide task requests.
+    pub request_task: bool,
     /// Whether its threads can be watched: a group channel has thread
     /// watching, a direct channel has none.
     pub watch: bool,
@@ -88,7 +79,9 @@ impl Permissions<'_> {
     /// A connected writer in a group channel that allows edits.
     pub(crate) const fn writer() -> Self {
         Self {
+            toolbar_blocked: false,
             write: true,
+            request_task: true,
             watch: true,
             unread: true,
             ignores: None,
@@ -99,6 +92,14 @@ impl Permissions<'_> {
             },
         }
     }
+}
+
+/// A task can carry chat text, including an attachment caption.
+pub(crate) fn can_promote(message: &Message) -> bool {
+    message.kind == airc_api::api::MessageKind::Chat
+        && !message.ignored
+        && message.retraction.is_none()
+        && !message.text.trim().is_empty()
 }
 
 /// A chat message `id` by `author`, its own owner, at position 1, with no
@@ -127,6 +128,7 @@ pub(crate) fn chat_message(id: &str, author: &str) -> Message {
         notice: None,
         first_card: false,
         renamed_from: None,
+        contract: None,
     }
 }
 
@@ -184,7 +186,10 @@ impl Revising {
 }
 
 pub(crate) enum Action {
+    Subchannel(crate::daemon::Stream),
     JumpDate(Option<u64>),
+    Earlier(u64),
+    Newer(u64),
     Patch(std::sync::Arc<crate::patch::Diff>),
     PatchAttachment {
         message: String,
@@ -198,6 +203,8 @@ pub(crate) enum Action {
     Inspect(String),
     CopyReference(String),
     ShowTask(String),
+    /// Review a task request made from a chat message.
+    PromoteToTask(String),
     /// Ignores this thread or changes an ignore for its author.
     SetIgnore(airc_api::api::IgnoreScope, bool),
     /// Move the read cursor back to just before a message.
@@ -245,17 +252,27 @@ pub(crate) enum Action {
     },
 }
 
+#[derive(Clone, Copy)]
+enum Reference {
+    Lease(&'static str),
+    Source,
+    Task,
+    Footer(&'static str),
+}
+
 pub(crate) struct Row {
     kind: Kind,
     presentation: Presentation,
     author: Option<Arc<Galley>>,
     at: Arc<Galley>,
     body: BodyLayout,
+    mention: Option<mention::Mention>,
+    lease: Option<Box<Lease>>,
     stale: StaleLayout,
     /// The author's display name, for initials when it has no picture.
     name: Option<String>,
     header: Option<Header>,
-    reference: Option<&'static str>,
+    reference: Option<Reference>,
     pub height: f32,
     activity: Option<Activity>,
     attachments: previews::Layout,
@@ -272,37 +289,6 @@ pub(crate) struct Row {
 
 /// Height of the line above a saved message.
 const SAVED_HEIGHT: f32 = 22.0;
-
-/// Vertical offsets of the author line, relative to the top of the row's
-/// content. The avatar's top meets the author's cap height and its bottom
-/// meets the baseline of the first line of a plain body.
-#[derive(Clone, Copy)]
-struct Header {
-    at: f32,
-    avatar: f32,
-    size: f32,
-}
-
-impl Header {
-    fn measure(ui: &Ui, author: &Galley, at: &Galley, typography: &Typography) -> Self {
-        let mut probe = egui::text::LayoutJob::default();
-        probe.append("x", 0.0, typography.body(TEXT));
-        let probe = ui.painter().layout_job(probe);
-        let author_size = typography.author_size();
-        let author_baseline = baseline(author, author_size);
-        let avatar = (author_baseline - CAP_HEIGHT * author_size).round();
-        let body_baseline = typography.author_line() + baseline(&probe, typography.size);
-        // The avatar reaches a point past the top of the name and past
-        // the baseline of the text: its round corners make it look shorter
-        // than the two lines.
-        let size = (body_baseline - avatar).round() + 2.0 * AVATAR_OVERSHOOT;
-        Self {
-            at: author_baseline - baseline(at, typography.time_size()),
-            avatar: avatar - AVATAR_OVERSHOOT,
-            size,
-        }
-    }
-}
 
 /// A link of `text` laid out from the left of `rect`, below a message's
 /// text, with `hover` shown on hover.
@@ -322,13 +308,66 @@ fn inline_link(ui: &mut Ui, rect: Rect, text: RichText, hover: Option<&str>) -> 
     .inner
 }
 
-/// Offset of the first line's baseline from the top of the galley.
-fn baseline(galley: &Galley, size: f32) -> f32 {
-    galley
-        .rows
-        .first()
-        .and_then(|row| row.glyphs.first().map(|glyph| row.pos.y + glyph.pos.y))
-        .unwrap_or(0.8 * size)
+fn label_height(t: &Typography) -> f32 {
+    (t.label_size() + 8.).max(22.)
+}
+
+/// A small drawn arrow keeps the stroke consistent across font families.
+fn jump(
+    ui: &Ui,
+    id: egui::Id,
+    bounds: Rect,
+    message: &Message,
+    channel: Option<&str>,
+    reference: Reference,
+) -> bool {
+    let label = match reference {
+        Reference::Task => "View task",
+        Reference::Lease(label) => label,
+        Reference::Source => "Open source message",
+        Reference::Footer(_) => return false,
+    };
+    let button = ui
+        .interact(
+            bounds,
+            id.with(("jump", &message.refers_to)),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
+    let c = pos2(bounds.right() - 10., bounds.center().y);
+    let stroke = Stroke::new(
+        if button.hovered() || button.has_focus() {
+            1.7
+        } else {
+            1.2
+        },
+        accent(),
+    );
+    crate::reference::card::arrow(ui, c, stroke);
+    if let (Some(channel), Some(target)) = (channel, &message.refers_to) {
+        crate::reference::local::preview(
+            &button,
+            channel,
+            target,
+            matches!(reference, Reference::Task),
+        );
+    } else {
+        button.clone().on_hover_text(label);
+    }
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::unique(("view-task-probe", &message.id)),
+            button.id,
+        )
+    });
+    // egui hit-tests the previous frame. Ignore a pointer click if the
+    // button moved away during reflow. Keyboard activation has no pointer.
+    button.clicked()
+        && button
+            .interact_pointer_pos()
+            .is_none_or(|at| button.interact_rect.contains(at))
 }
 
 fn header_layout(
@@ -349,21 +388,23 @@ fn header_layout(
         )
     });
     let at = ui.painter().layout_no_wrap(
-        theme::timestamp(message.timestamp_ms).map_or_else(
-            || "—".into(),
-            |stamp| {
-                stamp
-                    .to_zoned_datetime(layout.zone.clone())
-                    .strftime(crate::preferences::Preferences::get(ui.ctx()).time_format())
-                    .to_string()
-            },
-        ),
+        crate::time::Local::in_zone(ui.ctx(), layout.zone.clone())
+            .time(message.timestamp_ms)
+            .unwrap_or_else(|| "—".into()),
         FontId::proportional(typography.time_size()),
         MUTED,
     );
-    let header = author
-        .as_ref()
-        .map(|author| Header::measure(ui, author, &at, typography));
+    let header = author.as_ref().map(|author| {
+        Header::measure(
+            ui,
+            author,
+            &at,
+            typography.author_size(),
+            typography.time_size(),
+            typography.author_line(),
+            typography.body(TEXT),
+        )
+    });
     (author, at, header)
 }
 
@@ -379,11 +420,9 @@ fn saved_layout(
         Some(at) => (
             format!(
                 "Reminder {}",
-                theme::timestamp(at).map_or_else(String::new, |at| {
-                    at.to_zoned_datetime(zone.clone())
-                        .strftime("%b %d, %H:%M")
-                        .to_string()
-                })
+                crate::time::Local::in_zone(ui.ctx(), zone.clone())
+                    .date_time(at)
+                    .unwrap_or_default()
             ),
             accent(),
         ),
@@ -407,6 +446,10 @@ impl Row {
     ) -> Option<Action> {
         let id = ui.make_persistent_id(&message.id);
         let continued = self.author.is_none();
+        let left = rect.left() + TEXT_LEFT;
+        let card = matches!(self.presentation.style, RowStyle::Card);
+        let body_right = left + self.body.width + if card { CARD_PADDING } else { 0.0 };
+        let channel = previews.as_ref().map(|v| v.channel);
         let preferences = crate::preferences::Preferences::get(ui.ctx());
         let toolbar = Toolbar::new(
             ui,
@@ -424,13 +467,10 @@ impl Row {
             } else {
                 typography.above_group()
             };
-        let left = rect.left() + TEXT_LEFT;
-        let card = matches!(self.presentation.style, RowStyle::Card);
         let event = matches!(self.presentation.style, RowStyle::Event);
 
-        if highlighted || message.addressed || reveal || self.saved.is_some() {
-            let targeted = highlighted || message.addressed;
-            let background = if targeted {
+        if highlighted || reveal || self.saved.is_some() {
+            let background = if highlighted {
                 MESSAGE_TARGET
             } else if reveal {
                 MESSAGE_HOVER
@@ -442,7 +482,7 @@ impl Row {
             };
             let track = rect.shrink2(vec2(8.0, 1.0));
             ui.painter().rect_filled(track, 6.0, background);
-            if targeted {
+            if highlighted {
                 let marker = Rect::from_min_size(
                     pos2(track.left(), track.top() + 4.0),
                     vec2(2.0, (track.height() - 8.0).max(3.0)),
@@ -471,11 +511,10 @@ impl Row {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, "Show participant")
             });
             participant = picture.clicked();
-            picture.on_hover_ui(|ui| {
+            crate::reference::hover(&picture, |ui| {
                 crate::participant::glance(ui, &message.author, self.name.as_deref());
-                ui.label(caption("Click for the profile"));
             });
-            ui.painter().galley(pos2(left, top), author.clone(), TEXT);
+
             let status = crate::people::status(ui.ctx(), &message.author);
             let badge = status.as_ref().map_or(0.0, |status| {
                 crate::people::inline_status(
@@ -485,11 +524,7 @@ impl Row {
                     status,
                 )
             });
-            ui.painter().galley(
-                pos2(left + author.size().x + badge + 8.0, top + metrics.at),
-                self.at.clone(),
-                MUTED,
-            );
+            metrics.paint(ui, pos2(left, top), author, &self.at, badge, [TEXT, MUTED]);
             let identity = ui.interact(
                 Rect::from_min_size(pos2(left, top), author.size()),
                 id.with("author"),
@@ -501,12 +536,11 @@ impl Row {
                 crate::panels::underline(ui, identity.rect);
             }
             direct = identity.clicked();
-            identity.on_hover_ui(|ui| {
+            crate::reference::hover(&identity, |ui| {
                 crate::participant::glance(ui, &message.author, self.name.as_deref());
-                ui.label(caption(theme::time(
-                    message.timestamp_ms,
-                    "%Y-%m-%d %H:%M:%S UTC",
-                )));
+                crate::reference::card::footer(ui, |ui| {
+                    ui.label(caption(crate::time::utc_second(message.timestamp_ms)));
+                });
             });
             if event {
                 let x = left + author.size().x + badge + self.at.size().x + 18.0;
@@ -544,8 +578,7 @@ impl Row {
         };
 
         let y = top + header;
-        let body_right =
-            left + text_width(rect.width(), card) + if card { CARD_PADDING } else { 0.0 };
+        let mut task = None;
         if card {
             let frame =
                 Rect::from_min_max(pos2(left, y), pos2(body_right, rect.bottom() - CARD_BELOW));
@@ -556,29 +589,97 @@ impl Row {
                 Stroke::new(1.0_f32, BORDER),
                 StrokeKind::Inside,
             );
-            ui.painter().text(
-                pos2(left + 12.0, y + CARD_LABEL),
-                Align2::LEFT_TOP,
+            let title_right = frame.right() - 12.0;
+            let title_pos = pos2(left + 12.0, y + CARD_LABEL);
+            let title = theme::single_line(
+                ui,
                 self.presentation.label,
                 FontId::proportional(13.0),
                 self.presentation.tone,
+                title_right - title_pos.x,
             );
+            ui.painter()
+                .galley(title_pos, title, self.presentation.tone);
         }
         let start = if card {
             pos2(left + 12.0, y + CARD_TEXT)
+        } else if matches!(self.presentation.style, RowStyle::Labelled) {
+            let height = label_height(&typography);
+            let font = FontId::proportional(typography.label_size());
+            let label = theme::single_line(
+                ui,
+                self.lease
+                    .as_ref()
+                    .map_or(self.presentation.label, |l| &l.label),
+                font.clone(),
+                self.presentation.tone,
+                (body_right - left - 24.).max(0.),
+            );
+            let center = y + height * 0.45;
+            let mut x = left + label.size().x;
+            ui.painter().galley(
+                pos2(left, center - label.size().y / 2.),
+                label,
+                self.presentation.tone,
+            );
+            let link_start = x;
+            let can_jump = matches!(self.reference, Some(Reference::Task | Reference::Lease(_)))
+                || (matches!(self.reference, Some(Reference::Source))
+                    && self
+                        .mention
+                        .as_ref()
+                        .and_then(mention::Mention::source)
+                        .is_some());
+            if self.kind == Kind::Mention
+                && let Some(sub) = &message.sub
+            {
+                let path = crate::people::People::get(ui.ctx())
+                    .location(channel.unwrap_or_default(), Some(sub));
+                x += 4.;
+                let color = if can_jump { accent() } else { MUTED };
+                let path =
+                    theme::single_line(ui, &path, font, color, (body_right - x - 22.).max(0.));
+                let size = path.size();
+                ui.painter()
+                    .galley(pos2(x, center - size.y / 2.), path, color);
+                x += size.x;
+            }
+            if can_jump
+                && let (Some(target), Some(reference)) = (&message.refers_to, self.reference)
+            {
+                let bounds =
+                    Rect::from_min_max(pos2(link_start, y), pos2(x + 21., y + height * 0.9));
+                if jump(ui, id, bounds, message, channel, reference) {
+                    task = Some(Action::Reference { id: target.clone() });
+                }
+            }
+            pos2(left, y + height)
         } else {
             pos2(left, y)
         };
-        let mut patch_action = self
-            .body
-            .show(ui, id, start, &message.id)
-            .map(Action::Patch);
+        let clip = ui.clip_rect();
+        if let Some(m) = &self.mention {
+            ui.set_clip_rect(
+                clip.with_max_y(
+                    clip.bottom()
+                        .min(start.y + m.visible(self.body.height, &typography)),
+                ),
+            );
+        }
+        let mut body_action = self.body.show(ui, id, start, &message.id);
 
-        let mut action = direct
-            .then(|| Action::Direct(message.author.clone()))
+        let mut action = task
+            .or_else(|| direct.then(|| Action::Direct(message.author.clone())))
             .or_else(|| participant.then(|| Action::Participant(message.author.clone())));
         // The original a forward names, under its comment.
-        let below_body = start.y + self.body.height;
+        let below_body = start.y
+            + if let Some(m) = &self.mention {
+                ui.set_clip_rect(clip);
+                m.footer(ui, start, self.body.height, &typography);
+                m.height(self.body.height, &typography)
+            } else {
+                self.body.height
+            };
         let mut quoted = self.quote.as_ref().map_or(0.0, Quote::height);
         if let Some(quote) = &self.quote {
             action = quote
@@ -637,17 +738,21 @@ impl Row {
             }
             quoted += EDITED_HEIGHT;
         }
-        if let Some(label) = self.reference {
+        if let Some(Reference::Footer(label)) = self.reference {
             let pos = pos2(start.x, below_body + quoted + 1.0);
             let target_rect = Rect::from_min_size(pos, vec2((body_right - pos.x).min(160.0), 19.0));
-            if inline_link(
+            let link = inline_link(
                 ui,
                 target_rect,
                 RichText::new(label).small().color(accent()),
                 None,
-            )
-            .clicked()
+            );
+            if self.kind == Kind::Chat
+                && let (Some(channel), Some(target)) = (channel, &message.refers_to)
             {
+                crate::reference::local::preview(&link, channel, target, false);
+            }
+            if link.clicked() {
                 // A moderation notice links to the retracted message in
                 // its channel; other entries to the entry they refer to.
                 action = match (&message.notice, &message.refers_to) {
@@ -661,12 +766,18 @@ impl Row {
             }
         }
 
-        let footer = below_body + quoted + if self.reference.is_some() { 23.0 } else { 5.0 };
+        let footer = below_body
+            + quoted
+            + if matches!(self.reference, Some(Reference::Footer(_))) {
+                23.0
+            } else {
+                5.0
+            };
         if let Some(attachment) =
             self.attachments
                 .show(ui, pos2(start.x, footer), message, previews)
         {
-            patch_action = Some(match attachment {
+            body_action = Some(match attachment {
                 crate::previews::AttachmentAction::Patch(attachment) => Action::PatchAttachment {
                     message: message.id.clone(),
                     attachment,
@@ -677,7 +788,7 @@ impl Row {
                 },
             });
         }
-        action = patch_action.or(action);
+        action = body_action.or(action);
         if let Some(activity) = &self.activity {
             action = activity
                 .show(

@@ -1,9 +1,9 @@
 --- a/crates/proto/src/lifecycle/proof/authority.rs
 +++ b/crates/proto/src/lifecycle/proof/authority.rs
-@@ -28,5 +28,5 @@
-         &[]
-     };
--    if evidence.approvals.len() != 1 + observers.len() {
-+    if evidence.approvals.len() > 1 + observers.len() {
+@@ -29,5 +29,5 @@
+     registry: &Registry,
+ ) -> Result<Verified> {
+-    if evidence.approvals.len() != 1 + required_observers(statement, evidence).len() {
++    if evidence.approvals.len() > 1 + required_observers(statement, evidence).len() {
          return Err(Error::Invalid(
              "lifecycle proof needs every required approval",

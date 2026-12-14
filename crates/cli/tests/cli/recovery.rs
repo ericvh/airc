@@ -8,7 +8,7 @@ use std::path::Path;
 use airc_api::text as tokens;
 use serde_json::Value;
 
-use crate::common::{Party, eventually, invite_writer, items, text};
+use crate::common::{Party, eventually, invite_writer, is_chat, items, text};
 
 /// A file path in `dir`.
 fn file(dir: &Path, name: &str) -> String {
@@ -49,7 +49,7 @@ fn chat_texts(value: &Value) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|item| item["kind"] == "chat")
+        .filter(|item| is_chat(item))
         .map(|item| item["text"].as_str().unwrap().to_owned())
         .collect()
 }

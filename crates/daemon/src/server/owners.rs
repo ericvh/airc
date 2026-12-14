@@ -3,19 +3,25 @@
 use airc_proto::owner::{OwnerEndorsement, OwnerStatement};
 use serde_json::{Value, json};
 
-use super::{Request, Shared, api, result, text};
+use super::{Shared, api, result, text};
 use crate::owner_history;
 
 impl Shared {
-    pub(super) fn handle_owner(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::OwnerSubmit {
-                statement,
-                endorsements,
-            } => result(self.owner_submit(&statement, &endorsements)?),
-            Request::OwnerShow { owner } => self.owner_show(owner.as_deref()),
-            _ => unreachable!("request belongs to the owner dispatcher"),
-        }
+    pub(super) fn handle_owner_submit(
+        &self,
+        api::op::OwnerSubmit {
+            statement,
+            endorsements,
+        }: api::op::OwnerSubmit,
+    ) -> Result<Value, api::Error> {
+        result(self.owner_submit(&statement, &endorsements)?)
+    }
+
+    pub(super) fn handle_owner_show(
+        &self,
+        api::op::OwnerShow { owner }: api::op::OwnerShow,
+    ) -> Result<Value, api::Error> {
+        self.owner_show(owner.as_deref())
     }
 
     /// Assembles and pins a submitted owner record. The path is journaled
@@ -44,8 +50,9 @@ impl Shared {
         core.node
             .pin_owner(owner.clone(), &records)
             .map_err(super::node_error)?;
-        let stored = core.node.take_stored();
+        let (stored, ids) = core.take_stored();
         core.journal.append(&stored)?;
+        self.recorded(&mut core, &stored, ids);
         owner_history::view(&core.node, &owner, &self.me)
             .ok_or_else(|| api::Error::internal("submitted owner not pinned"))
     }
@@ -58,7 +65,10 @@ impl Shared {
                     text::parse_owner(token).ok_or_else(|| api::Error::argument("owner"))?;
                 vec![
                     owner_history::view(&core.node, &owner, &self.me).ok_or_else(|| {
-                        api::Error::new("not_found", "this daemon pins no history of the owner")
+                        api::Error::new(
+                            api::code::NOT_FOUND,
+                            "this daemon pins no history of the owner",
+                        )
                     })?,
                 ]
             }

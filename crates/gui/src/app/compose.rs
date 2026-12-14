@@ -2,14 +2,14 @@
 //! mentions, or as an image attachment, a draft run as a slash command,
 //! and images staged from the file chooser.
 
-use airc_api::api::{Request, StatusText};
+use airc_api::api::{Request, StatusText, op};
 
 use crate::attachment::{self, Destination};
 use crate::commands::Command;
 use crate::composer;
 use crate::countdown::{self, Countdown};
 use crate::daemon::Query;
-use crate::dialog::Content;
+use crate::dialog::{Content, TaskForm};
 use crate::finder::FinderAction;
 use crate::picker::Pending;
 use crate::settings_window::Pane;
@@ -39,7 +39,15 @@ impl Chat {
         if !self.app.can_write() || self.app.pending_write.is_some() {
             return;
         }
-        let people = self.app.people();
+        let task_channel = self.app.is_group()
+            && destination.stream.sub.is_none()
+            && destination.reply_to.is_none()
+            && self.app.stream.as_ref() == Some(&destination.stream);
+        let people = if matches!(action, composer::Action::NewTask) {
+            self.app.task_people()
+        } else {
+            self.app.people()
+        };
         let group = self.app.group.as_ref();
         // A message written in a source channel goes to its successor.
         let routed = self
@@ -53,6 +61,20 @@ impl Chat {
             return;
         }
         match action {
+            composer::Action::NewTask => {
+                if task_channel
+                    && draft.image.is_none()
+                    && let Some(Ok(target)) = routed
+                {
+                    let form = TaskForm::from_draft(
+                        target.stream.channel,
+                        people,
+                        destination,
+                        draft.text.clone(),
+                    );
+                    self.app.open(Content::Task(form));
+                }
+            }
             composer::Action::PickFile => {
                 draft.focus = true;
                 if self.picking.is_none()
@@ -108,7 +130,11 @@ impl Chat {
                                 .map(|member| member.identity.clone())
                                 .collect()
                         } else {
-                            crate::mention::mentioned(&start.text, &people)
+                            crate::mention::mentioned(
+                                &start.text,
+                                &people,
+                                &destination.stream.channel,
+                            )
                         };
                         if !mentions.is_empty() {
                             if draft.image.is_some() {
@@ -176,15 +202,16 @@ impl Chat {
                 } else if !text.trim().is_empty() {
                     draft
                         .retry
-                        .prepare(Request::MessageSend {
+                        .prepare(Request::MessageSend(op::MessageSend {
                             channel: target.stream.channel.clone(),
                             sub: target.stream.sub.clone(),
-                            mentions: countdown_mentions
-                                .unwrap_or_else(|| crate::mention::mentioned(&text, &people)),
+                            mentions: countdown_mentions.unwrap_or_else(|| {
+                                crate::mention::mentioned(&text, &people, &target.stream.channel)
+                            }),
                             text,
                             reply_to: target.reply_to,
                             idem: None,
-                        })
+                        }))
                         .map(Query::Write)
                 } else {
                     return;
@@ -233,12 +260,12 @@ impl Chat {
                         return Err(unavailable());
                     }
                     self.begin_write(
-                        Request::ProfileStatus {
+                        Request::ProfileStatus(op::ProfileStatus {
                             status: StatusText {
                                 text: argument.to_owned(),
                                 ..StatusText::default()
                             },
-                        },
+                        }),
                         PendingWrite::Profile,
                     );
                 }

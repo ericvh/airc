@@ -277,6 +277,7 @@ def run(binary, sandbox, state, home):
         invoke("init")
         daemon_log = cleanup.enter_context(tempfile.TemporaryFile())
         daemon = subprocess.Popen([*cli, "daemon", "run", "--loopback", "--no-relay"],
+                                  env=dict(os.environ, HOME=state, XDG_STATE_HOME=state, APPDATA=state),
                                   stdin=subprocess.DEVNULL, stdout=daemon_log, stderr=daemon_log)
         cleanup.callback(stop, daemon)
         deadline = monotonic() + WAIT

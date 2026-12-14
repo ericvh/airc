@@ -1,0 +1,7 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -547,3 +547,3 @@
+                     .any(|decision| {
+-                        decision.action.permits_peer_exchange() && &decision.reference == reference
++                        decision.action.permits_peer_exchange()
+                     })

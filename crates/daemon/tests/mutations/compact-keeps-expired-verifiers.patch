@@ -1,0 +1,10 @@
+--- a/crates/daemon/src/server/compact.rs
++++ b/crates/daemon/src/server/compact.rs
+@@ -901,7 +901,6 @@
+                 }
+                 valid
+             });
+-            state.issued.retain(|_, issued| issued.expires_ms > at);
+             if self.commit_compact(&mut core, state).is_err() {
+                 return;
+             }

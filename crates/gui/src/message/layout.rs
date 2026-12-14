@@ -11,10 +11,11 @@ use jiff::tz::TimeZone;
 use super::activity::Activity;
 use super::body::BodyLayout;
 use super::kind::{Kind, RowStyle};
+use super::mention::Mention;
 use super::quote::Quote;
 use super::{
-    CARD_HEIGHT, CARD_PADDING, EDITED_HEIGHT, INSET, REFERENCE_HEIGHT, Row, SAVED_HEIGHT,
-    TEXT_LEFT, details, header_layout, saved_layout, text_width,
+    CARD_HEIGHT, EDITED_HEIGHT, REFERENCE_HEIGHT, Reference, Row, SAVED_HEIGHT, TEXT_LEFT, details,
+    header_layout, saved_layout, text_width, usable_width,
 };
 use crate::previews;
 use crate::typography::Typography;
@@ -45,10 +46,12 @@ pub(crate) enum LayoutUpdate<'a> {
 pub(crate) struct RowLayout<'a> {
     pub channel: Option<&'a str>,
     pub width: f32,
+    pub docked_thread: bool,
     pub fence_width: f32,
     pub max_fence_height: f32,
     pub continued: bool,
     pub zone: &'a TimeZone,
+    pub lease: Option<&'a super::Lease>,
     pub prior_syntax: Option<&'a crate::syntax::Plan>,
 }
 
@@ -62,23 +65,15 @@ impl Row {
             .max(0.0)
     }
 
-    pub(super) fn attachment_width(width: f32, style: RowStyle) -> f32 {
-        width
-            - TEXT_LEFT
-            - INSET
-            - if matches!(style, RowStyle::Card) {
-                CARD_PADDING
-            } else {
-                0.0
-            }
-    }
-
     pub(crate) fn estimated_attachment_height(message: &Message, width: f32) -> f32 {
         if message.attachments.is_empty() {
             return 0.0;
         }
         let style = Kind::of(message).presentation().style;
-        previews::estimated_height(&message.attachments, Self::attachment_width(width, style))
+        previews::estimated_height(
+            &message.attachments,
+            usable_width(width, matches!(style, RowStyle::Card)),
+        )
     }
 
     /// Width the body text wraps at.
@@ -103,16 +98,25 @@ impl Row {
         let presentation = kind.presentation();
         let typography = Typography::get(ui.ctx());
         let (author, at, header) = header_layout(ui, message, name, &typography, layout);
-        let reference = (message.refers_to.is_some() || message.notice.is_some())
-            .then(|| kind.reference_label());
+        let reference = (message.refers_to.is_some() || message.notice.is_some()).then(|| {
+            layout
+                .lease
+                .map_or_else(|| kind.reference(), |l| Reference::Lease(l.jump))
+        });
         let card = matches!(presentation.style, RowStyle::Card);
-        let text_width = text_width(layout.width, card);
-        let body = BodyLayout::new(ui, message, names, &typography, layout, text_width);
-        let attachments = previews::Layout::new(
+        let usable = usable_width(layout.width, card);
+        let text_width = text_width(usable, layout.docked_thread);
+        let mention = Mention::read(ui.ctx(), layout.channel, message);
+        let body = BodyLayout::new(
             ui,
-            &message.attachments,
-            Self::attachment_width(layout.width, presentation.style),
+            message,
+            names,
+            &typography,
+            layout,
+            text_width,
+            mention.as_ref(),
         );
+        let attachments = previews::Layout::new(ui, &message.attachments, usable);
         let quote = message
             .forwarded
             .as_ref()
@@ -122,7 +126,9 @@ impl Row {
             .then(|| crate::countdown::read(&message.text))
             .flatten()
             .map(|(at_ms, _)| at_ms);
-        let height = body.height
+        let height = mention
+            .as_ref()
+            .map_or(body.height, |m| m.height(body.height, &typography))
             + if saved.is_some() { SAVED_HEIGHT } else { 0.0 }
             + quote.as_ref().map_or(0.0, Quote::height)
             + attachments.height
@@ -132,8 +138,14 @@ impl Row {
             } else {
                 typography.above_group() + typography.author_line()
             }
-            + if card { CARD_HEIGHT } else { 0.0 }
-            + if reference.is_some() {
+            + if card {
+                CARD_HEIGHT
+            } else if matches!(presentation.style, RowStyle::Labelled) {
+                super::label_height(&typography)
+            } else {
+                0.0
+            }
+            + if matches!(reference, Some(Reference::Footer(_))) {
                 REFERENCE_HEIGHT
             } else {
                 0.0
@@ -157,6 +169,8 @@ impl Row {
         Self {
             kind,
             presentation,
+            lease: layout.lease.cloned().map(Box::new),
+            mention,
             author,
             at,
             body,
@@ -198,18 +212,19 @@ impl Row {
             LayoutUpdate::Names { before, after } => {
                 let changed = |id: &str| before.get(id) != after.get(id);
                 self.stale.header |= changed(&message.author);
-                self.stale.body |= if self.kind.uses_markdown() {
-                    message.mentions.iter().any(|id| changed(id))
-                } else {
-                    self.kind == Kind::Membership
-                        && details::membership_subject(&message.text)
-                            .is_some_and(|(_, id)| changed(id))
-                        || self.kind == Kind::Retracted
-                            && message
-                                .retraction
-                                .as_ref()
-                                .is_some_and(|retraction| changed(&retraction.by))
-                };
+                self.stale.body |= self.kind == Kind::Mention
+                    || if self.kind.uses_markdown() {
+                        message.mentions.iter().any(|id| changed(id))
+                    } else {
+                        self.kind == Kind::Membership
+                            && details::membership_subject(&message.text)
+                                .is_some_and(|(_, id)| changed(id))
+                            || self.kind == Kind::Retracted
+                                && message
+                                    .retraction
+                                    .as_ref()
+                                    .is_some_and(|retraction| changed(&retraction.by))
+                    };
                 self.stale.activity |= activity.is_some_and(|activity| {
                     activity
                         .participants
@@ -231,7 +246,9 @@ impl Row {
                     .is_some_and(|original| original.channel == key.0 && original.message == key.1);
             }
             LayoutUpdate::Saved(changed) => self.stale.saved |= changed.contains(&message.id),
-            LayoutUpdate::Forge => self.stale.body |= self.kind.uses_markdown(),
+            LayoutUpdate::Forge => {
+                self.stale.body |= self.kind.uses_markdown() || self.kind == Kind::Mention
+            }
         }
     }
 
@@ -246,7 +263,12 @@ impl Row {
         activity: Option<&MessageActivity>,
     ) -> bool {
         let changed = std::mem::take(&mut self.stale);
-        let body_changed = changed.body || self.body.syntax.changed();
+        let mention = Mention::read(ui.ctx(), layout.channel, message);
+        let body_changed = changed.body
+            || self.body.syntax.changed()
+            || self.lease.as_deref() != layout.lease
+            || self.mention != mention
+            || (mention.is_some() && self.body.needs_fit(layout.max_fence_height));
         let height = self.height;
         if !body_changed {
             self.height += self.body.fit_fences(layout.max_fence_height);
@@ -258,11 +280,26 @@ impl Row {
         let text_width = self.body.width;
         if body_changed {
             let layout = RowLayout {
-                prior_syntax: Some(&self.body.syntax),
+                prior_syntax: (self.mention == mention).then_some(&self.body.syntax),
                 ..layout
             };
-            let body = BodyLayout::new(ui, message, names, &typography, layout, text_width);
-            self.height += body.height - self.body.height;
+            let body = BodyLayout::new(
+                ui,
+                message,
+                names,
+                &typography,
+                layout,
+                text_width,
+                mention.as_ref(),
+            );
+            self.height += mention
+                .as_ref()
+                .map_or(body.height, |m| m.height(body.height, &typography))
+                - self.mention.as_ref().map_or(self.body.height, |m| {
+                    m.height(self.body.height, &typography)
+                });
+            self.lease = layout.lease.cloned().map(Box::new);
+            self.mention = mention;
             self.body = body;
         }
         if changed.header {
@@ -293,7 +330,7 @@ impl Row {
 
     /// Drops the link to the entry this one refers to, when `drop` is set.
     pub(crate) fn without_reference(mut self, drop: bool) -> Self {
-        if drop && self.reference.take().is_some() {
+        if drop && matches!(self.reference.take(), Some(Reference::Footer(_))) {
             self.height -= REFERENCE_HEIGHT;
         }
         self

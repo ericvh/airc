@@ -1,0 +1,9 @@
+--- a/crates/proto/src/introduction.rs
++++ b/crates/proto/src/introduction.rs
+@@ -254,5 +254,5 @@
+             .acceptance
+             .ok_or(Error::Invalid("introduction declined"))?;
+-        if decision.value.trusted_introducer.as_ref() != Some(&request.value.introducer) {
++        if decision.value.trusted_introducer.as_ref().is_some_and(|key| key != &request.value.introducer) {
+             return Err(Error::Invalid("introducer not trusted for this request"));
+         }

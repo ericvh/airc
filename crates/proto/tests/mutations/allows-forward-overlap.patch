@@ -1,0 +1,9 @@
+--- a/crates/proto/src/body/validate.rs
++++ b/crates/proto/src/body/validate.rs
+@@ -160,5 +160,5 @@
+                 return Err(Error::Invalid("mention span splits a character"));
+             }
+-            if start < cursor {
++            if end <= cursor {
+                 return Err(Error::Invalid("mention spans overlap or are unordered"));
+             }

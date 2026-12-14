@@ -453,12 +453,14 @@ impl Sidebar {
                                 label,
                                 color,
                             );
-                            let response = response.on_hover_ui(|ui| {
-                                ui.label(identifiers::label(title, 12.0, TEXT));
-                                if let Some(hint) = ignore_hint {
-                                    ui.label(caption(hint));
-                                }
-                            });
+                            if response.hovered() || response.is_tooltip_open() {
+                                response.clone().on_hover_ui(|ui| {
+                                    ui.label(identifiers::label(title, 12.0, TEXT));
+                                    if let Some(hint) = ignore_hint {
+                                        ui.label(caption(hint));
+                                    }
+                                });
+                            }
                             if response.clicked() {
                                 action = Some(NavAction::Select(target.clone()));
                             }

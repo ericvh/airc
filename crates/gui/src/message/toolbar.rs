@@ -104,17 +104,21 @@ impl<'a> Toolbar<'a> {
             )
         };
         let strip = strip_at(rect.top());
-        let clip = ui.clip_rect();
-        let hover = (ui.rect_contains_pointer(rect.intersect(clip))
-            && !ui.rect_contains_pointer(strip_at(rect.bottom())))
-            || ui.rect_contains_pointer(strip.intersect(clip));
+        // egui clips the hit rect to this UI. Most rows miss both the
+        // message and its overhanging strip.
+        let hover = ui.rect_contains_pointer(rect.union(strip))
+            && (ui.rect_contains_pointer(strip)
+                || (ui.rect_contains_pointer(rect)
+                    && !ui.rect_contains_pointer(strip_at(rect.bottom()))));
         let keyboard = ui.memory(|memory| {
             commands
                 .buttons()
                 .any(|button| memory.has_focus(button.id(id)))
         });
-        let popup_open =
-            |button: Button<'_>| egui::Popup::is_id_open(ui.ctx(), button.id(id).with("popup"));
+        let any_open = egui::Popup::is_any_open(ui.ctx());
+        let popup_open = |button: Button<'_>| {
+            any_open && egui::Popup::is_id_open(ui.ctx(), button.id(id).with("popup"))
+        };
         let reaction_open = popup_open(Button::React);
         let reminder_open = popup_open(Button::Remind);
         let menu_open = popup_open(Button::More);
@@ -143,6 +147,14 @@ impl<'a> Toolbar<'a> {
         message: &Message,
         activity: Option<&Activity>,
     ) -> Option<Action> {
+        // Use this frame's window state. egui remembers the previous modal
+        // for one more pass, when hit targets already need to be back.
+        if self.commands.can.toolbar_blocked
+            && !self.revealed
+            && !ui.ctx().has_accesskit_node(ui.unique_id())
+        {
+            return None;
+        }
         if self.revealed {
             ui.painter().rect(
                 self.strip,
@@ -208,7 +220,12 @@ impl<'a> Toolbar<'a> {
                         .and_then(|saved| saved.remind_ms);
                     let label = reminder.map_or_else(
                         || "Add a reminder".to_owned(),
-                        |at| format!("Change reminder · {}", crate::later::local_time(at)),
+                        |at| {
+                            format!(
+                                "Change reminder · {}",
+                                crate::later::local_time(ui.ctx(), at)
+                            )
+                        },
                     );
                     let clock = Icon::Clock.control(
                         ui,
@@ -249,6 +266,7 @@ impl<'a> Toolbar<'a> {
                                     unread: can.unread,
                                     save: content && can.unread,
                                     watch: content && can.watch,
+                                    promote: can.request_task && super::can_promote(message),
                                     copy: content,
                                     watched: activity.is_some_and(Activity::watched),
                                     saved: crate::later::Saved::of(ui.ctx(), &message.id),
@@ -276,6 +294,8 @@ struct Menu<'a> {
     watch: bool,
     /// Copy its text: a message with content.
     copy: bool,
+    /// Start a channel task with this chat message's text.
+    promote: bool,
     /// Whether its thread is watched.
     watched: bool,
     /// Whether it is saved for later, and its reminder.
@@ -378,7 +398,10 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu<'_>) -> Option<Action> {
             );
         }
     }
-    if offer.unread || offer.save || offer.watch {
+    if offer.promote && Icon::NewTask.menu_item(ui, "Promote to task…").clicked() {
+        choose(ui, Action::PromoteToTask(message.id.clone()));
+    }
+    if offer.unread || offer.save || offer.watch || offer.promote {
         ui.separator();
     }
     if offer.copy {
@@ -461,7 +484,7 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu<'_>) -> Option<Action> {
         _ => None,
     };
     if let Some(task) = task
-        && Icon::Details.menu_item(ui, "Show task").clicked()
+        && Icon::NewTask.menu_item(ui, "Show task").clicked()
     {
         choose(ui, Action::ShowTask(task.clone()));
     }
@@ -535,6 +558,74 @@ fn reminder_choices(now: Timestamp, zone: &TimeZone) -> Vec<(&'static str, u64)>
 mod tests {
     use super::*;
     use crate::message::Kind;
+
+    #[test]
+    fn a_modal_suspends_hidden_message_buttons_until_it_closes() {
+        let ctx = egui::Context::default();
+        let message = crate::message::chat_message("msg:a", "0001:me");
+        let id = Id::unique("message-toolbar");
+        let rect = Rect::from_min_size(pos2(100., 130.), vec2(300., 70.));
+        let buttons = |modal: bool| {
+            let can = Permissions {
+                toolbar_blocked: modal,
+                ..Permissions::writer()
+            };
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                Toolbar::new(ui, id, rect, can, true, &[]).show(ui, &message, None);
+                if modal {
+                    egui::Modal::new(Id::unique("settings")).show(ui.ctx(), |ui| {
+                        ui.label("Settings");
+                    });
+                }
+            });
+            output.textures_delta.clear();
+            ctx.read_response(Button::More.id(id)).is_some()
+        };
+        assert!(buttons(false));
+        buttons(true);
+        assert!(!buttons(true));
+        assert!(buttons(false));
+        ctx.enable_accesskit();
+        buttons(true);
+        assert!(buttons(true));
+    }
+
+    #[test]
+    fn only_the_row_owning_the_visible_part_of_the_strip_reveals_its_actions() {
+        let ctx = egui::Context::default();
+        let frame = |point| {
+            let mut shown = [false; 2];
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::PointerMoved(point)],
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.set_clip_rect(Rect::from_min_max(pos2(80., 110.), pos2(500., 300.)));
+                    for (row, top) in [100., 160.].into_iter().enumerate() {
+                        let rect = Rect::from_min_size(pos2(100., top), vec2(350., 60.));
+                        shown[row] = Toolbar::new(
+                            ui,
+                            Id::unique(row),
+                            rect,
+                            Permissions::writer(),
+                            true,
+                            &[],
+                        )
+                        .revealed();
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            shown
+        };
+        frame(pos2(0., 0.));
+        assert_eq!(frame(pos2(400., 105.)), [false, false]);
+        assert_eq!(frame(pos2(120., 155.)), [true, false]);
+        assert_eq!(frame(pos2(400., 155.)), [false, true]);
+        assert_eq!(frame(pos2(400., 175.)), [false, true]);
+        assert_eq!(frame(pos2(460., 175.)), [false, false]);
+    }
 
     #[test]
     fn buttons_follow_the_message_kind_and_reader_permissions() {
@@ -641,7 +732,7 @@ mod tests {
                 |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label),
             )
         };
-        let label = format!("Change reminder · {}", crate::later::local_time(at));
+        let label = format!("Change reminder · {}", crate::later::local_time(&ctx, at));
         assert!(!has_text(&frame(Vec::new()), &label));
         ctx.memory_mut(|memory| memory.request_focus(Button::Remind.id(id)));
         frame(Vec::new());

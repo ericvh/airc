@@ -10,7 +10,6 @@ use tokio::sync::{OwnedSemaphorePermit, watch};
 use tokio::task::JoinSet;
 use tokio_util::codec::FramedRead;
 
-use super::requests::waits_for_change;
 use super::{Answer, Request, Shared, api, local, node_error, now, result};
 use api::{Call, Response};
 
@@ -162,13 +161,28 @@ impl Connection {
         let line = local::next_line(&mut self.stream).await.ok()??;
         Some(
             serde_json::from_slice(&line)
-                .map_err(|error| api::Error::new("invalid_request", error.to_string())),
+                .map_err(|error| api::Error::new(api::code::INVALID_REQUEST, error.to_string())),
         )
     }
 
     async fn write(&mut self, outcome: Result<Answer, api::Error>) -> std::io::Result<()> {
-        let bytes = response_line(outcome);
-        self.stream.get_mut().get_mut().write_all(&bytes).await
+        let stream = self.stream.get_mut().get_mut();
+        // Keep small replies in one write. A large pre-encoded result can
+        // cross the socket without copying it into another line buffer.
+        if let Ok(Answer::Text(text, identities)) = outcome {
+            if text.len() >= 64 * 1024 {
+                stream.write_all(RESULT_PREFIX).await?;
+                stream.write_all(&text).await?;
+                stream.write_all(&line_end(identities.as_deref())).await?;
+            } else {
+                stream
+                    .write_all(&text_line(&text, identities.as_deref()))
+                    .await?;
+            }
+            super::sorted_json::give_back(text);
+            return Ok(());
+        }
+        stream.write_all(&response_line(outcome)).await
     }
 
     /// Completes when the client sends anything or closes the connection.
@@ -190,17 +204,13 @@ impl Drop for Connection {
     }
 }
 
+const RESULT_PREFIX: &[u8] = br#"{"ok":true,"result":"#;
+
 /// The response line for `outcome`, with its newline. JSON text of a
 /// result is placed where `Response` serializes its value.
 fn response_line(outcome: Result<Answer, api::Error>) -> Vec<u8> {
     let mut bytes = match outcome {
-        Ok(Answer::Text(text)) => {
-            let mut bytes = Vec::with_capacity(text.len() + 24);
-            bytes.extend_from_slice(br#"{"ok":true,"result":"#);
-            bytes.extend_from_slice(&text);
-            bytes.push(b'}');
-            bytes
-        }
+        Ok(Answer::Text(text, identities)) => return text_line(&text, identities.as_deref()),
         Ok(Answer::Value(value)) => {
             serde_json::to_vec(&Response::from(Ok(value))).expect("response serializes")
         }
@@ -208,6 +218,29 @@ fn response_line(outcome: Result<Answer, api::Error>) -> Vec<u8> {
     };
     bytes.push(b'\n');
     bytes
+}
+
+/// The response line, with its newline, of a result given as JSON text
+/// and the identities it names.
+fn text_line(text: &[u8], identities: Option<&[String]>) -> Vec<u8> {
+    let end = line_end(identities);
+    let mut bytes = Vec::with_capacity(RESULT_PREFIX.len() + text.len() + end.len());
+    bytes.extend_from_slice(RESULT_PREFIX);
+    bytes.extend_from_slice(text);
+    bytes.extend_from_slice(&end);
+    bytes
+}
+
+/// What follows a result's text on its line: the table of identities it
+/// names, if any, the end of the response and the newline.
+fn line_end(identities: Option<&[String]>) -> Vec<u8> {
+    let mut end = Vec::new();
+    if let Some(identities) = identities {
+        end.extend_from_slice(br#","identities":"#);
+        end.extend(serde_json::to_vec(identities).expect("strings serialize"));
+    }
+    end.extend_from_slice(b"}\n");
+    end
 }
 
 /// Completes at expiry or when the daemon forgets the admission. Renewal
@@ -266,7 +299,7 @@ impl Shared {
     /// ends such a wait as `stop` does. [`Self::answering`] counts it once
     /// its dispatch returns.
     fn dispatching(&self, request: &Request, admitted: InProgress) -> Option<InProgress> {
-        (!waits_for_change(request)).then_some(admitted)
+        (!request.waits()).then_some(admitted)
     }
 
     /// Counts a request whose dispatch returned as in progress until its
@@ -373,22 +406,22 @@ impl Shared {
                 Ok(Call {
                     acting: Some(_), ..
                 }) => Err(api::Error::new(
-                    "invalid_request",
+                    api::code::INVALID_REQUEST,
                     "a helper connection cannot override its identity",
                 )),
                 Ok(Call {
                     request:
-                        Request::MessageRead {
+                        Request::MessageRead(api::op::MessageRead {
                             limit: Some(limit), ..
-                        }
-                        | Request::MessageWait {
+                        })
+                        | Request::MessageWait(api::op::MessageWait {
                             limit: Some(limit), ..
-                        },
+                        }),
                     ..
-                }) if limit > super::DEFAULT_LIMIT => Err(api::Error::argument("limit")),
+                }) if limit > api::MAX_PAGE => Err(api::Error::argument("limit")),
                 Ok(call) => {
                     let group_wait = matches!(call.request,
-                        Request::MessageRead { wait_ms, .. } if wait_ms > 0);
+                        Request::MessageRead(api::op::MessageRead { wait_ms, .. }) if wait_ms > 0);
                     let dispatching = self.dispatching(&call.request, admitted);
                     let outcome = tokio::select! {
                         biased;
@@ -415,7 +448,10 @@ impl Shared {
             let outcome = self.flush_outcome(outcome);
             let active = self.binding_active(admission);
             let terminal = outcome.as_ref().is_err_and(|error| {
-                matches!(error.code.as_str(), "archived_channel" | "deleted_channel")
+                matches!(
+                    error.code.as_str(),
+                    api::code::ARCHIVED_CHANNEL | api::code::DELETED_CHANNEL
+                )
             });
             // An already authorized request may receive the decision that
             // ended the binding. Returning data requires current admission.
@@ -501,12 +537,12 @@ impl Shared {
             let outcome = match call {
                 Ok(Call {
                     acting,
-                    request: Request::SubBind { identity },
+                    request: Request::SubBind(api::op::SubBind { identity }),
                 }) => match if acting.is_none() {
                     self.bind(&identity)
                 } else {
                     Err(api::Error::new(
-                        "invalid_request",
+                        api::code::INVALID_REQUEST,
                         "sub_bind requires a trusted connection without as",
                     ))
                 } {
@@ -535,7 +571,7 @@ impl Shared {
                         let dispatching = self.dispatching(&call.request, admitted);
                         let stopping = matches!(call.request, Request::Stop);
                         let cancel_on_input = matches!(call.request,
-                            Request::InboxWait { wait_ms, .. } | Request::ChannelArchivePreview { wait_ms, .. }
+                            Request::InboxWait(api::op::InboxWait { wait_ms, .. }) | Request::ChannelArchivePreview(api::op::ChannelArchivePreview { wait_ms, .. })
                             if wait_ms > 0);
                         let outcome = tokio::select! {
                             biased;
@@ -565,13 +601,34 @@ mod tests {
 
     use super::{Answer, Response, api, response_line};
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn consecutive_results_across_the_split_write_boundary() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let (socket, peer) = tokio::net::UnixStream::pair().unwrap();
+        let mut connection = super::Connection::new(socket);
+        let mut reader = BufReader::new(peer);
+        for size in [65_535, 65_536, 65_537, 8] {
+            let value = json!("a".repeat(size - 2));
+            let text = serde_json::to_vec(&value).unwrap();
+            let mut line = Vec::new();
+            let (written, read) = tokio::join!(
+                connection.write(Ok(Answer::Text(text, None))),
+                reader.read_until(b'\n', &mut line)
+            );
+            written.unwrap();
+            read.unwrap();
+            assert_eq!(line, response_line(Ok(Answer::Value(value))));
+        }
+    }
+
     #[test]
     fn a_result_as_text_gives_the_line_of_its_value() {
         let value = json!({ "b": [1, 2.5, null], "a": "\u{1}" });
         let mut line = serde_json::to_vec(&Response::from(Ok(value.clone()))).unwrap();
         line.push(b'\n');
         let text = serde_json::to_vec(&value).unwrap();
-        assert_eq!(response_line(Ok(Answer::Text(text))), line);
+        assert_eq!(response_line(Ok(Answer::Text(text, None))), line);
         assert_eq!(response_line(Ok(Answer::Value(value))), line);
         let error = api::Error::argument("limit");
         assert!(response_line(Err(error)).starts_with(br#"{"ok":false,"error":"#));

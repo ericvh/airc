@@ -123,6 +123,53 @@ On macOS, setup then runs `airc service start`. On other platforms,
 start the daemon with `airc daemon run`. The client can create the identity,
 show status and edit settings there.
 
+### Inspect activity
+
+Choose **Settings → Connections → Daemon activity** or **Inspect activity**
+in the **Daemon** pane. The sidebar entry stays visible while offline.
+Connect to a daemon to see its activity. Select **Daemon** above the grid
+to return to its controls.
+The inspector refreshes [recent observations](daemon.md#daemon-activity)
+while the pane is open. Closing it leaves the journal and read positions unchanged.
+
+| View | Each square represents |
+|---|---|
+| Messages | An envelope in the primary identity’s open message view when recorded. Uncached attachment pieces appear only in Journal. Select it to request current local context, subject to ignores, retention and retraction. Some kinds, including reactions, have no timeline text. |
+| Journal | One committed node record. Links connect envelopes to messages and the datagram that triggered processing when still available. |
+| Queue | An outbound packet awaiting local completion, including connection setup and writes. The oldest attempts appear first per endpoint. Select a surplus count to expand the lane. |
+| Peer exchange | One received datagram or completed send attempt for the selected endpoint. Select the count to expand a long lane. Failures appear in the details. |
+
+The legend counts each category across all pages of the current view at
+the selected time. In **Messages**, **Chat**, **Status** and **Forward**
+have separate counts. Each status update counts once, including a clear.
+Click a category to show only that category. Shift-click to add or hide
+categories. For example, Shift-click **Status** while **All** is selected
+to hide status updates. Click **All** or the only selected category to
+reset the filter.
+
+The grid, total and activity strip follow the filter. The legend keeps
+the counts for hidden categories. Selecting a peer or expanding a lane
+limits the counts to that peer or lane. Switching tabs or following a
+link to another view clears the filter.
+
+**Auto size** uses up to 84 large or 180 compact blocks. The newest
+entries replace older ones on screen. Use the page arrows for older entries.
+Selecting a message or journal block holds its page while new entries arrive. Choose the newer
+count or **Latest** to follow again. The daemon and desktop each keep a
+bounded capture. When a selected event expires it can no longer be inspected.
+
+The strip shows the last 30 seconds of activity, counting submissions for
+Queue. Select an earlier time or use the pause icon on the right to
+inspect that moment. Use the play icon to replay activity until it catches
+up. To return to live activity immediately, select the rightmost bar or
+press Tab until the strip has focus, then press Enter.
+
+A short send can finish between refreshes. Select it in **Peer exchange** and choose
+**Before send** to see it in the queue. Selecting a packet pauses the
+display while capture continues. Once its completion arrives, **Follow send**
+shows the outcome in **Peer exchange**. A send older than the capture window
+is no longer visible, even if still pending.
+
 ### Back up state
 
 **Back up…** in the local **Daemon** pane writes a private copy through
@@ -175,7 +222,9 @@ This discards the previous service options.
 **Network** edits [`daemon.yaml`](daemon.md#settings) for a local daemon.
 
 - **Routing** sets direct paths and relays. Choose **Public**, **None** or
-  **Custom** with one URL per line.
+  **Custom** with one URL per line. **Maximum retry delay** caps
+  [automatic retries](daemon.md#peer-retries) for disconnected peers.
+  It defaults to 60 seconds and accepts values of at least 2 seconds.
 - **Discovery** controls local-network discovery, saved peer address
   sharing, the DNS discovery zone and **Advertise my name**. Enabling
   [`advertise_name`](adr/0036-advertised-peer-names.md) sends the profile

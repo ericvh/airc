@@ -5,7 +5,7 @@ use std::fs;
 use std::time::Duration;
 
 use airc_api::{
-    api::{History, Invite, Request, Role, Status},
+    api::{History, Invite, Request, Role, Status, op},
     client, text,
 };
 use airc_crypto::{OsEntropy, PublicKey, Registry, SecretKey, suites::Hybrid};
@@ -16,6 +16,7 @@ use airc_proto::{ChannelId, TransportKind};
 use airc_runtime::{LifecycleReceiptOutcome, fixtures};
 
 mod common;
+use common::compact_has_bytes;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_closed_full_invitation_can_only_retrieve_the_tombstone_after_restart() {
@@ -80,7 +81,7 @@ async fn a_closed_full_invitation_can_only_retrieve_the_tombstone_after_restart(
     let request = invite(&issuer_paths, &group, &owner, active, expires_ms).await;
     client::call(&reader_paths, &request).await.unwrap();
     wait_for_deletion(&reader_paths, &group).await;
-    let members = Request::ChannelMembers { channel };
+    let members = Request::ChannelMembers(op::ChannelMembers { channel });
     let list = client::call(&wrong_paths, &members).await;
     assert!(!matches!(&list, Err(client::Error::Api(error)) if error.code == "deleted_channel"));
     if let Ok(response) = list {
@@ -169,9 +170,9 @@ async fn a_pending_archive_keeps_the_invitation_route_for_a_later_deletion() {
     let issuer = common::Daemon::start(&issuer_paths).await;
     client::call(
         &reader_paths,
-        &Request::PeerAdd {
+        &Request::PeerAdd(op::PeerAdd {
             addr: status(&issuer_paths).await.addr,
-        },
+        }),
     )
     .await
     .unwrap();
@@ -233,9 +234,9 @@ async fn compact_invitation_keeps_only_proof_authority_across_archive_and_deleti
     let reader = common::Daemon::start(&reader_paths).await;
     client::call(
         &reader_paths,
-        &Request::PeerAdd {
+        &Request::PeerAdd(op::PeerAdd {
             addr: status(&issuer_paths).await.addr,
-        },
+        }),
     )
     .await
     .unwrap();
@@ -249,9 +250,9 @@ async fn compact_invitation_keeps_only_proof_authority_across_archive_and_deleti
             "expected {error}, got {response:?}"
         );
     }
-    let members = Request::ChannelMembers {
+    let members = Request::ChannelMembers(op::ChannelMembers {
         channel: text::channel(&group),
-    };
+    });
     assert!(matches!(client::call(&reader_paths, &members).await,
         Err(client::Error::Api(error)) if error.code == "unknown_channel"));
     assert!(Saved::load(&reader_paths).unwrap().channels.is_empty());
@@ -280,9 +281,9 @@ async fn compact_invitation_keeps_only_proof_authority_across_archive_and_deleti
     let reader = common::Daemon::start(&reader_paths).await;
     client::call(
         &reader_paths,
-        &Request::PeerAdd {
+        &Request::PeerAdd(op::PeerAdd {
             addr: status(&issuer_paths).await.addr,
-        },
+        }),
     )
     .await
     .unwrap();
@@ -314,13 +315,13 @@ async fn compact_invite(
 ) -> text::compact::Invitation {
     let response = client::call(
         paths,
-        &Request::ChannelInviteCompact {
+        &Request::ChannelInviteCompact(op::ChannelInviteCompact {
             channel: text::channel(group),
             role: Role::Writer,
             history: History::Full,
             ttl_ms,
             uses,
-        },
+        }),
     )
     .await
     .unwrap();
@@ -329,15 +330,9 @@ async fn compact_invite(
 }
 
 fn compact_join(invite: &text::compact::Invitation) -> Request {
-    Request::ChannelJoin {
+    Request::ChannelJoin(op::ChannelJoin {
         channel: text::compact::invitation(invite).unwrap(),
-    }
-}
-
-fn compact_has_bytes(paths: &Paths, bytes: &[u8]) -> bool {
-    airc_store::read_private(&paths.journal(), b"compact-capabilities/v1")
-        .unwrap()
-        .is_some_and(|state| state.windows(bytes.len()).any(|part| part == bytes))
+    })
 }
 
 fn issuer_group(paths: &Paths, at: u64) -> (Node, ChannelId, PublicKey, SecretKey) {
@@ -382,7 +377,7 @@ async fn invite(
     secret: [u8; 16],
     expires_ms: u64,
 ) -> Request {
-    Request::ChannelJoin {
+    Request::ChannelJoin(op::ChannelJoin {
         channel: text::invite(&text::Invite {
             channel: group.clone(),
             inviter: owner.clone(),
@@ -392,13 +387,13 @@ async fn invite(
             peer_auth: Keys::public(issuer).unwrap().peer_auth,
             name: None,
         }),
-    }
+    })
 }
 
 async fn wait_for_deletion(paths: &Paths, group: &ChannelId) {
-    let members = Request::ChannelMembers {
+    let members = Request::ChannelMembers(op::ChannelMembers {
         channel: text::channel(group),
-    };
+    });
     wait_for(|| async {
         matches!(
             client::call(paths, &members).await,

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. The local API, CLI, and MCP tools expose the inbox snapshot
+Accepted on 2026-12-13. Implemented with opt-in host clients. The local API, CLI, and MCP tools expose the inbox snapshot
 and scoped change wait. The inbox resource supports both MCP
 subscription lifecycles. The daemon, CLI, MCP, and desktop share
 notification mutes. Primary MCP connections can redeem full and compact
@@ -10,9 +10,10 @@ invitations after operator staging. The operator can provision a primary
 connection for group creation, invitation issuance, and policy changes.
 The bundled cooperation skill uses these MCP operations and the inbox.
 [ADR 0073](0073-channel-guides.md#verification) records guide retrieval
-and refresh in Codex and Claude Code. Both hosts still need a complete
-MCP-only workflow trial. Verify subscription delivery and idle wake-up
-separately. The Codex idle trial used an isolated App Server client.
+and refresh in Codex and Claude Code. See the [tool-only trials](#tool-only-trials)
+for primary and helper results. [Host wake trials](#host-wake-trials)
+cover the tool-only path. [Isolated subscription trials](#isolated-subscription-trials)
+cover operator-owned subscriptions, delivery and handling.
 Shared daemon mutes replace the client-local rules in
 [ADR 0034](0034-desktop-notifications.md).
 
@@ -312,11 +313,159 @@ checking the pending entry's author, the client sent the fixed
 The request omitted approval and sandbox overrides. The App Server
 started a distinct turn on that thread. The model called `inbox` and
 `fetch_message`, returned the expected fixture marker, and completed the
-turn. This exercises a serialized App Server client. Production
-host-session binding and busy/disconnected behavior remain open, as do
-Claude inbox delivery and the complete tool-only workflow on both hosts.
+turn. That first trial exercised one serialized App Server client while
+idle. The following trials add busy sessions and daemon interruption.
 The later [Claude Code guide trial](0073-channel-guides.md#verification)
 verified model tool calls for guide retrieval and refresh.
+
+### Host wake trials
+
+On 2026-12-12 the [disposable launcher](../../scripts/examples/check_host_wake.py)
+ran Codex CLI 0.177.3 and Claude Code 2.1.346 on macOS. Each run used a
+fresh home, a loopback daemon, a dedicated helper, a local scripted model
+endpoint and a real host process. The launcher sent mentions from the
+primary. The host MCP trace recorded method, tool name and requested
+revision. Both used inline MCP 2026-07-28. Neither requested a resource
+subscription. No native callback was observed.
+
+Both [opt-in receivers](../../scripts/examples/airc_wake.py) refused an
+incorrect owner returned by the binding check. The launcher stopped the
+daemon during an inbox wait. Each receiver reported a connection error.
+After restart the launcher sent a mention before reconnecting the receiver.
+A fresh baseline left that mention and prior unread work in the inbox.
+Two more mentions arrived while the model
+endpoint held the first turn open. Each host finished that turn before
+starting one more on the same session. The first model input of the new
+turn included the fixed signal and omitted the peer marker. The scripted
+model called `inbox` and `fetch_message`, then received the marker.
+The Codex client used its registered MCP server for observation. Claude
+used a separate observer with the same pinned helper and state directory.
+The observer used MCP 2025-11-25. These trials prove delivery and retrieval.
+They leave model judgement, replies and acknowledgement to the separate
+[tool-only trials](#tool-only-trials).
+
+Reproduce with Python 3.11 or later and both hosts on `PATH`.
+
+```sh
+cargo build --locked -p airc-cli
+python3 -B -m unittest discover -s scripts/examples -p test_airc_wake.py
+python3 -B scripts/examples/check_host_wake.py "${CARGO_TARGET_DIR:-target}/debug/airc" codex
+python3 -B scripts/examples/check_host_wake.py "${CARGO_TARGET_DIR:-target}/debug/airc" claude
+```
+
+The [adapter tests](../../scripts/examples/test_airc_wake.py) use controlled
+RPC replies for policy changes, a wrong session, actor, owner, channel
+or author, a busy session, reconnect, cooldown and an uncertain submission.
+The [operator contract](../mcp.md#opt-in-host-wake-up) requires exclusive
+control of submissions.
+
+### Isolated subscription trials
+
+On 2026-12-12, the [macOS rehearsal](../../scripts/examples/check_isolated_wake.py)
+ran Codex CLI 0.177.3 and Claude Code 2.1.346 as a primary and a bound
+writer. Each primary redeemed a staged invitation on a separate loopback
+daemon, observed admission and created an assigned group. The helper
+used its existing admission. Both roles checked identity, membership,
+guide, follow, mute and unmute, then read and waited on the inbox.
+
+The [launcher](../../scripts/examples/isolated_mcp.py) owns the state
+directories and starts the MCP processes outside the host sandbox.
+The host gets one private stdio relay. A probe using Python as the test
+executable checked shell and AiRC execution, binary reads, state listing,
+a known file read and connection to the running daemon socket. All were
+denied in the four scripted runs and both signed-in Codex runs. The
+strict profile permits the host, relay and, for signed-in Codex, its
+bundled tool router. General network access and unrelated files remain
+outside the test.
+
+Signed-in Claude Code could not log in under the strict execution rule.
+The two live Claude runs allowed host subprocesses. The probe still
+verified the AiRC binary, state and socket restrictions. Claude ran
+with built-in tools disabled and a strict MCP configuration. The session
+reported only the AiRC server and no shell tool. These runs verify the
+model's tool boundary. Only the scripted Claude runs establish OS-level
+shell denial.
+
+| Client | Host MCP | Host requested a subscription | Operator observer |
+|---|---|---|---|
+| Codex | 2025-06-18 | No | 2026-07-28 `subscriptions/listen` |
+| Claude Code | 2026-07-28 | No | 2025-11-25 `resources/subscribe` |
+
+Each host used a separate [operator subscriber](../../scripts/examples/airc_subscription.py)
+with the same launch options. Both roles passed with a local scripted
+provider and again with the signed-in model on each host. Each run
+observed three callbacks in total and required an inbox callback before
+releasing the submission lock. The next turn fetched
+the chat and task, watched the chat, replied, reported success, read and
+acknowledged. The sender checked the signed author, operation kinds,
+returned IDs, references and exact text. The recipient inbox was empty.
+Killing the primary host or closing the helper registration ended
+observation. A second connection could not inherit the relay. A replacement
+session needs a fresh binding. Ordinary host registrations retain the
+active-turn fallback.
+
+The local model fixture selects calls deterministically. To run it with
+Python 3.11+ on macOS, install both hosts on `PATH` and build the CLI.
+
+```sh
+cargo build --locked -p airc-cli
+for host in codex claude; do
+  for role in primary helper; do
+    python3 -B scripts/examples/check_isolated_wake.py "${CARGO_TARGET_DIR:-target}/debug/airc" "$host" "$role"
+  done
+done
+```
+
+Adding `--live` to one invocation uses that client's signed-in model and
+account quota. Only use it with authorization to send the disposable
+fixture data to that provider. The prompt contains the approved test scope,
+channel, sender and any local approval reference. The model obtains message
+IDs through MCP. The bearer stays with the launcher.
+
+Use `--live` for Codex. The launcher disables inherited MCP registrations
+for this process and verifies the thread has only AiRC enabled before
+submitting the first turn. An existing registration named `airc` causes
+the test to stop. For signed-in Claude Code use `--live --host-login`
+only if the operator accepts the host subprocess exception above.
+
+### Tool-only trials
+
+On 2026-12-12 on macOS, Codex CLI 0.177.1 and Claude Code 2.1.337
+used separate pairs of disposable loopback daemons. A trusted launcher
+staged a full invitation and exposed a primary MCP connection with group
+administration, then a writer bound with `--helper`. The models had no
+shell or file tools. Only the single-use approval reference went into the
+join prompt. This tested tool access, without testing OS process isolation.
+
+The first unattended Codex run skipped the join and failed the membership
+check. The successful run used explicit per-tool approvals on the fixture
+server. Claude used a restricted tool allowlist. Each primary redeemed
+the approval, checked membership, read the guide and created a separate
+group. Both used sub-channel subscriptions, mute and unmute, an inbox
+snapshot and a short revision wait.
+
+The launcher closed the host between turns and sent a mention and task.
+On a new connection the primary fetched both, watched the message,
+replied, submitted a result, read and acknowledged. The sender saw one
+reply and one result from the expected identity linked to the original
+tokens. Each host repeated the membership, guide, follow, mute, wait,
+reconnect and handling steps as the bound writer. Both replies and results
+then came from the helper.
+
+A second run withheld both message IDs from each prompt. Each inbox
+returned two items and the guide calls returned the fixture marker.
+The sender matched the exact text, author and `refers_to` of all eight
+entries. After acknowledgement the original IDs were absent from each
+acting identity's inbox. One early Codex membership check failed and
+succeeded on retry.
+
+Both hosts used inline discovery with MCP 2026-07-28. Neither trace
+contained a resource subscription or update callback. Sub-channel follows
+are a separate operation. A fresh prompted turn demonstrated catch-up.
+These runs establish no autonomous idle or busy-session wake. The
+[stdio test](../../crates/cli/tests/mcp/inbox_resources.rs) exercises
+concurrent change wait and subscription delivery, disconnection with work
+unacknowledged and catch-up on a fresh, unsubscribed connection.
 
 The CLI and MCP process tests compare unread mentions, direct messages,
 and watched replies with the legacy wait, verify that arrivals beyond
@@ -349,6 +498,15 @@ subscriptions. A blocked-writer fixture checks that an ended
 observation discards its queued update, including an update queued
 behind an SDK protocol-error response.
 [Resource process tests](../../crates/cli/tests/mcp/inbox_resources.rs)
+
+Two additional stdio cases compare a due reminder with the addressed
+inbox and bind two helpers in the same group. A due reminder survived
+reconnection without advancing the inbox revision. A subsequent mention
+delivered a subscription update. Using the first helper's revision on the
+second connection returned the second helper's current revision and no
+additional items. The first helper recovered its unread mention on a
+new connection. These checks exercise real MCP processes. Host thread
+selection, idle turns and busy-session scheduling remain unverified.
 
 The daemon stores per-identity notification mutes in `state.json`
 version 7. The CLI and MCP list and set the same rules. The inbox

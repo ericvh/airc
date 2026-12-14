@@ -2,18 +2,21 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use airc_crypto::Digest;
+use airc_crypto::{Digest, PublicKey};
 use airc_net::PeerId;
-use airc_proto::lifecycle::{LifecycleExchange, LifecycleProof, LifecycleProofRef};
+use airc_proto::lifecycle::{
+    LifecycleAction, LifecycleClaim, LifecycleExchange, LifecycleProof, LifecycleProofRef,
+};
 use airc_proto::{ChannelId, limits};
 
 use super::Node;
-use super::exchange::{PULL_TIMEOUT_MS, RateWindow, evidence_page};
+use super::exchange::{
+    MAX_PULLS, PAGES_PER_WINDOW, PULL_TIMEOUT_MS, Page, Progress, RateWindow, Received,
+    evidence_page,
+};
 use super::sync::peer_signers;
 use crate::channel::MailboxAccess;
 
-const MAX_TRANSFERS: usize = 2;
-const PAGES_PER_WINDOW: u8 = 8;
 const RETRY_MS: u64 = 1_000;
 const TRANSFER_TIMEOUT_MS: u64 = 2 * PULL_TIMEOUT_MS;
 const RECENT_TRANSFERS: usize = 128;
@@ -37,18 +40,34 @@ fn remember_invitation_route(
 
 struct Pull {
     proof: LifecycleProofRef,
-    bytes: Vec<u8>,
-    total: Option<u32>,
+    received: Received,
     started_ms: u64,
     progress_ms: u64,
     requested_ms: u64,
+}
+
+type Reports = BTreeMap<(PeerId, ChannelId), (Digest, u64)>;
+
+fn reporting_peers<'a>(
+    reports: &'a Reports,
+    proof: &'a LifecycleProofRef,
+    now_ms: u64,
+) -> impl Iterator<Item = &'a PeerId> {
+    reports
+        .iter()
+        .filter_map(move |((peer, channel), (digest, expires))| {
+            (channel == &proof.channel && digest == &proof.digest && now_ms < *expires)
+                .then_some(peer)
+        })
 }
 
 #[derive(Default)]
 pub(super) struct Transfers {
     pulls: BTreeMap<PeerId, Pull>,
     answered: BTreeMap<PeerId, RateWindow>,
-    known: BTreeMap<(PeerId, ChannelId), (Digest, u64)>,
+    known: Reports,
+    deletions: Reports,
+    archives: Reports,
     // Evidence ready for the driver's commit-before-apply path.
     received: BTreeMap<ChannelId, Vec<u8>>,
     recent: VecDeque<(LifecycleProofRef, u64)>,
@@ -68,6 +87,8 @@ impl Transfers {
         });
         self.recent.retain(|(_, expires)| now_ms < *expires);
         self.answered.retain(|_, window| !window.ended(now_ms));
+        self.archives.retain(|_, (_, expires)| now_ms < *expires);
+        self.deletions.retain(|_, (_, expires)| now_ms < *expires);
         self.known.retain(|_, (_, expires)| now_ms < *expires);
         self.invitation_issuers.retain(|_, expiry| *expiry > now_ms);
         self.invitees.retain(|_, expiry| *expiry > now_ms);
@@ -81,6 +102,187 @@ impl Transfers {
 }
 
 impl Node {
+    /// Authenticated endpoints that recently reported holding this exact
+    /// proof. A peer may still be awaiting history. The report says nothing
+    /// about application or erasure and expires with the exchange cache.
+    pub fn lifecycle_proof_peers<'a>(
+        &'a self,
+        proof: &'a LifecycleProofRef,
+        now_ms: u64,
+    ) -> impl Iterator<Item = &'a PeerId> {
+        reporting_peers(&self.lifecycle_transfers.known, proof, now_ms)
+    }
+
+    /// Endpoints with a verified, unexpired signed application claim for
+    /// this exact deletion. A claim cannot establish remote erasure.
+    pub fn deletion_claim_peers<'a>(
+        &'a self,
+        proof: &'a LifecycleProofRef,
+        now_ms: u64,
+    ) -> impl Iterator<Item = &'a PeerId> {
+        reporting_peers(&self.lifecycle_transfers.deletions, proof, now_ms)
+    }
+
+    /// Endpoints with a recent signed claim of applying this exact archive.
+    pub fn archive_claim_peers<'a>(
+        &'a self,
+        proof: &'a LifecycleProofRef,
+        now_ms: u64,
+    ) -> impl Iterator<Item = &'a PeerId> {
+        reporting_peers(&self.lifecycle_transfers.archives, proof, now_ms)
+    }
+
+    fn selected_claim_proof<const ARCHIVE: bool>(
+        &self,
+        channel: &ChannelId,
+    ) -> Option<&LifecycleProofRef> {
+        match self.lifecycle_status(channel).ok()?.selected? {
+            (LifecycleAction::Delete, proof) if !ARCHIVE => Some(proof),
+            (LifecycleAction::ArchiveWithStructuralRanges { .. }, proof) if ARCHIVE => Some(proof),
+            _ => None,
+        }
+    }
+
+    /// Signs only for an installed portable archive. A pending proof
+    /// permits a receipt but cannot authorize an application claim.
+    pub fn send_archive_claim(
+        &mut self,
+        channel: &ChannelId,
+        signer: &PublicKey,
+        peers: &BTreeSet<PeerId>,
+        now_ms: u64,
+    ) {
+        let Some(group) = self.channels.get_mut(channel).filter(|g| g.is_archived()) else {
+            return;
+        };
+        let routing = group.lifecycle_routing();
+        let recipients =
+            self.claim_recipients(signer, peers, now_ms, |key| routing.was_admitted(key));
+        self.send_claim::<true>(channel, signer, recipients, now_ms);
+    }
+
+    /// Signs once for the current and former holders on authenticated routes.
+    /// The driver must first complete journal and managed-state reclamation.
+    pub fn send_deletion_claim(
+        &mut self,
+        channel: &ChannelId,
+        signer: &PublicKey,
+        peers: &BTreeSet<PeerId>,
+        now_ms: u64,
+    ) {
+        let Some(group) = self.purged_groups.get(channel) else {
+            return;
+        };
+        let recipients =
+            self.claim_recipients(signer, peers, now_ms, |key| group.has_holder([key]));
+        self.send_claim::<false>(channel, signer, recipients, now_ms);
+    }
+
+    fn claim_recipients<'a>(
+        &self,
+        signer: &PublicKey,
+        peers: &'a BTreeSet<PeerId>,
+        now_ms: u64,
+        holder: impl Fn(&PublicKey) -> bool,
+    ) -> Vec<&'a PeerId> {
+        let eligible = |key: &PublicKey| self.contacts.accepts_signing_key(key) && holder(key);
+        if self.mailbox || !eligible(signer) {
+            return Vec::new();
+        }
+        peers
+            .iter()
+            .filter(|peer| peer_signers(&self.peers, peer, now_ms).any(&eligible))
+            .collect()
+    }
+
+    fn send_claim<const ARCHIVE: bool>(
+        &mut self,
+        channel: &ChannelId,
+        signer: &PublicKey,
+        recipients: Vec<&PeerId>,
+        now_ms: u64,
+    ) {
+        if recipients.is_empty() {
+            return;
+        }
+        let Some(proof) = self.selected_claim_proof::<ARCHIVE>(channel) else {
+            return;
+        };
+        let Some(local) = self.locals.get(signer) else {
+            return;
+        };
+        let claim = LifecycleClaim::<ARCHIVE> {
+            proof: proof.clone(),
+            signer: signer.clone(),
+            transport: self.transport,
+            endpoint: self.peer.0.clone(),
+            issued_ms: now_ms,
+        };
+        if let Ok(bytes) = claim.sign(&local.secret, &self.registry) {
+            let bytes = airc_net::Bytes::from(bytes);
+            for peer in recipients {
+                self.send_bytes(peer, bytes.clone());
+            }
+        }
+    }
+
+    pub(super) fn receive_claim<const ARCHIVE: bool>(
+        &mut self,
+        peer: &PeerId,
+        bytes: &[u8],
+        now_ms: u64,
+    ) {
+        if self.mailbox || peer_signers(&self.peers, peer, now_ms).next().is_none() {
+            return;
+        }
+        let Ok(claim) = LifecycleClaim::<ARCHIVE>::from_bytes(bytes, &self.registry) else {
+            return;
+        };
+        let channel = &claim.proof.channel;
+        let expires = claim.issued_ms.saturating_add(PULL_TIMEOUT_MS);
+        if claim.transport != self.transport
+            || claim.endpoint != peer.0
+            || claim.issued_ms > now_ms
+            || now_ms >= expires
+            || self.selected_claim_proof::<ARCHIVE>(channel) != Some(&claim.proof)
+            || !self.contacts.accepts_signing_key(&claim.signer)
+            || !peer_signers(&self.peers, peer, now_ms).any(|key| key == &claim.signer)
+        {
+            return;
+        }
+        // Another binding on the endpoint cannot authorize this signer.
+        let reports = if ARCHIVE {
+            if !self
+                .channels
+                .get_mut(channel)
+                .is_some_and(|group| group.lifecycle_member([&claim.signer]))
+            {
+                return;
+            }
+            &mut self.lifecycle_transfers.archives
+        } else {
+            if !self
+                .purged_groups
+                .get(channel)
+                .is_some_and(|group| group.has_holder([&claim.signer]))
+                && !self
+                    .retired_channels
+                    .get_mut(channel)
+                    .is_some_and(|group| group.lifecycle_member([&claim.signer]))
+            {
+                return;
+            }
+            &mut self.lifecycle_transfers.deletions
+        };
+        let key = (peer.clone(), claim.proof.channel);
+        if reports
+            .get(&key)
+            .is_none_or(|(digest, until)| *digest != claim.proof.digest || *until < expires)
+        {
+            reports.insert(key, (claim.proof.digest, expires));
+        }
+    }
+
     /// Takes the next downloaded proof or pending archive whose history changed.
     /// The driver commits any accepted receipt before restoring it to the node.
     pub fn take_lifecycle_candidate(&mut self) -> Option<(ChannelId, Vec<u8>)> {
@@ -154,7 +356,9 @@ impl Node {
         }
     }
 
-    pub(super) fn expect_invitation_lifecycle(
+    /// Keeps the issuer route for replies to a pending full invitation
+    /// while the driver waits to retry the connection.
+    pub fn expect_invitation_lifecycle(
         &mut self,
         issuer: &PeerId,
         channel: &ChannelId,
@@ -280,7 +484,16 @@ impl Node {
                 offset,
                 total,
                 bytes,
-            } => self.receive_lifecycle_page(peer, proof, offset, total, bytes, now_ms),
+            } => self.receive_lifecycle_page(
+                peer,
+                proof,
+                Page {
+                    offset,
+                    total,
+                    bytes,
+                },
+                now_ms,
+            ),
         };
         if let Some(answer) = answer {
             self.emit_lifecycle(peer, access, &answer);
@@ -323,11 +536,11 @@ impl Node {
                     return None;
                 }
                 pull.requested_ms = now_ms;
-                let offset = u32::try_from(pull.bytes.len()).expect("the proof length is bounded");
+                let offset = pull.received.offset();
                 return Some(LifecycleExchange::Read { proof, offset });
             }
         }
-        if transfers.pulls.len() + transfers.received.len() >= MAX_TRANSFERS
+        if transfers.pulls.len() + transfers.received.len() >= MAX_PULLS
             || transfers.pulls.values().any(|pull| pull.proof == proof)
         {
             return None;
@@ -336,8 +549,7 @@ impl Node {
             peer.clone(),
             Pull {
                 proof: proof.clone(),
-                bytes: Vec::new(),
-                total: None,
+                received: Received::default(),
                 started_ms: now_ms,
                 progress_ms: now_ms,
                 requested_ms: now_ms,
@@ -374,44 +586,35 @@ impl Node {
         })
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one checked page and its receive context"
-    )]
     fn receive_lifecycle_page(
         &mut self,
         peer: &PeerId,
         proof: LifecycleProofRef,
-        offset: u32,
-        total: u32,
-        bytes: Vec<u8>,
+        page: Page,
         now_ms: u64,
     ) -> Option<LifecycleExchange> {
         let transfers = &mut self.lifecycle_transfers;
         let pull = transfers.pulls.get_mut(peer)?;
-        if pull.proof != proof
-            || offset as usize != pull.bytes.len()
-            || pull.total.is_some_and(|known| known != total)
-        {
+        if pull.proof != proof {
             return None;
         }
-        pull.total = Some(total);
-        pull.bytes.extend(bytes);
-        pull.progress_ms = now_ms;
-        if pull.bytes.len() < total as usize {
-            pull.requested_ms = now_ms;
-            let offset = u32::try_from(pull.bytes.len()).expect("the proof length is bounded");
-            return Some(LifecycleExchange::Read { proof, offset });
-        }
-        let pull = transfers.pulls.remove(peer)?;
+        let bytes = match pull.received.accept(page)? {
+            Progress::Next(offset) => {
+                pull.progress_ms = now_ms;
+                pull.requested_ms = now_ms;
+                return Some(LifecycleExchange::Read { proof, offset });
+            }
+            Progress::Complete(bytes) => bytes,
+        };
+        transfers.pulls.remove(peer);
         let reference =
-            LifecycleProofRef::new(proof.channel.clone(), &pull.bytes, &self.registry).ok()?;
+            LifecycleProofRef::new(proof.channel.clone(), &bytes, &self.registry).ok()?;
         if reference == proof {
-            if LifecycleProof::permits_peer_exchange(&pull.bytes, &self.registry) == Ok(true) {
+            if LifecycleProof::permits_peer_exchange(&bytes, &self.registry) == Ok(true) {
                 transfers
                     .received
                     .entry(proof.channel.clone())
-                    .or_insert(pull.bytes);
+                    .or_insert(bytes);
             }
             if transfers.recent.len() == RECENT_TRANSFERS {
                 transfers.recent.pop_front();
@@ -451,7 +654,15 @@ mod tests {
         );
         assert!(invitee.pull_lifecycle(&issuer, archive, 0).is_some());
         let pull = invitee.lifecycle_transfers.pulls.get_mut(&issuer).unwrap();
-        pull.bytes.extend(b"first page");
+        let first = Page {
+            offset: 0,
+            total: 20,
+            bytes: b"first page".to_vec(),
+        };
+        assert!(matches!(
+            pull.received.accept(first),
+            Some(Progress::Next(10))
+        ));
         pull.progress_ms = 1;
         assert!(
             invitee
@@ -465,6 +676,9 @@ mod tests {
                 offset: 0
             }),
         );
-        assert!(invitee.lifecycle_transfers.pulls[&issuer].bytes.is_empty());
+        assert_eq!(
+            invitee.lifecycle_transfers.pulls[&issuer].received.offset(),
+            0
+        );
     }
 }

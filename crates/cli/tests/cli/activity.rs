@@ -52,31 +52,31 @@ fn reaction_group_marks_survive_newer_reactions_and_removals() {
     let mut second = Party::new("reaction-second");
     second.start();
     invite_writer(&author, &second, &channel);
-    let written: api::Written = author.call(&Request::MessageSend {
+    let written: api::Written = author.call(&Request::MessageSend(api::op::MessageSend {
         channel: channel.clone(),
         sub: None,
         text: "Group these reactions".into(),
         mentions: Vec::new(),
         reply_to: None,
         idem: None,
-    });
-    let query = Request::ActivityList {
+    }));
+    let query = Request::ActivityList(api::op::ActivityList {
         include_mutes: false,
         kind: Some(api::ActivityKind::Reaction),
         unread_only: false,
         query: Some("Group these reactions".into()),
         before: None,
         limit: None,
-    };
+    });
     for peer in [&first, &second] {
         peer.until_rpc(
-            &Request::MessageHistory {
+            &Request::MessageHistory(api::op::MessageHistory {
                 include_ignored: false,
                 channel: channel.clone(),
                 sub: None,
                 before: None,
                 limit: Some(10),
-            },
+            }),
             |value| {
                 value["items"]
                     .as_array()
@@ -85,19 +85,19 @@ fn reaction_group_marks_survive_newer_reactions_and_removals() {
         );
     }
     let react = |peer: &Party, active| {
-        peer.call::<api::Written>(&Request::MessageReact {
+        peer.call::<api::Written>(&Request::MessageReact(api::op::MessageReact {
             channel: channel.clone(),
             message: written.id.clone(),
             emoji: "👀".to_owned(),
             active,
             idem: None,
-        })
+        }))
     };
     let read = |author: &Party, event: String| {
-        author.call::<api::ActivityRead>(&Request::ActivityRead {
+        author.call::<api::ActivityRead>(&Request::ActivityRead(api::op::ActivityRead {
             event: Some(event),
             through: None,
-        })
+        }))
     };
     let first_reaction = react(&first, true);
     author.until_rpc(&query, |value| {
@@ -126,22 +126,22 @@ fn reading_past_a_reaction_marks_it_seen() {
     use airc_api::api::{self, Request};
 
     let (author, reactor, channel) = pair(("passed-author", "passed-reactor"));
-    let history = Request::MessageHistory {
+    let history = Request::MessageHistory(api::op::MessageHistory {
         include_ignored: false,
         channel: channel.clone(),
         sub: None,
         before: None,
         limit: Some(20),
-    };
+    });
     let send = |peer: &Party, text: &str| {
-        peer.call::<api::Written>(&Request::MessageSend {
+        peer.call::<api::Written>(&Request::MessageSend(api::op::MessageSend {
             channel: channel.clone(),
             sub: None,
             text: text.into(),
             mentions: Vec::new(),
             reply_to: None,
             idem: None,
-        })
+        }))
     };
     let holds = |id: &str| {
         let id = id.to_owned();
@@ -153,21 +153,21 @@ fn reading_past_a_reaction_marks_it_seen() {
     };
     let written = send(&author, "React to this");
     reactor.until_rpc(&history, holds(&written.id));
-    let reaction: api::Written = reactor.call(&Request::MessageReact {
+    let reaction: api::Written = reactor.call(&Request::MessageReact(api::op::MessageReact {
         channel: channel.clone(),
         message: written.id,
         emoji: "👀".to_owned(),
         active: true,
         idem: None,
-    });
-    let query = Request::ActivityList {
+    }));
+    let query = Request::ActivityList(api::op::ActivityList {
         include_mutes: false,
         kind: Some(api::ActivityKind::Reaction),
         unread_only: false,
         query: None,
         before: None,
         limit: None,
-    };
+    });
     author.until_rpc(&query, |value| {
         value["items"][0]["cursor"]["event"] == reaction.id && value["items"][0]["unread"] == true
     });
@@ -183,11 +183,11 @@ fn reading_past_a_reaction_marks_it_seen() {
         .unwrap()["position"]
         .as_u64()
         .unwrap();
-    let _: serde_json::Value = author.call(&Request::MessageAck {
+    let _: serde_json::Value = author.call(&Request::MessageAck(api::op::MessageAck {
         channel: channel.clone(),
         sub: None,
         position,
-    });
+    }));
     let current: api::ActivityPage = author.call(&query);
     assert!(!current.items[0].unread);
     assert_eq!(current.unread, 0);

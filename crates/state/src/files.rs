@@ -11,6 +11,24 @@ pub fn parent(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+const TEMPORARY: &str = ".tmp";
+
+/// Whether the file name matches the generic temporary name used by
+/// unpublished replacements. The name alone cannot establish ownership.
+pub fn is_temporary_name(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| crate::staging::matches_name(name, TEMPORARY))
+}
+
+/// Lists regular files with generic temporary names, without opening them.
+/// An active writer or another program may own any of these files.
+pub fn temporary_files(dir: &Path) -> Result<Vec<String>, crate::Error> {
+    let mut names = crate::staging::pending(dir, TEMPORARY)?;
+    names.sort_unstable();
+    Ok(names)
+}
+
 /// Writes `bytes` beside `path` before publishing the complete file. Any
 /// existing destination, including a symbolic link, is preserved.
 pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {

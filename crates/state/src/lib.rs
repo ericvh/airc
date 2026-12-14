@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 pub mod files;
 mod paths;
 pub mod settings;
+mod staging;
 pub mod upgrade;
 
 pub use paths::{DIRECTORY, Paths, SOCKET, UNIX_BASES, UnixBase};
@@ -152,7 +153,11 @@ pub fn replace(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 
 pub(crate) fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, Error> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(io_at(dir))?;
+    let mut builder = tempfile::Builder::new();
+    if let Some(prefix) = staging::prefix(path) {
+        builder.prefix(prefix).rand_bytes(staging::RANDOM);
+    }
+    let mut file = builder.tempfile_in(dir).map_err(io_at(dir))?;
     file.write_all(bytes).map_err(io_at(file.path()))?;
     file.as_file().sync_all().map_err(io_at(file.path()))?;
     Ok(file)

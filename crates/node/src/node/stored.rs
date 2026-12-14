@@ -155,6 +155,10 @@ pub enum Stored {
         /// Verified seat-transfer endorsements in their detached format.
         transfers: Vec<Vec<u8>>,
     },
+    /// An accepted envelope whose signed bytes and arrival time are in its
+    /// checkpoint row, which the same append wrote: each entry is written
+    /// once (ADR 0089). Journal version 37.
+    SavedEnvelope(MsgId),
 }
 
 impl Stored {
@@ -164,6 +168,53 @@ impl Stored {
             Self::Envelope(signed) | Self::TimedEnvelope { signed, .. } => Some(signed),
             _ => None,
         }
+    }
+
+    /// The signed entry of an envelope record, as [`Stored::envelope`]
+    /// gives it, and that of a [`Stored::SavedEnvelope`] read from its row
+    /// in `rows`.
+    pub fn envelope_in(&self, rows: &dyn crate::SavedRows) -> Option<Signed<Envelope>> {
+        match self {
+            Self::SavedEnvelope(id) => crate::channel::row_key(id)
+                .ok()
+                .and_then(|key| rows.row(&key))
+                .and_then(|value| crate::channel::held_in_row(&value, rows))
+                .map(|(signed, _)| signed),
+            _ => self.envelope().cloned(),
+        }
+    }
+}
+
+/// A row of the driver's checkpoint store: its key and value.
+pub type Row = (Vec<u8>, Vec<u8>);
+
+impl Node {
+    /// For an envelope record of entry `id` of `channel`, the rows the
+    /// driver writes in its place: the entry's row, and the row that holds
+    /// its author's key when this process has not written it. A driver
+    /// that appends them with [`Stored::SavedEnvelope`] writes the entry
+    /// once; it then calls [`Node::rows_written`].
+    pub fn stored_rows(
+        &mut self,
+        record: &Stored,
+        channel: &ChannelId,
+        id: &MsgId,
+    ) -> Option<crate::Result<Vec<Row>>> {
+        let signed = record.envelope()?;
+        let replica = self.channels.get_mut(channel)?;
+        Some(replica.stored_rows(id, signed).map_err(crate::Error::from))
+    }
+
+    /// [`Node::stored_rows`] as journals 37 to 39 wrote them, without the
+    /// entry's arrival index. For journal upgrade fixtures.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn stored_rows_before_arrival(
+        &mut self,
+        record: &Stored,
+        channel: &ChannelId,
+        id: &MsgId,
+    ) -> Option<crate::Result<Vec<Row>>> {
+        crate::channel::order_ids(|| self.stored_rows(record, channel, id))
     }
 }
 
@@ -194,11 +245,14 @@ impl Node {
     /// node held when it was stored must have been added first. Nothing is
     /// sent and nothing is reported as stored again.
     pub fn restore(&mut self, stored: Stored) -> crate::Result<()> {
-        let (outbox, kept) = (self.outbox.len(), self.stored.len());
+        let envelopes = self.stored_envelopes.len();
+        let (outbox, pushes, kept) = (self.outbox.len(), self.pushes.len(), self.stored.len());
         match stored {
-            Stored::Envelope(signed) => self.on_envelope(signed, Arrival::Journal(None)),
+            Stored::Envelope(signed) => {
+                self.on_envelope(signed, Arrival::Written(None));
+            }
             Stored::TimedEnvelope { signed, arrived_ms } => {
-                self.on_envelope(signed, Arrival::Journal(Some(arrived_ms)));
+                self.on_envelope(signed, Arrival::Written(Some(arrived_ms)));
             }
             Stored::Fork(first, second) => self.on_fork(None, first, second),
             Stored::Renewal {
@@ -294,9 +348,33 @@ impl Node {
                 self.migrations
                     .restore_bootstrap_pin(bootstrap, &self.registry)?;
             }
+            Stored::SavedEnvelope(id) => {
+                let missing = || airc_proto::Error::Invalid("a journal record names a missing row");
+                let rows = self.saved_rows.clone().ok_or_else(missing)?;
+                let value = crate::channel::row_key(&id)
+                    .ok()
+                    .and_then(|key| rows.row(&key))
+                    .ok_or_else(missing)?;
+                let (signed, arrived_ms) =
+                    crate::channel::held_in_row(&value, rows.as_ref()).ok_or_else(missing)?;
+                self.on_envelope(signed, Arrival::Saved(arrived_ms, &id));
+                // A row of journal 37 to 39 holds no arrival index: it stays
+                // due, and the next checkpoint writes it with one.
+                if crate::channel::row_is_placed(&value)
+                    && let Some(replica) = self
+                        .channels
+                        .values_mut()
+                        .find(|replica| replica.entry(&id).is_some())
+                    && replica.row_written(&id)
+                {
+                    replica.release_signed(&id);
+                }
+            }
         }
         self.outbox.truncate(outbox);
+        self.pushes.truncate(pushes);
         self.stored.truncate(kept);
+        self.stored_envelopes.truncate(envelopes);
         Ok(())
     }
 

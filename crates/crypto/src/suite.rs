@@ -43,6 +43,9 @@ pub trait Suite: Send + Sync {
     /// Verifies `signature` over `message`.
     fn verify(&self, public: &PublicKey, message: &[u8], signature: &Signature) -> Result<()>;
 
+    /// The length of the longest signature this suite makes.
+    fn signature_len(&self) -> usize;
+
     /// Hashes the concatenation of `parts`. Callers frame the parts.
     fn hash(&self, parts: &[&[u8]]) -> Digest;
 

@@ -101,7 +101,7 @@ fn open_connections(party: &Party, number: usize) {
 
 #[test]
 fn a_watched_subchannel_reply_uses_its_own_cursor_and_its_mention_uses_the_notice() {
-    use airc_api::api::Request;
+    use airc_api::api::{Request, op};
 
     let (mut sender, mut receiver, channel) = pair(("sub-watch-sender", "sub-watch-receiver"));
     let identity = text(&receiver.json(&["identity", "show"]), "identity");
@@ -111,16 +111,18 @@ fn a_watched_subchannel_reply_uses_its_own_cursor_and_its_mention_uses_the_notic
     );
     receiver.json(&["subchannel", "subscribe", &channel, &sub]);
     let send = |body: &str, parent: Option<&str>, mention: bool| -> String {
-        let sent: Value = sender.call(&Request::MessageSend {
+        let sent: Value = sender.call(&Request::MessageSend(op::MessageSend {
             channel: channel.clone(),
             sub: Some(sub.clone()),
             text: body.to_owned(),
             mentions: mention.then(|| identity.clone()).into_iter().collect(),
             reply_to: parent.map(str::to_owned),
             idem: None,
-        });
+        }));
         text(&sent, "id")
     };
+    let author = text(&sender.json(&["identity", "show"]), "identity");
+    let route = json!({"channel":channel,"author":author});
     let root = send("Build topic", None, false);
     receiver.until(&["message", "history", &channel, "--sub", &sub], |page| {
         page["items"][0]["id"] == root
@@ -129,6 +131,7 @@ fn a_watched_subchannel_reply_uses_its_own_cursor_and_its_mention_uses_the_notic
     let listener = listen(&mut mcp);
     let before = snapshot(&mut mcp);
 
+    mcp.call("inbox_arrival", route.clone());
     let reply = send("Build details", Some(&root), false);
     receiver.until(&["message", "thread", &channel, &root], |page| {
         page["replies"][0]["id"] == reply
@@ -143,6 +146,7 @@ fn a_watched_subchannel_reply_uses_its_own_cursor_and_its_mention_uses_the_notic
     let ready = snapshot(&mut mcp);
     let entry = &ready["items"][0];
     assert_eq!(entry["message"], reply);
+    assert_eq!(mcp.call("inbox_arrival", route.clone())["sequence"], 0);
     assert_eq!(entry["sub"], sub);
     assert!(entry.get("origin").is_none());
     assert_eq!(mcp.call("wait", json!({}))["items"], json!([]));
@@ -220,6 +224,22 @@ fn a_watched_subchannel_reply_uses_its_own_cursor_and_its_mention_uses_the_notic
     );
     observe(&mut mcp, Some(listener));
     assert_eq!(snapshot(&mut mcp)["items"], json!([]));
+    mcp.call("inbox_arrival", route.clone());
+    let fresh = send("New watched reply", Some(&root), false);
+    observe(&mut mcp, Some(listener));
+    assert_eq!(
+        mcp.call("inbox_arrival", route.clone())["entry"]["message"],
+        fresh
+    );
+    for watch in [false, true] {
+        mcp.call(
+            "watch",
+            json!({"channel":channel,"message":root,"watch":watch}),
+        );
+        observe(&mut mcp, Some(listener));
+    }
+    assert_eq!(snapshot(&mut mcp)["items"][0]["message"], fresh);
+    assert!(mcp.call("inbox_arrival", route).get("entry").is_none());
     assert_eq!(mcp.close(), 0);
     sender.stop();
     receiver.stop();
@@ -472,6 +492,15 @@ fn helper_revocation_closes_its_inbox_and_refuses_inline_preflight() {
     );
     let mut scoped = start_inline(&party, &["mcp", "--helper", &helper]);
     let id = listen(&mut scoped);
+    let author = text(&party.json(&["identity", "show"]), "identity");
+    let route = json!({"channel":channel, "author":author});
+    let baseline = scoped.call("inbox_arrival", route.clone());
+    assert_eq!(baseline["identity"], helper);
+    assert_eq!(baseline["owner"], author);
+    assert_eq!(
+        scoped.fails("inbox_arrival", json!({"channel":outside, "author":author})),
+        "unknown_channel"
+    );
     primary.call(
         "send",
         json!({"channel": outside, "text": "outside resource", "mentions": [helper]}),
@@ -485,6 +514,10 @@ fn helper_revocation_closes_its_inbox_and_refuses_inline_preflight() {
     let inbox = snapshot(&mut scoped);
     assert_eq!(items(&inbox, "items").len(), 1);
     assert_eq!(inbox["items"][0]["message"], in_scope["id"]);
+    assert_eq!(
+        scoped.call("inbox_arrival", route)["entry"],
+        inbox["items"][0]
+    );
     scoped.call("set_mute", json!({"channel":channel,"active":true}));
     observe(&mut scoped, Some(id));
     let rules_on_disk = || {
@@ -521,6 +554,8 @@ fn helper_revocation_closes_its_inbox_and_refuses_inline_preflight() {
 fn legacy_inbox_subscription_recovers_on_the_same_connection_after_daemon_restart() {
     let (mut sender, mut receiver, channel) =
         pair(("restart-inbox-sender", "restart-inbox-receiver"));
+    let author = text(&sender.json(&["identity", "show"]), "identity");
+    let route = json!({"channel":channel, "author":author});
     let initial = publish(&sender, &receiver, &channel, "held before restart");
     let mut mcp = Mcp::start(&receiver);
     assert_eq!(
@@ -530,6 +565,8 @@ fn legacy_inbox_subscription_recovers_on_the_same_connection_after_daemon_restar
     open_connections(&receiver, 2);
     let before = snapshot(&mut mcp);
     assert_eq!(before["items"][0]["message"], initial);
+    let baseline = mcp.call("inbox_arrival", route.clone());
+    assert_eq!(baseline["sequence"], 0);
 
     receiver.stop();
     // A live stdio session survives while the local daemon is unavailable.
@@ -542,6 +579,9 @@ fn legacy_inbox_subscription_recovers_on_the_same_connection_after_daemon_restar
     assert_eq!(observe(&mut mcp, None)["params"], json!({"uri": URI}));
     let after = snapshot(&mut mcp);
     assert_eq!(after["items"], before["items"]);
+    let fresh = mcp.call("inbox_arrival", route);
+    assert_ne!(fresh["epoch"], baseline["epoch"]);
+    assert_eq!(fresh["sequence"], 0);
     assert_ne!(after["revision"], before["revision"]);
     assert_eq!(mcp.close(), 0);
     sender.stop();
@@ -553,14 +593,16 @@ fn an_arrival_beyond_the_resource_page_updates_the_subscription() {
     let (mut sender, mut receiver, channel) = pair(("full-inbox-sender", "full-inbox-receiver"));
     let identity = text(&receiver.json(&["identity", "show"]), "identity");
     for index in 0..100 {
-        let _: Value = sender.call(&airc_api::api::Request::MessageSend {
-            channel: channel.clone(),
-            sub: None,
-            text: format!("page entry {index}"),
-            mentions: vec![identity.clone()],
-            reply_to: None,
-            idem: None,
-        });
+        let _: Value = sender.call(&airc_api::api::Request::MessageSend(
+            airc_api::api::op::MessageSend {
+                channel: channel.clone(),
+                sub: None,
+                text: format!("page entry {index}"),
+                mentions: vec![identity.clone()],
+                reply_to: None,
+                idem: None,
+            },
+        ));
     }
     receiver.until(&["message", "inbox"], |value| {
         items(value, "items").len() == 100
@@ -569,20 +611,226 @@ fn an_arrival_beyond_the_resource_page_updates_the_subscription() {
     let id = listen(&mut mcp);
     let before = snapshot(&mut mcp);
     assert_eq!(before["more"], false);
+    let author = text(&sender.json(&["identity", "show"]), "identity");
+    let route = json!({"channel":channel, "author":author});
+    assert_eq!(mcp.call("inbox_arrival", route.clone())["sequence"], 0);
 
-    let _: Value = sender.call(&airc_api::api::Request::MessageSend {
-        channel,
-        sub: None,
-        text: "beyond the first page".to_owned(),
-        mentions: vec![identity],
-        reply_to: None,
-        idem: None,
-    });
+    let sent: Value = sender.call(&airc_api::api::Request::MessageSend(
+        airc_api::api::op::MessageSend {
+            channel,
+            sub: None,
+            text: "beyond the first page".to_owned(),
+            mentions: vec![identity],
+            reply_to: None,
+            idem: None,
+        },
+    ));
     observe(&mut mcp, Some(id));
     let after = snapshot(&mut mcp);
     assert_eq!(before["items"], after["items"]);
     assert_eq!(after["more"], true);
+    let arrival = mcp.call("inbox_arrival", route);
+    assert_eq!(arrival["entry"]["message"], sent["id"]);
+    assert_eq!(arrival["revision"], after["revision"]);
     assert_ne!(before["revision"], after["revision"]);
+    assert_eq!(mcp.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
+fn inline_updates_coexist_with_a_tool_wait_and_reconnect_preserves_unread_work() {
+    let (mut sender, mut receiver, channel) = pair(("busy-sender", "busy-receiver"));
+    let mut client = start_inline(&receiver, &["mcp"]);
+    let subscription = listen(&mut client);
+    let initial = snapshot(&mut client);
+    let pending = client.send(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"revision": initial["revision"], "wait_ms": 10_000}}),
+    );
+    assert_eq!(snapshot(&mut client), initial);
+    assert!(!client.aside.iter().any(|frame| frame["id"] == pending));
+
+    let first = publish(&sender, &receiver, &channel, "while waiting");
+    let update = observe(&mut client, Some(subscription));
+    assert_eq!(update["params"]["uri"], URI);
+    assert!(!update.to_string().contains("while waiting"));
+    let answer = client.answer_before(pending, Instant::now() + Duration::from_secs(4));
+    assert_eq!(answer["result"]["structuredContent"]["changed"], true);
+    assert_eq!(snapshot(&mut client)["items"][0]["message"], first);
+    assert_eq!(client.close(), 0);
+    open_connections(&receiver, 1);
+
+    let second = publish(&sender, &receiver, &channel, "while disconnected");
+    let mut fresh = start_inline(&receiver, &["mcp"]);
+    let backlog = snapshot(&mut fresh);
+    assert_eq!(backlog["items"].as_array().unwrap().len(), 2);
+    assert_eq!(backlog["items"][0]["message"], first);
+    assert_eq!(backlog["items"][1]["message"], second);
+    let third = publish(&sender, &receiver, &channel, "before subscribing");
+    quiet(&mut fresh);
+    assert_eq!(snapshot(&mut fresh)["items"][2]["message"], third);
+    assert_eq!(fresh.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
+fn a_due_reminder_survives_reconnect_without_waking_the_addressed_inbox() {
+    let (mut sender, mut receiver, channel) = pair(("reminder-sender", "reminder-receiver"));
+    let message = publish(&sender, &receiver, &channel, "remember me");
+    let mut client = start_inline(&receiver, &["mcp"]);
+    let unread = snapshot(&mut client);
+    client.call(
+        "ack",
+        json!({"channel":channel,"position":unread["items"][0]["position"]}),
+    );
+    let baseline = snapshot(&mut client);
+    assert_eq!(baseline["items"], json!([]));
+    let subscription = listen(&mut client);
+    client.call(
+        "save",
+        json!({"channel":channel,"message":message,"remind_ms":1}),
+    );
+    assert_eq!(
+        client.call("wait", json!({"wait_ms":100}))["reminders"][0]["message"],
+        message
+    );
+    assert_eq!(
+        client.call(
+            "inbox_wait",
+            json!({"revision":baseline["revision"],"wait_ms":40})
+        )["changed"],
+        false
+    );
+    assert_eq!(snapshot(&mut client), baseline);
+    quiet(&mut client);
+    let next = publish(&sender, &receiver, &channel, "new mention");
+    observe(&mut client, Some(subscription));
+    assert_eq!(client.close(), 0);
+    let mut fresh = Mcp::start(&receiver);
+    let inbox = fresh.call("inbox", json!({}));
+    assert_eq!(items(&inbox, "items").len(), 1);
+    assert_eq!(inbox["items"][0]["message"], next);
+    assert_eq!(
+        fresh.call("wait", json!({}))["reminders"][0]["message"],
+        message
+    );
+    fresh.call(
+        "save",
+        json!({"channel":channel,"message":message,"remove":true}),
+    );
+    assert_eq!(fresh.call("inbox", json!({})), inbox);
+    assert_eq!(fresh.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
+fn an_inbox_revision_cannot_transfer_another_helpers_unread_work() {
+    let mut party = Party::new("split-inboxes");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "work"]), "channel");
+    let mut owner = Mcp::start(&party);
+    let mut helper = || {
+        text(
+            &owner.call("create_sub", json!({"channel":channel})),
+            "identity",
+        )
+    };
+    let first = helper();
+    let second = helper();
+    let mut a = start_inline(&party, &["mcp", "--helper", &first]);
+    let mut b = start_inline(&party, &["mcp", "--helper", &second]);
+    assert_eq!(a.call("status", json!({}))["identity"], first);
+    assert_eq!(b.call("status", json!({}))["identity"], second);
+    let initial = snapshot(&mut b);
+    let other = snapshot(&mut a);
+    assert_ne!(initial["revision"], other["revision"]);
+    let listen_a = listen(&mut a);
+    let listen_b = listen(&mut b);
+    let sent = owner.call(
+        "send",
+        json!({"channel":channel,"text":"first only","mentions":[first]}),
+    );
+    observe(&mut a, Some(listen_a));
+    let pending = snapshot(&mut a);
+    assert_eq!(pending["items"][0]["message"], sent["id"]);
+    quiet(&mut b);
+    assert_eq!(
+        b.call(
+            "inbox_wait",
+            json!({"revision":pending["revision"],"wait_ms":100})
+        ),
+        json!({"changed":true,"revision":initial["revision"]})
+    );
+    assert_eq!(snapshot(&mut b), initial);
+    let other = owner.call(
+        "send",
+        json!({"channel":channel,"text":"second only","mentions":[second]}),
+    );
+    observe(&mut b, Some(listen_b));
+    let second_page = snapshot(&mut b);
+    assert_eq!(items(&second_page, "items").len(), 1);
+    assert_eq!(second_page["items"][0]["message"], other["id"]);
+    quiet(&mut a);
+    assert_eq!(a.close(), 0);
+    let mut fresh = Mcp::start_helper(&party, &first);
+    assert_eq!(fresh.call("status", json!({}))["identity"], first);
+    assert_eq!(fresh.call("inbox", json!({})), pending);
+    assert_eq!(fresh.close(), 0);
+    assert_eq!(b.close(), 0);
+    assert_eq!(owner.close(), 0);
+    party.stop();
+}
+
+#[test]
+fn arrival_observation_never_replays_unmuted_or_acknowledged_work() {
+    let (mut sender, mut receiver, channel) = pair(("arrival-writer", "arrival-reader"));
+    let author = text(&sender.json(&["identity", "show"]), "identity");
+    let identity = text(&receiver.json(&["identity", "show"]), "identity");
+    let mut mcp = Mcp::start(&receiver);
+    let sample =
+        |mcp: &mut Mcp| mcp.call("inbox_arrival", json!({"channel":channel,"author":author}));
+    publish(&sender, &receiver, &channel, "existing");
+    let baseline = receiver.json(&["message", "inbox-arrival", &channel, &author]);
+    assert_eq!(baseline, sample(&mut mcp));
+    assert_eq!(baseline["sequence"], 0);
+    assert_eq!(baseline["identity"], identity);
+    assert_eq!(baseline["owner"], identity);
+    assert!(baseline.get("entry").is_none());
+    mcp.fails(
+        "inbox_arrival",
+        json!({"channel":channel,"author":identity}),
+    );
+
+    let first = publish(&sender, &receiver, &channel, "peer-controlled text");
+    let observed = sample(&mut mcp);
+    assert_eq!(observed["sequence"], 1);
+    assert_eq!(observed["entry"]["message"], first);
+    assert!(!observed.to_string().contains("peer-controlled"));
+    assert_eq!(sample(&mut mcp), observed);
+    mcp.call("set_mute", json!({"channel":channel,"active":true}));
+    sender.json(&["message", "send", &channel, "muted", "--mention", &identity]);
+    receiver.sees(&channel, &["existing", "peer-controlled text", "muted"]);
+    mcp.call("set_mute", json!({"channel":channel,"active":false}));
+    assert_eq!(items(&snapshot(&mut mcp), "items").len(), 3);
+    let unmuted = sample(&mut mcp);
+    assert_eq!(unmuted["sequence"], 1);
+    assert!(unmuted.get("entry").is_none());
+
+    publish(&sender, &receiver, &channel, "then ignored");
+    receiver.json(&["ignore", "add", &author]);
+    receiver.json(&["ignore", "remove", &author]);
+    assert!(sample(&mut mcp).get("entry").is_none());
+    let latest = publish(&sender, &receiver, &channel, "fresh");
+    let pending = sample(&mut mcp);
+    assert_eq!(pending["entry"]["message"], latest);
+    mcp.call(
+        "ack",
+        json!({"channel":channel,"position":pending["entry"]["position"]}),
+    );
+    assert!(sample(&mut mcp).get("entry").is_none());
     assert_eq!(mcp.close(), 0);
     sender.stop();
     receiver.stop();

@@ -38,7 +38,7 @@ pub(super) fn button(
             };
             (fill, C::WHITE, fill.lerp_to_gamma(C::WHITE, 0.4))
         }
-        (Version::Simple, _) => return state.paint(p, pal, at),
+        (Version::Simple, _) => return state.paint(p, pal, at, Icon::Send),
     };
     plate(&painter, at, 42., 27., 6., bg);
     v.paint(

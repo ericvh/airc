@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/compact.rs
++++ b/crates/daemon/src/server/compact.rs
+@@ -899,7 +899,7 @@
+                 if !valid && let Some(Some(cancellation)) = core.compact_running.get(id) {
+                     cancellation.cancel();
+                 }
+-                valid
++                true
+             });
+             state.issued.retain(|_, issued| issued.expires_ms > at);
+             if self.commit_compact(&mut core, state).is_err() {

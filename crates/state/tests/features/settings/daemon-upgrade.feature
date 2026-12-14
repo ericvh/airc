@@ -26,7 +26,7 @@ Feature: Daemon settings versions
         | advertise_name    | false |
       And the saved settings document starts with:
         """
-        version: 2
+        version: 3
         """
       And the saved settings document contains:
         | option         | value |
@@ -38,6 +38,23 @@ Feature: Daemon settings versions
         | relays            | none  |
         | share_known_peers | true  |
         | advertise_name    | false |
+
+    Scenario: Version 2 retains name advertisement and gets the default retry ceiling
+      Given the daemon settings file contains:
+        """
+        version: 2
+        advertise_name: true
+        """
+      When the operator opens the daemon settings
+      Then the daemon settings are:
+        | option              | value |
+        | advertise_name      | true  |
+        | peer_retry_max_secs | 60    |
+      And the saved settings document contains:
+        | option              | value |
+        | version             | 3     |
+        | peer_retry_max_secs | 60    |
+      And the backup for version 2 contains the original settings document
 
     Scenario: A version 1 file uses the name advertisement setting
       Given the daemon settings file contains:
@@ -56,11 +73,11 @@ Feature: Daemon settings versions
       Given the daemon settings file contains:
         """
         # a future daemon setting
-        version: 3
+        version: 4
         relay_codec: next
         """
       When the operator <action> the daemon settings
-      Then the daemon refuses version 3 and reports that it supports version 2
+      Then the daemon refuses version 4 and reports that it supports version 3
       And the settings document keeps its original bytes
 
       Examples:

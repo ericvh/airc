@@ -1,5 +1,6 @@
 use super::*;
 use airc_node::{HistoryExport, HistoryImport};
+use airc_proto::migration::HistoryArchivePart;
 use common::served_source::{ServedSource, new_key_device, served_source};
 
 /// Returns all chat entries in read order with their exact IDs and text.
@@ -22,6 +23,10 @@ pub(super) struct HistoryExample {
     source: ServedSource,
     device: Node,
     key: PublicKey,
+    deliveries: Vec<MsgId>,
+    journal: Vec<Stored>,
+    saved: crate::checkpoints::Saved,
+    successor_ids: BTreeSet<MsgId>,
     archive: Option<HistoryExport>,
     imported: Option<HistoryImport>,
     time: u64,
@@ -77,6 +82,10 @@ fn recovered_device(s: &mut Scenario, pinned: String) {
                 source,
                 device,
                 key,
+                deliveries: Vec::new(),
+                journal: Vec::new(),
+                saved: Default::default(),
+                successor_ids: BTreeSet::new(),
                 archive: None,
                 imported: None,
                 time: 4,
@@ -141,6 +150,138 @@ fn deliver_history(s: &mut Scenario) {
         .deliver_history(&h.source.observer_key, &h.source.source, &h.key, h.time)
         .unwrap();
     assert!(!delivered.is_empty(), "the observer delivered no keys");
+    h.deliveries = delivered;
+}
+
+#[when(
+    regex = r"^the recovered device records the source deletion (before|after) the delivery arrives$"
+)]
+fn delete_source(s: &mut Scenario, order: String) {
+    let h = s.recovery.as_mut().unwrap();
+    assert!(!h.deliveries.is_empty());
+    for id in &h.deliveries {
+        assert_eq!(h.device.channel_holding(id).is_some(), order == "after");
+    }
+    record_source_deletion(s);
+}
+
+#[when("the recovered device records the source deletion")]
+fn record_source_deletion(s: &mut Scenario) {
+    let h = s.recovery.as_mut().unwrap();
+    let source = &h.source.source;
+    let proof = h.source.deletion_proof();
+    let receipt = h.device.prepare_lifecycle_receipt(source, &proof).unwrap();
+    receipt.authority.unwrap();
+    let record = receipt.record.unwrap();
+    h.journal.extend(h.device.take_stored());
+    h.journal.push(record.clone());
+    h.device.restore(record).unwrap();
+    assert_eq!(h.device.lifecycle_proof(source), Some(proof.as_slice()));
+}
+
+#[then(
+    regex = r#"^the recovered device refuses history requests for "([^"]+)" in the deleted source$"#
+)]
+fn deleted_source_history(s: &mut Scenario, message: String) {
+    let h = s.recovery.as_mut().unwrap();
+    let id = h.source_message_id(&message);
+    let source = &h.source.source;
+    assert_eq!(
+        h.device.missing_history(&h.key, source),
+        Err(Error::DeletedChannel)
+    );
+    lifecycle::assert_deleted_history(
+        &mut h.device,
+        &h.key,
+        source,
+        &id,
+        h.source.holder.peer_id(),
+        h.time,
+    );
+    assert_eq!(
+        h.device.deliver_history(&h.key, source, &h.key, h.time),
+        Err(Error::DeletedChannel)
+    );
+}
+
+#[then("the recovered device holds the signed delivery in the successor")]
+fn retained_delivery(s: &mut Scenario) {
+    let h = s.recovery.as_mut().unwrap();
+    let succession = h.device.succession(&h.source.source).unwrap();
+    let successor = &succession.successor;
+    assert!(!h.deliveries.is_empty());
+    for id in &h.deliveries {
+        let sent = h.source.holder.export(successor, id).unwrap();
+        assert_eq!(h.device.export(successor, id), Some(sent));
+        let item = h
+            .device
+            .history_entry(&h.key, successor, id, h.time)
+            .unwrap()
+            .expect("the successor seat can read the delivery");
+        let Body::HistoryKeys {
+            source,
+            cutover,
+            wrap,
+        } = item.body
+        else {
+            panic!("expected a history key delivery");
+        };
+        assert_eq!(source, h.source.source);
+        assert_eq!(cutover, succession.migration);
+        assert!(wrap.recipient.is(&h.key));
+    }
+}
+
+#[when("the recovered device purges the source")]
+fn purge_source(s: &mut Scenario) {
+    let h = s.recovery.as_mut().unwrap();
+    let source = &h.source.source;
+    let proof = h.device.lifecycle_proof(source).unwrap().to_vec();
+    assert!(h.device.has_retired_history());
+    let successor = h.device.succession(source).unwrap().successor;
+    h.successor_ids = h.device.valid_ids(&successor).unwrap();
+    assert_eq!(h.successor_ids.len(), h.device.held(&successor));
+    let rows = h.saved.write(&mut h.device);
+    assert!(rows > h.successor_ids.len(), "expected retired source rows");
+    assert!(h.saved.checkpoint() == h.device.checkpoint().unwrap());
+    h.device.purge_retired_history();
+    h.saved.write(&mut h.device);
+    assert_eq!(h.device.lifecycle_proof(source), Some(proof.as_slice()));
+}
+
+#[then("the incremental checkpoint keeps only successor entries")]
+fn successor_checkpoint(s: &mut Scenario) {
+    let h = s.recovery.as_ref().unwrap();
+    let checkpoint = h.saved.checkpoint();
+    assert_eq!(
+        checkpoint
+            .rows
+            .keys()
+            .filter(|key| airc_node::Checkpoint::is_entry_row(key))
+            .count(),
+        h.successor_ids.len()
+    );
+    assert!(
+        checkpoint == h.device.checkpoint().unwrap(),
+        "incremental purge differs from a full checkpoint"
+    );
+}
+
+#[when("the recovered device restarts from the incremental checkpoint")]
+fn restart_after_purge(s: &mut Scenario) {
+    let h = s.recovery.as_mut().unwrap();
+    let source = &h.source.source;
+    let proof = h.device.lifecycle_proof(source).unwrap();
+    let checkpoint = h.saved.checkpoint();
+    let (mut restarted, key) = recovered_key_device(&h.source);
+    assert_eq!(key, h.key);
+    restarted.restore_checkpoint(&checkpoint).unwrap();
+    restarted.restored();
+    assert!(!restarted.has_retired_history());
+    assert_eq!(restarted.lifecycle_proof(source), Some(proof));
+    let successor = restarted.succession(source).unwrap().successor;
+    assert_eq!(restarted.valid_ids(&successor).unwrap(), h.successor_ids);
+    h.device = restarted;
 }
 
 #[when(regex = r"^the observer creates a (multipart )?history archive for the recovered key$")]
@@ -193,7 +334,7 @@ fn import_parts(s: &mut Scenario, selection: String) {
     regex = r"^the archive import (is incomplete and adds entries|is incomplete and adds no entries|is complete)$"
 )]
 fn archive_import_result(s: &mut Scenario, expected: String) {
-    let h = s.recovery.as_ref().unwrap();
+    let h = s.recovery.as_mut().unwrap();
     let imported = h
         .imported
         .as_ref()
@@ -201,10 +342,42 @@ fn archive_import_result(s: &mut Scenario, expected: String) {
     let complete = expected == "is complete";
     assert_eq!(imported.missing_parts.is_empty(), complete, "{imported:?}");
     if !complete {
+        let first = HistoryArchivePart::from_bytes(
+            &h.archive.as_ref().unwrap().parts[0],
+            &h.source.f.registry,
+        )
+        .unwrap();
+        let records = h.device.take_stored();
+        let added = expected == "is incomplete and adds entries";
+        assert!(!first.envelopes().is_empty());
         assert_eq!(
-            imported.stored > 0,
-            expected == "is incomplete and adds entries",
-            "{imported:?}"
+            imported.stored,
+            if added { first.envelopes().len() } else { 0 }
+        );
+        for envelope in first.envelopes() {
+            assert_eq!(
+                records.iter().any(|r| r.envelope() == Some(envelope)),
+                added,
+                "first part in new journal records"
+            );
+        }
+        h.journal.extend(records);
+    }
+}
+
+#[then("the recovered device refuses the manifest and all archive parts for the deleted source")]
+fn refused_archive(s: &mut Scenario) {
+    let h = s.recovery.as_mut().unwrap();
+    let archive = h.archive.as_ref().unwrap();
+    assert_eq!(
+        h.device.history_import(&archive.archive),
+        Err(Error::DeletedChannel)
+    );
+    for (index, part) in archive.parts.iter().enumerate() {
+        assert_eq!(
+            h.device.history_import_part(part),
+            Err(Error::DeletedChannel),
+            "archive part {index}"
         );
     }
 }
@@ -214,10 +387,14 @@ fn restart_recovered_device(s: &mut Scenario) {
     let h = s.recovery.as_mut().unwrap();
     let (mut restarted, key) = recovered_key_device(&h.source);
     assert_eq!(key, h.key);
-    for record in h.device.take_stored() {
-        restarted.restore(record).unwrap();
-    }
+    h.journal.extend(h.device.take_stored());
+    restarted.restore_journal(None, h.journal.clone()).unwrap();
     restarted.restored();
+    let source = &h.source.source;
+    assert_eq!(
+        restarted.lifecycle_proof(source),
+        h.device.lifecycle_proof(source)
+    );
     h.device = restarted;
     h.imported = None;
 }

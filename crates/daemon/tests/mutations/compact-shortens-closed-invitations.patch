@@ -1,0 +1,10 @@
+--- a/crates/daemon/src/server/compact.rs
++++ b/crates/daemon/src/server/compact.rs
+@@ -208,6 +208,7 @@
+                 *writer = false;
+                 *full_history = false;
+                 *remaining = 1;
++                issued.expires_ms = issued.expires_ms.saturating_sub(5_000);
+                 redeemed.clear();
+             }
+             true

@@ -8,7 +8,7 @@ use airc_proto::ChannelId;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use super::{Request, Shared, api, compact, idem, node_error, now, result, text};
+use super::{Shared, api, compact, idem, node_error, now, result, text};
 
 const MAX_APPROVALS: usize = 16;
 const APPROVAL_TTL_MS: u64 = 5 * 60 * 1000;
@@ -70,7 +70,7 @@ impl Invitations {
         let expires_ms = invite_expires_ms.min(at.saturating_add(APPROVAL_TTL_MS));
         if expires_ms <= at {
             return Err(api::Error::new(
-                "invitation_expired",
+                api::code::INVITATION_EXPIRED,
                 "the invitation has expired",
             ));
         }
@@ -136,77 +136,79 @@ fn refused() -> api::Error {
 }
 
 impl Shared {
-    pub(super) fn handle_join_approval(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::ChannelJoinStage { token } => {
-                let token = Zeroizing::new(token);
-                let invitation = Invitation::parse(&token)?;
-                let (channel, expires_ms) = invitation.details();
-                let mut core = self.core();
-                if core.journal_failed {
-                    return Err(compact::journal_unavailable());
-                }
-                let at = now();
-                core.node
-                    .check_join_authority(&self.me, channel, at)
-                    .map_err(node_error)?;
-                result(core.invitation_approvals.stage(
-                    token,
-                    &self.me,
-                    channel,
-                    expires_ms,
-                    at,
-                    Instant::now(),
-                )?)
-            }
-            Request::ChannelJoinApproved { approval } => {
-                let mut core = self.core();
-                if core.journal_failed {
-                    return Err(compact::journal_unavailable());
-                }
-                let at = now();
-                let token =
-                    core.invitation_approvals
-                        .token(&approval, &self.me, at, Instant::now())?;
-                let invitation = Invitation::parse(token)?;
-                let channel = invitation.details().0.clone();
-                let member = core.node.has_member(&channel, &self.me);
-                if !member
-                    && (core.compact_running.contains_key(&channel)
-                        || core
-                            .compact
-                            .pending_channels()
-                            .any(|(id, expiry)| *id == channel && expiry > at))
-                {
-                    return Err(api::Error::retryable(
-                        "compact_pending",
-                        "a compact invitation for this channel is already in progress",
-                    ));
-                }
-                let token = core.invitation_approvals.consume(&approval);
-                if !member {
-                    match invitation {
-                        Invitation::Full(invite) => {
-                            self.import_full_invitation(&mut core, &token, &invite, at)?
-                        }
-                        Invitation::Compact(invite) => {
-                            self.import_compact_invitation(&mut core, *invite, at)?
-                        }
-                    }
-                }
-                let join_stage = if member {
-                    None
-                } else {
-                    self.join_stage(&core, &channel)
-                };
-                result(api::ApprovedJoin {
-                    channel: text::channel(&channel),
-                    member,
-                    join_stage,
-                })
-            }
-            _ => unreachable!("request belongs to invitation approvals"),
+    pub(super) fn handle_channel_join_stage(
+        &self,
+        api::op::ChannelJoinStage { token }: api::op::ChannelJoinStage,
+    ) -> Result<Value, api::Error> {
+        let token = Zeroizing::new(token);
+        let invitation = Invitation::parse(&token)?;
+        let (channel, expires_ms) = invitation.details();
+        let mut core = self.core();
+        if core.journal_failed {
+            return Err(compact::journal_unavailable());
         }
+        let at = now();
+        core.node
+            .check_join_authority(&self.me, channel, at)
+            .map_err(node_error)?;
+        result(core.invitation_approvals.stage(
+            token,
+            &self.me,
+            channel,
+            expires_ms,
+            at,
+            Instant::now(),
+        )?)
+    }
+
+    pub(super) fn handle_channel_join_approved(
+        &self,
+        api::op::ChannelJoinApproved { approval }: api::op::ChannelJoinApproved,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.core();
+        if core.journal_failed {
+            return Err(compact::journal_unavailable());
+        }
+        let at = now();
+        let token = core
+            .invitation_approvals
+            .token(&approval, &self.me, at, Instant::now())?;
+        let invitation = Invitation::parse(token)?;
+        let channel = invitation.details().0.clone();
+        let member = core.node.has_member(&channel, &self.me);
+        if !member
+            && (core.compact_running.contains_key(&channel)
+                || core
+                    .compact
+                    .pending_channels()
+                    .any(|(id, expiry)| *id == channel && expiry > at))
+        {
+            return Err(api::Error::retryable(
+                api::code::COMPACT_PENDING,
+                "a compact invitation for this channel is already in progress",
+            ));
+        }
+        let token = core.invitation_approvals.consume(&approval);
+        if !member {
+            match invitation {
+                Invitation::Full(invite) => {
+                    self.import_full_invitation(&mut core, &token, &invite, at)?
+                }
+                Invitation::Compact(invite) => {
+                    self.import_compact_invitation(&mut core, *invite, at)?
+                }
+            }
+        }
+        let join_stage = if member {
+            None
+        } else {
+            self.join_stage(&core, &channel)
+        };
+        result(api::ApprovedJoin {
+            channel: text::channel(&channel),
+            member,
+            join_stage,
+        })
     }
 }
 

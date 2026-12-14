@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use airc_api::{
-    api::{Channel, Request, Status},
+    api::{Channel, Request, Status, op},
     client,
 };
 use airc_daemon::{Options, run, state::Keys};
@@ -18,6 +18,15 @@ use tokio::{sync::oneshot, task::JoinHandle, time};
 
 /// Longest time a daemon takes to accept requests.
 const STARTUP: Duration = Duration::from_secs(60);
+
+/// The current compact capabilities in the daemon's private journal.
+pub(super) fn compact_state(paths: &Paths) -> Option<Vec<u8>> {
+    airc_store::read_private(&paths.journal(), b"compact-capabilities/v1").unwrap()
+}
+
+pub(super) fn compact_has_bytes(paths: &Paths, bytes: &[u8]) -> bool {
+    compact_state(paths).is_some_and(|state| state.windows(bytes.len()).any(|part| part == bytes))
+}
 
 /// A daemon task. Dropping it aborts the task.
 #[derive(Debug)]
@@ -140,14 +149,14 @@ impl Daemon {
     /// Creates a group with the daemon's default channel settings.
     pub async fn create_group(&self, name: &str) -> Channel {
         let channel: Channel = self
-            .request(Request::ChannelCreate {
+            .request(Request::ChannelCreate(op::ChannelCreate {
                 name: name.into(),
                 observers: Vec::new(),
                 max_hops: None,
                 sub_ttl_ms: None,
                 max_subs: None,
                 idem: None,
-            })
+            }))
             .await;
         assert!(channel.member);
         channel
@@ -175,6 +184,7 @@ impl Drop for Daemon {
 pub fn options(paths: &Paths) -> Options {
     Options {
         paths: paths.clone(),
+        local_registry: Some(paths.dir.join(airc_api::discovery::DIRECTORY)),
         relays: Relays::Disabled,
         direct: true,
         require_hybrid: false,
@@ -185,6 +195,7 @@ pub fn options(paths: &Paths) -> Options {
         passphrase: None,
         loopback: true,
         advertise_name: false,
+        peer_retry_max_secs: 60,
         restored: false,
         program_check: None,
     }

@@ -33,7 +33,7 @@ pub(crate) use connections::Choices;
 
 use command::tool;
 pub(crate) use command::{answer, install_at_launch, update_command};
-use inventory::Inventory;
+pub(crate) use inventory::Inventory;
 use job::{Failure, Job, Keys, Outcome, Service, Suite};
 use network::{Network, Overrides};
 
@@ -186,7 +186,7 @@ impl DaemonPane {
             mailboxes: Inventory::default(),
             remote: remote.cloned(),
             sheet: None,
-            discovery: connections::Discovery::new(ctx),
+            discovery: connections::Discovery::default(),
             service: None,
             overrides: Overrides::default(),
             network: saved.clone(),
@@ -247,6 +247,28 @@ impl DaemonPane {
     /// Whether a sheet lies over the window.
     pub(crate) fn sheet_open(&self) -> bool {
         self.sheet.is_some()
+    }
+
+    /// The location of the active connection, independent of saved shortcuts.
+    pub(crate) fn location(&self) -> &'static str {
+        if self.remote.is_some() {
+            crate::daemon_label::SSH
+        } else {
+            crate::daemon_label::THIS_COMPUTER
+        }
+    }
+
+    /// Pair a packet endpoint with the same attributed name as the Peers pane.
+    pub(crate) fn peer_label(&self, id: &str) -> Option<String> {
+        self.peers
+            .result()?
+            .as_ref()
+            .ok()?
+            .iter()
+            .find(|p| p.peer == id)?
+            .name
+            .as_ref()
+            .map(peers::name_label)
     }
 
     /// Whether the network settings of the attached local daemon send the

@@ -10,7 +10,10 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use airc_api::{api::Request, client, text};
+use airc_api::{
+    api::{Request, op},
+    client, text,
+};
 use airc_net::{PeerAddr, PeerId};
 use airc_state::Paths;
 use common::{Daemon, directory};
@@ -422,4 +425,64 @@ async fn benchmark_busy_ingress() {
         (cpu_seconds() - before) * 100.0 / started.elapsed().as_secs_f64()
     );
     drop(flood);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "release benchmark of two idle loopback daemons without chat traffic"]
+async fn benchmark_idle() {
+    use airc_api::api::{DaemonActivity, DaemonEventKind};
+
+    let seconds = count("AIRC_BENCH_IDLE_SECONDS", 24) as u64;
+    let root = directory("airc-idle-");
+    let hub = Daemon::create(&Paths::at(root.path().join("hub")), false).await;
+    let member = Daemon::create(&Paths::at(root.path().join("member")), false).await;
+    let channel = hub.create_group("idle").await.channel;
+    member.join_writer(&hub, &channel).await;
+    let addr = member.status().await.addr;
+    hub.call(json!({ "op": "peer_add", "addr": addr })).await;
+    time::timeout(DEADLINE, async {
+        loop {
+            let list = member.call(json!({"op":"channel_list"})).await;
+            if list["channels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["channel"] == channel && c["member"] == true)
+            {
+                break;
+            }
+            time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("admission");
+    time::sleep(Duration::from_secs(14)).await;
+    assert_eq!(hub.status().await.connected, 1);
+    let start: DaemonActivity = hub
+        .request(Request::DaemonActivity(op::DaemonActivity { after: None }))
+        .await;
+    println!("idle_start pid={} seconds={seconds}", std::process::id());
+    time::sleep(Duration::from_secs(seconds)).await;
+    println!("idle_end");
+    let end: DaemonActivity = hub
+        .request(Request::DaemonActivity(op::DaemonActivity {
+            after: Some(start.latest),
+        }))
+        .await;
+    assert_eq!(start.run, end.run);
+    assert_eq!(end.latest - start.latest, end.events.len() as u64);
+    assert_eq!(hub.status().await.connected, 1);
+    let syncs = end
+        .events
+        .iter()
+        .filter(|event| {
+            matches!(&event.event,
+                DaemonEventKind::Sending(packet) if packet.frame == "sync"
+            )
+        })
+        .count();
+    println!(
+        "daemons=2 seconds={seconds} hub_events={} hub_sync_sends={syncs}",
+        end.events.len()
+    );
 }

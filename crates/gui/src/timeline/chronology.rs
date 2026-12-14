@@ -24,9 +24,8 @@ pub(super) struct Chronology {
     pub new: bool,
 }
 
-/// Whether a message has a row. A card has one when it is its author's
-/// first in the channel, shown as the author joining, or changes their
-/// display name. A card that keeps the name updates the profile in place.
+/// Show the first readable display name and subsequent name changes.
+/// A card that keeps the name updates the profile in place.
 pub(crate) fn has_row(item: &Message) -> bool {
     item.kind != MessageKind::Card || item.first_card || item.renamed_from.is_some()
 }
@@ -86,7 +85,7 @@ pub(super) fn chronology(
         let divider = if previous.is_none_or(|(_, prior_day)| prior_day != day) {
             Some(day.map_or_else(
                 || "Date unavailable".into(),
-                |day| day.strftime("%A, %B %-d, %Y").to_string(),
+                |day| day.strftime(crate::time::DAY).to_string(),
             ))
         } else {
             None
@@ -97,7 +96,7 @@ pub(super) fn chronology(
                 day.is_some()
                     && day == prior_day
                     && item.author == prior.author
-                    && item.owner == prior.owner
+                    && item.owner_key() == prior.owner_key()
                     && item.author_kind == prior.author_kind
                     && item
                         .timestamp_ms

@@ -47,7 +47,8 @@ start() {
     name=$1
     shift
     "$AIRC" --state-dir "$work/$name" --quiet init
-    "$AIRC" --state-dir "$work/$name" daemon run "$@" >"$work/$name.log" 2>&1 &
+    HOME="$work" XDG_STATE_HOME="$work" APPDATA="$work" \
+        "$AIRC" --state-dir "$work/$name" daemon run "$@" >"$work/$name.log" 2>&1 &
     pid=$!
     pids="$pids $pid"
     tries=0
@@ -87,7 +88,7 @@ import json, sys
 page = json.load(sys.stdin)["result"]
 print(page["next"])
 for item in page["items"]:
-    if (item["kind"] == "chat" and item["text"] == sys.argv[1]
+    if (item.get("kind", "chat") == "chat" and item["text"] == sys.argv[1]
             and (not sys.argv[2] or item.get("refers_to") == sys.argv[2])):
         print(item["id"])
         break

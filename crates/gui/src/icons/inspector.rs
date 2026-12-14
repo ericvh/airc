@@ -190,6 +190,46 @@ fn glyph_inspector() {
     );
 }
 
+#[test]
+fn a_tooltip_follows_the_control_where_the_pointer_stops() {
+    let ctx = Context::default();
+    let frame = |time, pointer: Option<Pos2>| {
+        let mut output = ctx.run_ui(
+            RawInput {
+                time: Some(time),
+                events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+                ..Default::default()
+            },
+            |ui| {
+                for (icon, label, x) in [(Icon::Reply, "Reply", 120.), (Icon::More, "More", 150.)] {
+                    icon.control(
+                        ui,
+                        Rect::from_center_size(pos2(x, 150.), vec2(28., 25.)),
+                        super::Control {
+                            id: Id::unique(label),
+                            label,
+                            visible: true,
+                            selected: false,
+                        },
+                    );
+                }
+            },
+        );
+        output.textures_delta.clear();
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+    };
+    frame(0., None);
+    assert_eq!(frame(0.1, Some(pos2(120., 150.))), None);
+    assert_eq!(frame(0.2, Some(pos2(150., 150.))), None);
+    frame(0.9, None);
+    assert_eq!(frame(1., None).as_deref(), Some("More"));
+    frame(1.1, Some(pos2(500., 500.)));
+    assert_eq!(frame(1.5, None), None);
+}
+
 /// The ordinary paint path must include both the accent fill and the outline.
 #[test]
 fn default_icon_uses_both_tones() {
@@ -438,6 +478,7 @@ fn in_context(ui: &mut Ui, context: Rect) {
     place(ui, main, Layout::top_down(Align::Min), |ui| {
         ConversationHeader {
             title: "general",
+            history: false,
             icon: Icon::Channel,
             details_open: Some(true),
             online: true,
@@ -543,7 +584,9 @@ fn in_context(ui: &mut Ui, context: Rect) {
     place(ui, bottom, Layout::left_to_right(Align::Center), |ui| {
         compose::attach_button(ui, id, true);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
             compose::send_button(ui, id, true);
+            compose::task_button(ui, id, true);
         });
     });
 }

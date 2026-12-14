@@ -457,7 +457,7 @@ fn a_notice_waits_until_its_direct_channel_can_be_written() {
     assert!(upgraded.holds_clear_notices());
     assert_eq!(upgraded.pending_notices(), world.node(a).pending_notices());
     let sealed = upgraded.checkpoint().unwrap();
-    assert_eq!(sealed.state.first(), Some(&16));
+    assert_eq!(sealed.state.first(), Some(&airc_node::Checkpoint::VERSION));
     upgraded.checkpoint_written();
     assert!(!upgraded.holds_clear_notices());
     // Another identity's node cannot open the sealed notice.
@@ -520,16 +520,8 @@ pub(super) fn add_mailbox(
     admin: &PublicKey,
     channel: &ChannelId,
 ) -> PeerId {
-    let m = PeerId(b"mailbox".to_vec());
-    world.nodes.insert(
-        m.clone(),
-        Node::new_mailbox(
-            world.registry.clone(),
-            m.clone(),
-            TransportKind::InMemory,
-            Box::new(SeededEntropy::new(b"mailbox")),
-        ),
-    );
+    let (m, node) = mailbox::mailbox_with_registry("mailbox", world.registry.clone());
+    world.nodes.insert(m.clone(), node);
     world.node(&m).join(channel);
     let key = world.fresh();
     world

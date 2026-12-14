@@ -69,8 +69,7 @@ pub(super) fn prepare_core(
         }
     }
     saved.current().track_channels(&mut node);
-    node.restore_journal(contents.checkpoint.as_ref(), contents.records)?;
-    node.restored();
+    contents.restore(&mut node)?;
     crate::history_files::restore(paths, &mut node);
     held.retain(|identity, helper| {
         if let Some((generation, end)) = helper.effective_admission(&mut node, identity)
@@ -112,6 +111,7 @@ pub(super) fn prepare_core(
     }
 
     let marker = state::signing::check(paths, &mut node, state::signing::Scope::Full, now())?;
+    let mut web = super::web::State::load(&journal, paths)?;
     let mut compact = super::compact::State::load(&journal, paths)?;
     let mut join_observations = super::join::State::load(&journal, paths)?;
     if join_observations.seed(&saved, &compact, now()) {
@@ -119,6 +119,9 @@ pub(super) fn prepare_core(
     }
     let stored = node.take_stored();
     if restored || marker.restored {
+        close_restored_introductions(&mut journal, &mut node, &me)?;
+        web.invalidate_all();
+        web.store(&mut journal, &[])?;
         compact.after_restore();
         compact.store(&mut journal, &stored, None)?;
     } else {
@@ -139,9 +142,14 @@ pub(super) fn prepare_core(
             owner_pins,
             profile,
             token_name: None,
+            owner_changes: Default::default(),
+            arrivals: Default::default(),
             journal,
             lifecycle_uploads: Default::default(),
             join_observations,
+            introductions: Default::default(),
+            suggestion: None,
+            web,
             compact,
             contact_references: Default::default(),
             invitation_approvals: Default::default(),
@@ -156,6 +164,33 @@ pub(super) fn prepare_core(
             history_cleanup_retry: None,
         },
     ))
+}
+
+// Run before recording the new restore marker. A retry can safely close
+// rows again after an interruption. No restored approval can sign a release.
+fn close_restored_introductions(
+    journal: &mut Journal,
+    node: &mut Node,
+    actor: &PublicKey,
+) -> Result<(), Error> {
+    use airc_node::introduction::{Action, IntroductionRecord, Response};
+    let mut after = None;
+    loop {
+        let reader = node.introduction_reader(actor)?;
+        let page = journal.introduction_page(&reader, after.as_ref())??;
+        for row in page.records {
+            match row {
+                IntroductionRecord::Coordinator(saved) => {
+                    journal.resume_introduction(node, &saved, Action::Restore, now())??;
+                }
+                IntroductionRecord::Recipient(handle) => {
+                    journal.respond_to_introduction(node, &handle, Response::Restore, now())??;
+                }
+            }
+        }
+        let Some(next) = page.next else { return Ok(()) };
+        after = Some(next);
+    }
 }
 
 /// Restores the thread choices saved by identity, channel, and thread.

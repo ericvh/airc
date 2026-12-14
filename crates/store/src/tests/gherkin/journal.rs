@@ -44,6 +44,76 @@ fn append(s: &mut Journal, list: String) {
     s.log().append(records.iter().map(Vec::as_slice)).unwrap();
 }
 
+#[when(
+    regex = r#"^the caller writes "([^"]+)" expecting (?:no private state|private state "([^"]+)")$"#
+)]
+fn replace_private(s: &mut Journal, value: String, prior: String) {
+    let old = (!prior.is_empty()).then_some(prior.as_bytes());
+    let changed = s
+        .log()
+        .compare_exchange_private(b"private", old, value.as_bytes())
+        .unwrap();
+    s.outcome = Some(Outcome::Replaced(changed));
+}
+
+#[when("the caller saves private keys of different widths out of order")]
+fn page_keys(s: &mut Journal) {
+    let keys: &[&[u8]] = &[&[255, 0], &[0], &[1, 0], &[0, 0], &[1, 0, 0]];
+    s.log()
+        .append_with_private([], keys.iter().map(|key| Change::Put(key, b"value")))
+        .unwrap();
+}
+
+#[then("two private keys fit the first page and one remains on the next")]
+fn key_pages(s: &mut Journal) {
+    let log = s.log();
+    assert!(log.private_page::<2>(None, 0, 5).unwrap().is_empty());
+    let first = log.private_page::<2>(None, 2, 5).unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].key, [0, 0]);
+    assert_eq!(first[1].key, [1, 0]);
+    assert_eq!(first[1].value.as_deref(), Some(&b"value"[..]));
+    let next = log.private_page(Some(&first[1].key), 2, 4).unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].key, [255, 0]);
+    assert!(next[0].value.is_none());
+    assert!(
+        log.private_page(Some(&next[0].key), 2, 5)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        log.private(&next[0].key).unwrap().as_deref(),
+        Some(&b"value"[..])
+    );
+}
+
+#[when("the caller records a block")]
+fn block(s: &mut Journal) {
+    s.log()
+        .append_with_private([], Some(Change::Put(b"block", b"present")))
+        .unwrap();
+}
+
+#[when(regex = r"^the caller attempts a guarded (insert|update|retry)$")]
+fn guarded(s: &mut Journal, operation: String) {
+    let old = (operation != "insert").then_some(&b"pending"[..]);
+    let new = (operation != "retry").then_some(&b"pending"[..]);
+    let changed = s
+        .log()
+        .commit_private(b"private", old, new, Some(b"block"))
+        .unwrap();
+    s.outcome = Some(Outcome::Replaced(changed));
+}
+
+#[then(regex = r"^the conditional write (succeeds|is stale)$")]
+fn replaced(s: &mut Journal, outcome: String) {
+    let Some(Outcome::Replaced(changed)) = s.outcome else {
+        panic!("no conditional write");
+    };
+    assert_eq!(changed, outcome == "succeeds");
+}
+
 #[given(regex = r#"^the private state holds "([^"]+)"$"#)]
 fn private_state(s: &mut Journal, value: String) {
     s.log()
@@ -153,8 +223,13 @@ fn checkpoint(s: &mut Journal, value: String, table: String, step: &Step) {
         literal => Vec::from(literal.trim_matches('"')),
     };
     assert_eq!(step.table.is_some(), !table.is_empty());
-    let changes = step
-        .table
+    s.log().checkpoint(&value, row_changes(step)).unwrap();
+    s.written = Some(value);
+}
+
+/// The row changes of a step's table, none without a table.
+fn row_changes(step: &Step) -> impl Iterator<Item = Change<'_>> {
+    step.table
         .iter()
         .flat_map(|_| cucumber::arguments::rows(step, ["Change", "Key", "Value"]))
         .map(|[change, key, value]| match change.as_str() {
@@ -164,9 +239,14 @@ fn checkpoint(s: &mut Journal, value: String, table: String, step: &Step) {
                 Change::Delete(key.as_bytes())
             }
             other => panic!("unknown row change {other:?}"),
-        });
-    s.log().checkpoint(&value, changes).unwrap();
-    s.written = Some(value);
+        })
+}
+
+#[when(regex = r#"^the caller appends the record "([^"]+)" with these row changes:$"#)]
+fn append_with_rows(s: &mut Journal, record: String, step: &Step) {
+    s.log()
+        .append_with_rows([record.as_bytes()], row_changes(step), None)
+        .unwrap();
 }
 
 #[given("a row of the log holds a value of several pages")]
@@ -241,6 +321,13 @@ fn damage_checkpoint(s: &mut Journal) {
     assert_eq!(s.log().connection.execute(sql, []).unwrap(), 1);
 }
 
+#[given("the stored checkpoint value of the log has an encoding the store does not know")]
+fn unknown_encoding(s: &mut Journal) {
+    // 0 is the value as given and 1 a zstd frame.
+    let sql = "UPDATE checkpoint SET encoding = 7";
+    assert_eq!(s.log().connection.execute(sql, []).unwrap(), 1);
+}
+
 #[then("the store refuses to open the log because it is damaged")]
 fn damaged(s: &mut Journal) {
     let error = s.error();
@@ -288,6 +375,16 @@ fn compressed(s: &mut Journal) {
         usize::try_from(stored).unwrap() < written,
         "{stored} >= {written}"
     );
+}
+
+#[then("the database stores the checkpoint value as it is")]
+fn stored_as_given(s: &mut Journal) {
+    let written = s.written.as_ref().expect("write a checkpoint first");
+    let stored: Vec<u8> = scalar(
+        &s.log.as_ref().unwrap().connection,
+        "SELECT contents FROM checkpoint",
+    );
+    assert_eq!(&stored, written);
 }
 
 /// The write-ahead log of the database at `path`.
@@ -352,4 +449,26 @@ fn still_readable(s: &mut Journal) {
     assert!(s.log.is_some(), "the log is not open");
     let mode = std::fs::metadata(&s.path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o644, "mode of {}", s.path.display());
+}
+
+#[given("the caller has a row reader of the log")]
+fn row_reader(s: &mut Journal) {
+    s.row_reader = Some(s.log.as_ref().expect("an open log").row_reader().unwrap());
+}
+
+#[when(regex = r#"^the row reader reads the row "([^"]+)"$"#)]
+fn read_row(s: &mut Journal, key: String) {
+    if s.row_reader.is_none() {
+        row_reader(s);
+    }
+    s.row = Some(s.row_reader.as_ref().unwrap().row(key.as_bytes()));
+}
+
+#[then(regex = r#"^the row reader gives (no row|"[^"]*")$"#)]
+fn row_given(s: &mut Journal, expected: String) {
+    let row = s.row.take().expect("a row read").unwrap();
+    let expected = expected
+        .strip_prefix('"')
+        .map(|value| value.trim_end_matches('"').as_bytes().to_vec());
+    assert_eq!(row, expected);
 }

@@ -10,10 +10,11 @@ use airc_crypto::{
 };
 use airc_daemon::state::Journal;
 use airc_node::Node;
-use airc_proto::TransportKind;
+use airc_proto::{Envelope, Signed, TransportKind};
 use airc_state::Paths;
 use serde_json::Value;
 
+use super::journal;
 use crate::common::process::LineProcess;
 use crate::common::*;
 
@@ -87,26 +88,33 @@ impl Mailbox {
 
     /// Whether the mailbox's journal holds `id` now.
     fn holds_now(&self, addr: &str, channel: &str, id: &str) -> bool {
+        self.held_entry(addr, channel, id).is_some()
+    }
+
+    fn held_entry(&self, addr: &str, channel: &str, id: &str) -> Option<Signed<Envelope>> {
+        self.replica(addr)?.export(
+            &parse_channel(channel).unwrap(),
+            &parse_message(id).unwrap(),
+        )
+    }
+
+    fn replica(&self, addr: &str) -> Option<Node> {
         let paths = Paths::at(self.state.path());
-        let channel = parse_channel(channel).unwrap();
-        let id = parse_message(id).unwrap();
         let peer = parse_peer_addr(addr).unwrap().peer;
-        let Ok((_journal, contents)) = Journal::open(&paths) else {
-            return false;
-        };
+        let (_journal, contents) = Journal::open(&paths).ok()?;
         let mut replica = Node::new_mailbox(
             Registry::default(),
             peer,
             TransportKind::Iroh,
             Box::new(OsEntropy),
         );
-        if let Some(state) = contents.checkpoint {
-            replica.restore_checkpoint(&state).unwrap();
+        if let Some(rows) = contents.rows {
+            replica.read_saved_rows(rows);
         }
-        for entry in contents.records {
-            replica.restore(entry).unwrap();
-        }
-        replica.export(&channel, &id).is_some()
+        replica
+            .restore_journal(contents.checkpoint.as_ref(), contents.records)
+            .unwrap();
+        Some(replica)
     }
 
     fn holds(&self, addr: &str, channel: &str, id: &str) {
@@ -120,10 +128,9 @@ impl Mailbox {
     /// Whether the mailbox's database or its write-ahead log contains
     /// `bytes`, read from the files as they are.
     fn stores(&self, bytes: &[u8]) -> bool {
-        let path = self.state.path().join("journal.db");
-        let mut held = std::fs::read(&path).unwrap_or_default();
-        held.extend(std::fs::read(path.with_extension("db-wal")).unwrap_or_default());
-        held.windows(bytes.len()).any(|window| window == bytes)
+        journal::any_file(&Paths::at(self.state.path()), |file| {
+            file.windows(bytes.len()).any(|window| window == bytes)
+        })
     }
 
     /// Waits until [`Mailbox::stores`] answers `expected` for `bytes`.
@@ -512,23 +519,7 @@ fn a_mailbox_discards_the_body_of_a_retracted_message() {
             .any(|item| item["id"] == spam)
     });
     bob.stop();
-    // The ciphertext as Bob's stopped daemon journaled it.
-    let id = parse_message(&spam).unwrap();
-    let (_journal, contents) = Journal::open(&Paths::at(&bob.dir)).unwrap();
-    let ciphertext = contents
-        .records
-        .iter()
-        .filter_map(airc_node::Stored::envelope)
-        .filter_map(|signed| airc_proto::Envelope::open(signed, &Registry::default()).ok())
-        .find(|opened| opened.id == id)
-        .and_then(|opened| {
-            opened
-                .envelope
-                .body
-                .sealed()
-                .map(|sealed| sealed.ciphertext.clone())
-        })
-        .unwrap();
+    let ciphertext = journal::chat_ciphertext(&Paths::at(&bob.dir), &spam);
     mailbox.until_stores(&ciphertext, true);
     alice.json(&["message", "retract", &channel, &spam, "--reason", "spam"]);
     // The mailbox holds no key: it checks the admin's authority from the
@@ -537,6 +528,121 @@ fn a_mailbox_discards_the_body_of_a_retracted_message() {
     mailbox.until_stores(&ciphertext, false);
     mailbox.stop();
     alice.stop();
+}
+
+fn pin_members(admin: &Party, writer: &Party) {
+    for (member, other) in [(admin, writer), (writer, admin)] {
+        let proof = other.json(&["peer", "auth", "show"]);
+        member.json(&[
+            "peer",
+            "pin",
+            &text(&proof, "endpoint"),
+            &text(&proof, "key"),
+        ]);
+    }
+}
+
+fn loopback_address(ready: &Value) -> String {
+    let mut endpoint = parse_peer_addr(&text(ready, "addr")).unwrap();
+    let port = endpoint
+        .direct
+        .iter()
+        .find(|addr| addr.is_ipv4())
+        .unwrap()
+        .port();
+    endpoint.direct = vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))];
+    airc_api::text::peer_addr(&endpoint)
+}
+
+#[test]
+fn sponsored_mailbox_at_its_ceiling_delivers_deletion_after_restart() {
+    let options = ["--no-relay", "--loopback", "--require-peer-auth"];
+    let mut owner = Party::new("delete-owner");
+    let mut writer = Party::new("delete-sponsor");
+    let mut mailbox = Mailbox::new();
+    owner.start_daemon(&options);
+    writer.start_daemon(&options);
+    pin_members(&owner, &writer);
+    let group = text(&owner.json(&["channel", "create", "sponsored"]), "channel");
+    invite_writer(&owner, &writer, &group);
+    let held = text(
+        &owner.json(&["message", "send", &group, "Before deletion"]),
+        "id",
+    );
+    writer.sees(&group, &["Before deletion"]);
+    let sponsor = text(&writer.json(&["daemon", "status"]), "addr");
+    let ready = mailbox.start_with(&[], &sponsor, &[]);
+    let endpoint = text(&ready, "endpoint");
+    let addr = loopback_address(&ready);
+    writer.json(&[
+        "mailbox",
+        "register",
+        &group,
+        &addr,
+        &text(&ready, "peer_auth_key"),
+    ]);
+    mailbox.holds(&addr, &group, &held);
+    owner.until(&["mailbox", "list"], |list| {
+        let registration = &list["registrations"][0];
+        registration["channel"] == group
+            && registration["endpoint"] == endpoint
+            && registration["active"] == true
+            && registration["connected"] == true
+    });
+    writer.stop();
+    mailbox.stop();
+
+    let entry = mailbox.held_entry(&addr, &group, &held).unwrap();
+    let opened = Envelope::open(&entry, &Registry::default()).unwrap();
+    let ciphertext = &opened.envelope.body.sealed().unwrap().ciphertext;
+    assert!(mailbox.stores(ciphertext));
+
+    // The owner must retain the registered route through deletion and purge.
+    let lifecycle = ["channel", "lifecycle", &group];
+    let digest = delete_group_using(
+        &mut owner,
+        &group,
+        &assert_cmd::cargo::cargo_bin("airc"),
+        &options,
+    );
+    owner.until(&lifecycle, |s| s["purge"] == "complete");
+    let full = mailbox.start_with(&[], &sponsor, &["--max-storage", "1"]);
+    assert_eq!(full["endpoint"], endpoint);
+    assert!(mailbox.status()["stalled_since_ms"].is_u64());
+    owner.json(&["peer", "add", &loopback_address(&full)]);
+    let mailbox_peer = serde_json::json!([endpoint]);
+    let received = owner.until(&lifecycle, |s| s["proof_peers"] == mailbox_peer);
+    assert_eq!(received["proof"], digest);
+    assert!(received.get("deletion_claim_peers").is_none());
+    mailbox.until_stores(ciphertext, false);
+    owner.stop();
+    mailbox.stop();
+    let (deleted, pending) =
+        Journal::inspect_history_purge(&Paths::at(mailbox.state.path())).unwrap();
+    assert!(deleted.contains(&parse_channel(&group).unwrap()));
+    assert!(!pending);
+    assert!(!mailbox.stores(ciphertext));
+
+    // Only the restarted mailbox can provide the decision.
+    writer.start_daemon(&options);
+    writer.sees(&group, &["Before deletion"]);
+    assert_eq!(writer.json(&lifecycle)["state"], "open");
+    let sponsor = text(&writer.json(&["daemon", "status"]), "addr");
+    let restarted = mailbox.start_with(&[], &sponsor, &[]);
+    assert_eq!(restarted["endpoint"], endpoint);
+    assert_eq!(restarted["peer_auth_key"], ready["peer_auth_key"]);
+    let applied = writer.until(&lifecycle, |s| {
+        s["purge"] == "complete" && s["proof_peers"] == mailbox_peer
+    });
+    assert!(applied.get("deletion_claim_peers").is_none());
+    assert_eq!(applied["state"], "deleted");
+    assert_eq!(applied["proof"], digest);
+    assert_eq!(
+        writer.error(&["message", "read", &group]),
+        ("deleted_channel".into(), 1)
+    );
+    mailbox.stop();
+    writer.stop();
 }
 
 #[test]
@@ -570,15 +676,7 @@ fn sponsored_mailbox_delivery(relay: Option<&str>) {
 
     let admin_addr = text(&admin.json(&["daemon", "status"]), "addr");
     let writer_addr = text(&writer.json(&["daemon", "status"]), "addr");
-    for (member, other) in [(&admin, &writer), (&writer, &admin)] {
-        let proof = other.json(&["peer", "auth", "show"]);
-        member.json(&[
-            "peer",
-            "pin",
-            &text(&proof, "endpoint"),
-            &text(&proof, "key"),
-        ]);
-    }
+    pin_members(&admin, &writer);
     let channel = text(&admin.json(&["channel", "create", "sponsored"]), "channel");
     let early = text(
         &admin.json(&["message", "send", &channel, "Before the sponsor joined"]),
@@ -595,17 +693,11 @@ fn sponsored_mailbox_delivery(relay: Option<&str>) {
     writer.sees(&channel, &["After the sponsor joined"]);
     let ready = mailbox.start_with(&[], &writer_addr, &transport);
     let key = text(&ready, "peer_auth_key");
-    let mut endpoint = parse_peer_addr(&text(&ready, "addr")).unwrap();
-    if relay.is_none() {
-        let port = endpoint
-            .direct
-            .iter()
-            .find(|addr| addr.is_ipv4())
-            .unwrap()
-            .port();
-        endpoint.direct = vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))];
-    }
-    let addr = airc_api::text::peer_addr(&endpoint);
+    let addr = if relay.is_none() {
+        loopback_address(&ready)
+    } else {
+        text(&ready, "addr")
+    };
     writer.json(&["mailbox", "register", &channel, &addr, &key]);
     mailbox.holds(&addr, &channel, &early);
     mailbox.holds(&addr, &channel, &present);
@@ -789,4 +881,92 @@ fn earlier_daemon_syncs_ordinary_history_and_upgrades_its_journal() {
     mailbox.stop();
     writer.stop();
     admin.stop();
+}
+
+#[test]
+#[ignore = "offline attachment recovery through a restarted keyless mailbox"]
+fn benchmark_offline_attachment() {
+    use airc_api::{
+        api::{DaemonActivity, DaemonEventKind, Request, Written, op},
+        attachment::Attachment,
+    };
+    let mut sender = Party::new("mail-send");
+    let mut reader = Party::new("mail-read");
+    let mut mailbox = Mailbox::new();
+    sender.start();
+    let dial = text(&sender.json(&["daemon", "status"]), "addr");
+    let channel = text(&sender.json(&["channel", "create", "offline"]), "channel");
+    let contact = text(&reader.json(&["identity", "show"]), "contact");
+    sender.json(&["channel", "grant", &channel, &contact, "--history", "full"]);
+    let address = mailbox.start(&channel, &dial);
+    sender.json(&["mailbox", "allow", &channel, &address]);
+    sender.json(&["peer", "add", &address]);
+    let before: DaemonActivity =
+        sender.call(&Request::DaemonActivity(op::DaemonActivity { after: None }));
+    let input: Vec<_> = (0..airc_proto::limits::MAX_BLOB_BYTES)
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let start = Instant::now();
+    let sent: Written = sender.call(
+        &Attachment {
+            channel: channel.clone(),
+            text: "offline".into(),
+            ..Default::default()
+        }
+        .request(&input),
+    );
+    let events: DaemonActivity = sender.call(&Request::DaemonActivity(op::DaemonActivity {
+        after: Some(before.latest),
+    }));
+    let ids: Vec<_> = events
+        .events
+        .iter()
+        .filter_map(|row| match &row.event {
+            DaemonEventKind::Recorded {
+                message: Some(message),
+                channel: Some(group),
+                ..
+            } if group == &channel => parse_message(message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ids.len(),
+        input.len().div_ceil(airc_proto::limits::BLOB_CHUNK_BYTES) + 1
+    );
+    let group = parse_channel(&channel).unwrap();
+    eventually(
+        "mailbox did not retain all pieces",
+        || {
+            mailbox.replica(&address).is_some_and(|node| {
+                ids.iter().all(|id| {
+                    node.export(&group, id).is_some_and(|entry| {
+                        Envelope::open(&entry, &Registry::default())
+                            .unwrap()
+                            .envelope
+                            .has_body()
+                    })
+                })
+            })
+        },
+        String::new,
+    );
+    let stored = start.elapsed();
+    mailbox.stop();
+    sender.stop();
+    let restarted = mailbox.start(&channel, &dial);
+    let catchup = Instant::now();
+    reader.start();
+    reader.json(&["peer", "add", &restarted]);
+    reader.json(&["channel", "join", &channel]);
+    let verified =
+        super::attachment_profile::receive(&reader, &channel, &sent.id, &input, catchup, false);
+    mailbox.stop();
+    assert!(!mailbox.state.path().join("keys.json").exists());
+    println!(
+        "mailbox stored_us={} catchup_us={} storage_bytes={}",
+        stored.as_micros(),
+        verified.as_micros(),
+        mailbox.status()["storage_bytes"]
+    );
 }

@@ -6,50 +6,129 @@ their rationale, and the evidence behind them.
 
 ## Recommended next work
 
-**Release verification comes first.** A failed upgrade or restore can leave
-a user unable to open protected keys or sign. Exercise the Homebrew
-formula and cask upgrades and restore an older copy on another machine.
-Check that `launchd` restarts the installed daemon, the keys open and
-identity and history survive. Verify that signing stays on hold until
-peer evidence or an operator release resolves it.
-[ADR 0032](adr/0032-daemon-follows-installed-program.md#verification) ·
-[ADR 0037](adr/0037-resume-signing-after-restoring-state.md#verification)
+> "So 606 MB of footprint went to exchanging 32 MB that carried 0.65 MB of
+> text. Classic moved 6.0 MB with a 37 MB footprint."
+
+Sync is judged against the text it carries.
+[ADR 0089](adr/0089-carry-text-not-overhead.md) sets the route and its
+baseline: 251 MB of receiver footprint and 31.9 MB on the wire for 0.65 MB
+of hybrid text. Its steps are implemented: returning to 4,000 hybrid
+messages written in batches, the receiver's footprint fell from 199 MB to
+24 MB, its CPU per message from 1,290 to 125 µs, and the bytes on the
+wire from 6,388 to 1,757 per message, 1.45 times classic, with
+[signed runs](adr/0090-signed-runs.md) (ADR 0090). Key updates name their
+recipients (envelope version 22) and messages one request writes are
+signed once (version 23), breaks for mixed channels agreed on 2026-12-13.
+ADR 0089 is closed with step 1's three gates missed: the footprint
+against the live heap (2.19 hybrid, against 1.5), allocations per entry
+(55 KiB, against 30) and journal replay against a checkpoint row (2.9
+times classic, against 2). Their routes are under its
+[Remaining](adr/0089-carry-text-not-overhead.md#remaining): decoding a
+sync batch's entries one at a time, a `Signed` that shares a run's
+signature, and a replay that admits without decrypting, whose hybrid part
+needs a body format without the author's key in the associated data.
+
+[Sync pacing](adr/0086-paced-catch-up.md) (0086) comes first: its steps
+are implemented and the checks before acceptance remain. Beyond 4,096
+entries of one owner in one channel, catch-up is bound by the receiver's
+quota of 32 entries per second, whose values have no recorded basis:
+[ADR 0088](adr/0088-owner-quotas-from-measured-capacity.md) proposes
+deriving them from measured capacity and making them a setting.
+Archive and deletion (0075) proceeds separately. After
+[private references and introductions](#private-references-and-introductions)
+(0078) and [MCP message delivery](#mcp-message-delivery) (0074), the
+coordinated work continues on [test coverage](#test-coverage-and-development-tools)
+with [key recovery](#key-storage-recovery) (0042) verified locally.
+Next are 0053, 0045 and 0054. Keep GitLab admission on the
+feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 29 proposals on `master`. The plan
-also includes accepted ADR 0078 because the DM privacy change is still
-missing. Participant impact determines feature priority. For gaps of
+The [ADR index](adr/README.md) lists 35 proposals. The plan
+also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 
 #### Missing capabilities
 
 | Order | ADR | Impact | Progress | Next milestone |
 |---|---|---|---|---|
-| 1 | [0075 Archive and deletion](adr/0075-owner-channel-archive-and-deletion.md) | **Critical**. Deleted content can remain in managed files. | Signed closure and local purge work across clients. | Invalidate cached originals of forwarded messages, clean SSH client caches and remove abandoned staging files. Show peer acknowledgements separately from local purge. |
-| 2 | [0078 Private DM references](adr/0078-private-references-and-introductions.md) | **Critical**. A DM can disclose a third participant's public identity key. | Accepted, implementation pending. | Send only the name as text when the sender lacks evidence that the recipient knows the participant. Check sends and edits across three daemons before building [introductions](#private-references-and-introductions). |
-| 3 | [0074 MCP message delivery](adr/0074-mcp-message-delivery.md) | **High**. Agents need to complete assigned work with MCP alone. | Inbox, mutes, approved joins and [guides](adr/0073-channel-guides.md) work. | Complete primary and helper workflows in Codex and Claude Code. Verify subscription delivery and idle wake-up separately, including busy and disconnected sessions. |
-| 4 | [0071 GitLab admission](adr/0071-company-gitlab-channel-admission.md) | **Medium**. Teams using GitLab need operator review. Ordinary grants and invitations remain available. | Revised workflow implemented in [PR #6](https://github.com/hugoferreira/airc/pull/6). | Integrate the revision and rehearse it on the destination GitLab instance. The earlier live trial covered a different revision. |
+| 1 | [0075 Archive and deletion](adr/0075-owner-channel-archive-and-deletion.md) | **Critical**. Older copies can retain deleted content. | Clients distinguish proof receipt from signed archive and deletion claims. Neither establishes erasure. A [simulated partition](../crates/node/tests/features/sim/lifecycle/partition.feature) verified that a member and mailbox resolve competing archives and prefer deletion with the owner offline. A [former member](../crates/node/tests/features/sim/lifecycle/exchange.feature) at a new simulated endpoint received deletion from a restarted reader with the owner offline. With [key delivery before or after deletion](../crates/node/tests/features/sim/recovery/history.feature), a recovered device refused deleted source history and retained the signed successor delivery through incremental checkpoint replay. Deletion also stopped a multipart import after the first part. The device refused the manifest and all parts before and after journal replay. With both manifests missing, the [restarted daemon](../crates/daemon/tests/backup.rs) removed the deleted group’s intact part even when a damaged part sorted first. Backup resumed after repair and cleanup. With only live imports left, stopped backup identified a truncated part and created no destination until repair. Both running and stopped backups preserved the live group’s part byte for byte. Loopback checks covered archive backfill, restores on both sides of deletion and [mixed-version deletion](adr/0075-owner-channel-archive-and-deletion.md#verification) with either peer upgrading. Loopback tests verified recovery on both sides of tombstone commit and after the purge checkpoint. [Full and compact invitations](adr/0075-owner-channel-archive-and-deletion.md#proof-only-invitations) stayed pending with another holder online until the issuer returned. Deletion cleared join progress and stale records blocked backup. After deletion and restart, the issuer removed the expired compact verifier and served the proof through a second invitation. With the issuer offline, the invitee discarded the expired compact token and retained the pending archive across restart. A CLI backup racing deletion captured the open group or returned a retryable error. A [sponsored mailbox](adr/0075-owner-channel-archive-and-deletion.md#peer-delivery-and-durable-backfill) at its storage ceiling accepted deletion and delivered it after restart with the owner offline. [Daemon check](daemon.md#backup-and-restore) flags ambiguous temporary files for manual review. | Repeat the [upgrade checks](release.md#3-rehearse-the-upgrade) with the packaged CLI. |
+| 2 | [0078 Private DM references](adr/0078-private-references-and-introductions.md) | **Critical**. Protect third-party identity keys in DMs. | The node filters keys on sends and edits. Both desktops highlighted signed references with the third participant offline. Revocation and ambiguous names kept new references plain. [Recipient journals](adr/0078-private-references-and-introductions.md#recipient-journal) recovered consent and contacts. The chosen identities exchanged simulated DMs in all three suites. A [provisioned private identity](adr/0078-private-references-and-introductions.md#private-identity-provisioning) recovered its peer contact from backup and exchanged DMs over loopback. | [Authenticated exchange and desktop controls](#private-references-and-introductions) passed loopback checks. Keep the remaining field checks separate from the 0075 work. |
+| 3 | [0071 GitLab admission](adr/0071-company-gitlab-channel-admission.md) | **Medium**. Teams using GitLab need operator review. Ordinary grants and invitations remain available. | Revised workflow implemented in [PR #6](https://github.com/hugoferreira/airc/pull/6). | Integrate the revision and rehearse it on the destination GitLab instance. The earlier live trial covered a different revision. |
 
-Before releasing archive and deletion, test interrupted purge, backup
-and restore, network partitions and older peers. A successful local purge
-cannot establish erasure elsewhere.
+A member running 0.3.0 was offline when the upgraded owner deleted the
+group. After upgrading to a 0.4.0 development build and reconnecting on
+loopback, the member applied the proof and completed local purge. A
+successful local purge cannot establish erasure elsewhere.
 [Release checks](adr/0075-owner-channel-archive-and-deletion.md#verification)
+
+The [WASM client](browser.md) of [ADR 0079](adr/0079-browser-wasm-client.md)
+passed a headless Chrome rehearsal with a writer and a guest. Two idle
+WebSocket clients closed at guest expiry in a separate loopback test.
+Crash recovery at four admission boundaries and signed archive and deletion
+passed on loopback. Verify blocked delivery and sustained load before public deployment.
+
+[ADR 0080](adr/0080-public-development-and-replay.md) proposes public
+viewing of AiRC development in AiRC. It is unranked. Start with a reviewed
+replay of browser client work, then verify live delivery without admitting
+spectators to the group.
+
+[ADR 0081](adr/0081-docker-development-agents.md) remains unranked.
+The [Docker launcher](../scripts/development-agents/README.md) delivered
+a delegated Codex review to the native owner in `roadmap.open-adrs`.
+An offline MCP worker built and ran AiRC, and the repository deploy key
+passed a GitHub push dry run. Verify a live coding session, an authorised
+branch push and a second host's review.
+
+[ADR 0082](adr/0082-reference-previews.md) has a local desktop implementation
+for source lines, related references and inline sub-channel mentions.
+Review the [snapshot workflow](gui-messages.md#making-a-private-snapshot)
+and verify native interactions across thread layouts.
+
+[ADR 0083](adr/0083-daemon-activity-observability.md) proposes extending
+the [daemon activity inspector](gui-connections.md#inspect-activity) and
+adding [operator metrics](adr/0083-daemon-activity-observability.md#operator-metrics-for-relays-and-mailboxes).
+It is unranked. Start the desktop work with colour modes, a peer overview
+and queue pressure using the existing capture. For historical monitoring,
+verify scraping the pinned iroh relay, then add the mailbox storage
+exporter and rehearse both targets in Grafana.
+
+[ADR 0084](adr/0084-end-to-end-performance.md) puts
+[short-contact catch-up](adr/0084-end-to-end-performance.md#first-workload--catch-up-during-a-30-second-connection)
+first among performance workloads. In the
+[node simulator](adr/0084-end-to-end-performance.md#catch-up-results),
+a returning member read 120 of 120 recent messages in 30 seconds once a
+response sent membership and keys, then the newest entries, then the
+oldest. The previous order allowed it to read none. Repeated responses
+still made up over half the delivered envelopes.
+[ADR 0086](adr/0086-paced-catch-up.md) takes priority. It sends one
+answer per summary, queues sends per peer by class, passes over entries in
+transit and continues responses when a queue drains, without changing the
+wire format. In the simulator a returning member at 128 KiB/s receives no
+repeated envelope, and 8,000 messages catch up in two rounds instead of
+19. Release daemons over loopback took 344 s for 15,000 messages with or
+without it, the time the receiver's quota allows. Its remaining checks
+are an idle measurement, scenarios for moving windows and large entries,
+and release daemons over a controlled link, an iroh relay and a
+restarted mailbox. Follow with attachment
+upload through verified retrieval on a second peer.
+
+[ADR 0085](adr/0085-continuous-history-scrolling.md) proposes continuous
+scrolling through conversations and threads. Verify that loading either
+end preserves the visible message and the read cursor. It is unranked.
 
 #### Implemented proposals awaiting review
 
 Run these checks alongside feature work, starting with the shortest
-path to a decision. The six proposals remain open until reviewed.
+path to a decision. The four proposals remain open until reviewed.
 Combine the last three checks in one packaged desktop session.
 
 | Order | ADR | Evidence so far | Remaining check |
 |---|---|---|---|
-| 1 | [0058 Checklist progress](adr/0058-checklist-progress.md#verification) | Parser and renderer checks recorded. | Review the evidence for acceptance. No further check is listed. |
-| 2 | [0055 Cargo tasks](adr/0055-cargo-aliases-and-xtask.md#verification) | CLI and Node selectors exercised. | Run `cargo xtask scenario relay relay_messages` to verify the relay selector. |
-| 3 | [0070 Docker mailboxes](adr/0070-docker-mailboxes.md#verification) | SSH provisioning and offline delivery passed. | Exercise local Docker Desktop setup. Confirm partial registration shows both successes and failures and retry reuses the container. |
-| 4 | [0072 Quality of life](adr/0072-quality-of-life-improvements.md#verification) | Automated workflow checks passed. | Check native menus and file choosers for attachments and backups. Cancel and switch daemons to verify the original target stays unchanged. |
-| 5 | [0065 Slash commands](adr/0065-composer-slash-commands.md#verification) | Parsing, command selection and two commands tested. | Check both composers, exercise the remaining commands and confirm that refused status text stays unsent. |
-| 6 | [0066 Countdowns](adr/0066-countdown-messages.md#verification) | Automated two-client delivery checks passed. | Verify notification delivery and clicks, expiry while closed, clock changes, edits, threads and DMs. |
+| 1 | [0070 Docker mailboxes](adr/0070-docker-mailboxes.md#verification) | SSH provisioning and offline delivery passed. | Exercise local Docker Desktop setup. Confirm partial registration shows both successes and failures and retry reuses the container. |
+| 2 | [0072 Quality of life](adr/0072-quality-of-life-improvements.md#verification) | Automated workflow checks passed. | Check native menus and file choosers for attachments and backups. Cancel and switch daemons to verify the original target stays unchanged. |
+| 3 | [0065 Slash commands](adr/0065-composer-slash-commands.md#verification) | Parsing, command selection and two commands tested. | Check both composers, exercise the remaining commands and confirm that refused status text stays unsent. |
+| 4 | [0066 Countdowns](adr/0066-countdown-messages.md#verification) | Automated two-client delivery checks passed. | Verify notification delivery and clicks, expiry while closed, clock changes, edits, threads and DMs. |
 
 #### Test coverage and development tools
 
@@ -59,8 +138,10 @@ behaviour fails the scenario.
 
 | Priority | ADRs | Progress and next step |
 |---|---|---|
-| High | [0054 Mutation testing](adr/0054-mutation-testing.md) | Use the measured Store and Protocol runs to decide which changes trigger mutation testing and how often to run generated mutants. |
-| High | [0045 Runtime](adr/0045-runtime-behaviour-tests.md) · [0042 Keys](adr/0042-keys-behaviour-tests.md) · [0053 Protocol and crypto](adr/0053-proto-and-crypto-behaviour-tests.md) | Continue from the Runtime outbox to recording, upgrades and rehearsal. Extend Protocol coverage beyond body and lifecycle checks. Start Keys and Crypto with upgrade and suite compatibility cases. |
+| High | [0042 Key storage](adr/0042-keys-behaviour-tests.md#verification) | [Recovery after replacement](#key-storage-recovery) passed for all three suites. The local tests supply directory sync outcomes. Native Windows execution remains open. |
+| High | [0053 Protocol and crypto](adr/0053-proto-and-crypto-behaviour-tests.md#verification) | 488 Protocol and 45 Crypto scenarios passed, including revisions, sealing and five independently checked fingerprints. Continue with wire compatibility, canonical encoding, migration and the remaining native Protocol cases. |
+| High | [0045 Runtime](adr/0045-runtime-behaviour-tests.md#journal-evidence) | 108 journal and five outbox scenarios passed. A failed second insert left the previous event intact. A retention change between chats checkpointed both. Power loss remains unverified. Keep the concurrent rehearsal and benchmarks in Rust. |
+| High | [0054 Mutation testing](adr/0054-mutation-testing.md#verification) | All five patch jobs passed on [master](https://github.com/hugoferreira/airc/actions/runs/48970328582) and a [pull request](https://github.com/hugoferreira/airc/actions/runs/48971084031). All 169 patches applied. Ten new patches each failed their intended scenarios locally. [Fingerprint mutants](crate-behaviour-migration.md#crypto) exposed a limit on observing cleanup after drop. Verify the scheduled generator and classify its misses. |
 | Medium | [0040 Integration](adr/0040-integration-behaviour-tests.md) · [0048 MCP](adr/0048-mcp-behaviour-tests.md) · [0046 Desktop](adr/0046-gui-behaviour-tests.md) | Native integration baselines passed. Start MCP task exchange independently. For the desktop pilot, first migrate notification tests or record why they stay in Rust. |
 | Medium | [0050 CLI](adr/0050-cli-behaviour-tests.md) · [0049 Mailbox](adr/0049-mailbox-behaviour-tests.md) · [0051 Local API](adr/0051-api-behaviour-tests.md) · [0052 Network](adr/0052-net-behaviour-tests.md) | The CLI already runs watch, ignore and compact-sharing scenarios. Start the migration with membership. Migrate the other suites as their paths change. |
 | Medium | [0077 Journal fixtures](adr/0077-canonical-journal-fixtures.md) | Pilot [first-unread navigation](#reusable-journal-fixtures) in a test and a window alongside the migrations. Existing suites can continue using their own fixtures. |
@@ -181,18 +262,20 @@ the workspace assessment records dispositions for the other test families.
 ### Crate-local behaviour tests
 
 `airc-testing` owns the `cucumber` dependency, the scenario runner, and
-the shared step-argument parsing. The CLI, Daemon, Node, Protocol,
-Runtime, State and Store features use it.
+the shared step-argument parsing. The CLI, Crypto, Daemon, Keys, Node,
+Protocol, Runtime, State and Store features use it.
 [Shared test crate](adr/0047-shared-behaviour-test-crate.md)
 
 Accepted ADR 0041 moved the Store tests to features: 97 scenarios, with
 two tests retained in Rust. Accepted ADR 0043 covers the Daemon migration
 and records the checks retained in Rust. Accepted ADR 0044 covers the
-State migration. Proposed ADRs 0042, 0045–0046, and 0048–0053 cover
-Keys, Runtime, Desktop, MCP, Mailbox, the command line,
-the local API, the network, and protocol and cryptography. Runtime has
-migrated the outbox. Protocol has body and lifecycle scenarios. The
-existing Protocol and Crypto test migration is pending.
+State migration. The proposed [Keys migration](adr/0042-keys-behaviour-tests.md)
+covers upgrades, protection and rotation. The proposed
+[Runtime migration](adr/0045-runtime-behaviour-tests.md) covers the outbox,
+driver recording, journal versions 17–36 and rehearsal. Both sets of
+features run locally. Proposed ADRs 0046 and 0048–0053 cover Desktop,
+MCP, Mailbox, the command line, the local API, the network and the
+remaining Protocol and Crypto migrations.
 
 Amended ADR 0039 reclassifies the retained Node tests. Executable
 Gherkin is the default. Each migration record identifies the tests
@@ -356,12 +439,29 @@ replaced by a build that is not older and reads its state directory.
 the command that installs it. Self-installation is deferred.
 [Daemon restart](adr/0032-daemon-follows-installed-program.md) · [Update check](adr/0033-update-check-and-package-managers.md)
 
-1. Run `brew upgrade airc` with a service started from
-   `/opt/homebrew/bin/airc`, and `brew upgrade --cask airc` followed by a
-   start of the desktop client; each restarts the service into the new
-   version with protected keys in the credential store.
-2. Run the desktop client's update check against GitHub, check the notice
-   for a cask install, and check on Linux and Windows.
+**Packaged upgrades and restore.** A failed upgrade or restore can leave
+a user unable to open protected keys or sign. Exercise the Homebrew
+formula and cask upgrades and restore an older copy on another machine.
+Check that `launchd` restarts the installed daemon, the keys open and
+identity and history survive. Verify that signing stays on hold until
+peer evidence or an operator release resolves it.
+[ADR 0032](adr/0032-daemon-follows-installed-program.md#verification) ·
+[ADR 0037](adr/0037-resume-signing-after-restoring-state.md#verification)
+
+On macOS, Homebrew upgraded both packages from 0.2.5 to 0.3.0 in
+temporary prefixes. The formula service restarted through launchd with
+Keychain-backed keys and kept its identity, endpoint and messages.
+The cask passed signature verification, but macOS rejected launch
+assessment. The cask service restart and the standard
+`/opt/homebrew/bin/airc` upgrade remain unverified.
+[Upgrade evidence](adr/0032-daemon-follows-installed-program.md#verification)
+
+The same-machine [rsync rehearsal](release.md#3-rehearse-the-upgrade)
+verified refusal across restart, catch-up and channel-specific release.
+A restore on another machine remains open.
+
+Check the desktop update notice against GitHub for a cask install and
+verify update checks on Linux and Windows.
 
 ### Message edits and retraction
 
@@ -387,10 +487,205 @@ verified sync in both directions with a build that predates the name frame.
 
 ### Private references and introductions
 
-After the [DM privacy change](#missing-capabilities), define the
-exchange protocol, durable consent and private identities for the
-two-party introduction flow. [ADR 0078](adr/0078-private-references-and-introductions.md)
-records the agreed behaviour and pending design work.
+Both recipients must explicitly trust the introducer for this exchange.
+The journal records each decision. The recipient checks a fresh signed
+confirmation before sending or retrying an [encrypted contact relay](protocol.md#introduction-evidence).
+[Recovery scenarios](../crates/runtime/tests/features/journal/recording/contact-exchange.feature)
+reopened separate SQLite journals, repeated delivery and recovered the
+contacts after an interrupted local handoff. Bob and Cedar exchanged
+messages over simulated sync. Alice and Charlie could not read them.
+
+The [daemon scenarios](../crates/daemon/tests/features/introduction.feature)
+provisioned a separate protected identity and blank profile for Cedar.
+Bob and Cedar exchanged messages over loopback and read them after a
+restart. This fixture supplies evidence and addresses. The live exchange
+tests below use authenticated network delivery for the introduction.
+The private journal contains the verified peer contact
+before first launch. A retry checks the existing record, and a restored
+backup returned the same [contact](daemon.md#private-identities-for-introductions).
+A [process test](../crates/cli/tests/mcp/introduced_contact.rs) recovered
+the contact through CLI and MCP after killing the private daemon before
+its first read. Helpers were refused. After expiry, the installer can
+recover an existing installation but cannot create one.
+
+The [journal scan](adr/0078-private-references-and-introductions.md#discovering-saved-introductions)
+recovered both roles after losing the local handles. A recovered request
+cannot reopen a missing refusal. Journal 36 stores [signed refusal receipts](adr/0078-private-references-and-introductions.md#refusal-receipts).
+[Recipient scenarios](../crates/runtime/tests/features/journal/recording/recipient.feature)
+verified both orders of a withdrawal racing the second approval. A failed
+write and a lost reply remained retryable after restart. The fixtures
+pass the evidence directly. [Revalidation](protocol.md#introduction-evidence)
+requires the opposite recipient's current approval on every release or
+retry. 45 Runtime and 16 Protocol introduction scenarios passed,
+including restoring Alice or Charlie separately, racing a block, rejecting
+an earlier challenge and retaining expiry through a signing hold.
+A late signed withdrawal from either recipient ends future confirmations
+with or without a receipt. Both cases failed before the decision and
+receipt paths shared the same check. A confirmation already
+in flight can still arrive. A detected or declared restore closes
+outstanding requests, approvals and coordinator delivery before startup.
+The protocol cannot infer a withdrawal if every copy that recorded it
+is silently rolled back.
+
+[Process tests](../crates/cli/tests/mcp/introduced_contact.rs) seed signed
+requests offline. CLI and MCP list pending requests and withdrawable
+approvals. CLI primary acceptance requires the full introducer identity
+for that specific request. Both legs still require explicit trust.
+The [delivery driver](../crates/daemon/src/server/introductions/delivery.rs)
+and [desktop](gui.md#contact-introductions) were exercised on macOS from
+base `b156befe`. The full workspace test run passed on the initial
+implementation. The second pass incorporated changes through `6123e101`,
+including `b6cafb8d` which rejects silent dismissal after an answer.
+Thirteen introduction process tests passed, including three-daemon
+exchanges, both declines, withdrawal, private installation on either
+leg and a restart of the introducer. In both private cases a later
+DM from Alice to Bob contained Charlie's name with no signed mention or link
+to either identity. A delegated agent with two seeded
+requests needed owner permission for the exact request and contact.
+The refusal test originally stalled after a crash. The transport now
+selects the fresh connection after the same peer key is proved. All 18
+iroh integration tests passed. A declared restore of two participants
+invalidated the outstanding exchange. Bob and Charlie read their new
+DM in both directions. Alice received `unknown_channel`.
+
+The [desktop cases](../crates/gui/src/app/tests/revisions.rs) checked
+suggestion dismissal after restart with the pair reversed, the participant
+picker, a private decline notice with Bob's inbox empty, both disabled
+approvals before explicit trust, both handoffs, the endpoint hint and
+opening the DM composer. A separate watch test covers refresh and
+pagination across unrelated rows. The desktop shows a decline notice
+when the selected page changes. Other pages retain their own status.
+The [frame test](../crates/proto/tests/protocol.rs) rejected tampering,
+wrong keys, versions and oversized frames in all three production suites.
+Review prompted durable acknowledgement and primary-contact storage,
+a bounded pair lookup and explicit restore invalidation. Review also
+found that acknowledgements of closure could look like delivery after
+a late withdrawal. The [regression](../crates/daemon/src/server/introductions/delivery.rs)
+checks both closure receipts and a mixed pair. Only two contact receipts
+count as delivered. Recovery retries cover every page in a scan.
+
+The mixed-build case ran Bob on `0.3.0+g6123e101cc58` without delivery
+frames. Ordinary chat synced both ways. Neither recipient saw a request
+until Bob upgraded. His history survived and the pending exchange
+completed with both trust choices. The integrated workspace passed
+format, lint, build and API schema checks. Targeted reruns covered
+45 runtime, 16 protocol and 12 daemon scenarios, the six desktop checks,
+the introduction processes, the delivery receipt and frame regressions,
+and the transport and MCP suites.
+
+Outstanding field evidence includes packaged desktop interaction,
+packet capture during references, NAT routes and sustained delivery
+under loss. Loopback peers used explicit addresses.
+A primary contact survives the delivery window. Private installation must
+finish before expiry. Delivery is independently retried on each leg and
+cannot guarantee simultaneous receipt. See [ADR 0078](adr/0078-private-references-and-introductions.md#verification)
+for the verification checklist.
+
+### MCP message delivery
+
+[ADR 0074](adr/0074-mcp-message-delivery.md) was accepted on 2026-12-13. The work
+based on `48c9ec73` adds [arrival observation](daemon.md#addressed-inbox)
+and two [opt-in host clients](mcp.md#opt-in-host-wake-up). An eligible
+arrival is distinct from a revision change. Old unread work stays in
+the inbox after reconnect, unmute or a watch change.
+
+- Eleven [stdio tests](../crates/cli/tests/mcp/inbox_resources.rs) passed,
+  including a new arrival beyond a full page, helper scope and revocation,
+  daemon restart, acknowledgements and mute, ignore and watch toggles.
+  Review identified body restoration and watch changes as possible false
+  wakes. The daemon now checks the original arrival index, rechecks pending
+  watches and discards observations across helper admission breaks. Both
+  [checkpoint simulations](../crates/node/tests/sim/checkpoints.rs) passed.
+- [Host trials](adr/0074-mcp-message-delivery.md#host-wake-trials) on
+  2026-12-12 used real Codex and Claude Code sessions with local scripted
+  model endpoints. Both refused a wrong owner, reported a stopped daemon
+  and took a fresh baseline on reconnect. Each coalesced two arrivals
+  while busy into one new turn, then called `inbox` and `fetch_message`
+  over MCP. Neither host subscribed. The active-turn skill keeps the
+  bounded wait.
+- Eight [adapter tests](../scripts/examples/test_airc_wake.py) passed,
+  including an uncertain submission, session mismatch and cooldown.
+  Review found that an in-flight check could use a replacement binding's
+  authorization. The receiver now revalidates the original binding before
+  signalling. The fixture releases held model responses on failure.
+- The CLI MCP target passed 48 tests. Its older-daemon introduction case
+  needs a separate binary. API, daemon and MCP library tests passed
+  48, 35 and 8 cases respectively. The daemon skipped six step inventories
+  and a benchmark. The broader CLI and node simulation targets passed
+  123 and 132 tests with 13 and 5 ignored respectively. Formatting and
+  Clippy passed across the five affected packages.
+
+The completion pass on `65fd5da5` adds the [operator subscription
+client](../scripts/examples/airc_subscription.py) and
+[isolated host trials](adr/0074-mcp-message-delivery.md#isolated-subscription-trials).
+
+- Four scripted runs covered primary and helper sessions in both real
+  hosts. Each verified a resource update before wake, signed reply and
+  task-result IDs at the sender, an empty inbox after acknowledgement,
+  and loss of the host or its one-use MCP registration. A replacement
+  connection could not reuse the old registration.
+- Signed-in Codex CLI 0.177.3 and Claude Code 2.1.346 repeated both roles
+  on 2026-12-12. Each run saw three operator callbacks and verified
+  handling on a new turn. Codex negotiated MCP 2025-06-18 and Claude
+  2026-07-28. Neither subscribed. The operator used 2026-07-28 and
+  2025-11-25 respectively.
+- The macOS probe verified denied AiRC execution, binary and state reads
+  and direct socket access. All scripted runs and signed-in Codex also
+  denied shell execution. The Codex fixture disables inherited servers
+  and checks the thread inventory before prompting. Signed-in Claude
+  needed host subprocesses for login. Its model had no shell tool and
+  only the AiRC MCP registration. The strict Claude runs used a local
+  provider.
+- Review reproduced an arrival lost between the initial subscription
+  sample and the first host check. Keeping the first baseline fixed the
+  regression. The receiver propagates observer errors and cancels pending
+  waits on registration closure. The relay rejects implicit or premature
+  acknowledgements before forwarding them. All 17 adapter and relay tests
+  passed. The full examples suite passed 28 tests. The MCP process target passed 48
+  with one older-daemon case skipped, and all eight MCP library tests passed.
+
+**Remaining limits.** The installed
+hosts did not request native subscriptions. Recheck that behavior on
+upgrades before enabling any host-native delivery. Use one operator
+receiver per exclusively owned session. If the latest candidate in a
+burst becomes ineligible, earlier unread messages remain available for
+active-turn catch-up. Unmanaged sessions also use active-turn catch-up.
+
+### Key storage recovery
+
+[ADR 0042](adr/0042-keys-behaviour-tests.md#recovery-after-credential-replacement)
+remains proposed. The baseline on `dbc25d8a` passed 40 scenarios and the
+concurrent upgrade test. The [12 additional scenarios](../crates/keys/tests/features/credential-store/recovery.feature)
+cover upgrades and peer authentication key rotation across all three
+suites. The tests use real temporary files, an in-memory credential store
+and injected directory sync outcomes.
+
+- A simulated sync error after rename reproduced a missing credential on
+  reopening. Cleanup now checks the published reference under the writer
+  lock. If the reference cannot be read, cleanup retains the new entry.
+  [Recovery instructions](daemon.md#peer-authentication) cover a daemon
+  that still uses the prior peer key.
+- Both the new and restored files reopened when directory sync was
+  unavailable or returned an error. Restoring only the previous file
+  verified the old credential still worked. The successful call and the
+  reopened file must agree on all four keys.
+- On 2026-12-12, all 52 Keys scenarios (485 steps), the concurrent
+  upgrade test and all 77 State scenarios passed on macOS. The four
+  [Keys mutations](../crates/keys/tests/mutations) failed their intended
+  checks. The deliberate storage-mode failure at Cucumber verbosity 3
+  printed no fixture passphrases or legacy secret markers.
+- The [loopback CLI test](../crates/cli/tests/cli/peer_auth.rs) passed
+  key display, pinning, unpinning and rotation. The move, protection,
+  upgrade, rotation and recovery tags passed independently. The step
+  inventory resolved 47 bindings. Workspace formatting and Clippy for
+  all Keys targets and features passed.
+- `cargo check --locked -p airc-keys --tests --target x86_64-pc-windows-gnu`
+  passed. This compiles the Windows code paths without running them.
+
+**Outstanding.** Run `cargo test --locked -p airc-keys` natively on
+Windows to verify the host path. The local tests cannot demonstrate
+power-loss durability or the operating system credential service.
+Continue with 0053 and keep 0075 independent.
 
 ### Open design questions
 

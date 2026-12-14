@@ -6,6 +6,22 @@ use egui::{Color32 as C, Painter, Pos2, Shape, Stroke, pos2, vec2};
 
 type P = (f32, f32);
 
+/// Emit the same paths to a painter or to the control mesh cache.
+pub(super) trait Surface {
+    fn add(&self, shape: Shape);
+    fn pixels_per_point(&self) -> f32;
+}
+
+impl Surface for Painter {
+    fn add(&self, shape: Shape) {
+        self.add(shape);
+    }
+
+    fn pixels_per_point(&self) -> f32 {
+        self.pixels_per_point()
+    }
+}
+
 fn rect(l: f32, t: f32, r: f32, b: f32) -> [P; 4] {
     [(l, t), (r, t), (r, b), (l, b)]
 }
@@ -13,7 +29,7 @@ fn rect(l: f32, t: f32, r: f32, b: f32) -> [P; 4] {
 /// One glyph's grid, colours and drawing surface.
 #[derive(Clone, Copy)]
 pub(super) struct Outlined<'a> {
-    p: &'a Painter,
+    p: &'a dyn Surface,
     c: Pos2,
     size: f32,
     ink: C,
@@ -24,7 +40,7 @@ pub(super) struct Outlined<'a> {
 
 impl<'a> Outlined<'a> {
     /// Centre a design grid on this glyph's square.
-    pub(super) fn new(p: &'a Painter, c: Pos2, size: f32, tones: Duotone) -> Self {
+    pub(super) fn new(p: &'a dyn Surface, c: Pos2, size: f32, tones: Duotone) -> Self {
         Self {
             p,
             c,
@@ -558,6 +574,14 @@ impl<'a> Outlined<'a> {
                     outline(&[(8., 4.), (16.5, 12.), (8., 20.)]);
                 }
             }
+            Icon::NewTask => {
+                // A clipboard with a check beneath the clip.
+                outline(&rect(4., 4.5, 20., 21.));
+                let clip = rect(8.5, 2.5, 15.5, 7.);
+                fill(&clip, bg);
+                draw(&clip);
+                line(&[(7.5, 13.), (10.8, 16.3), (16.8, 10.3)]);
+            }
             Icon::Send => {
                 self.line(&[(3.75, 12.25), (12., 4.), (20.25, 12.25)]);
                 self.line(&[(12., 4.5), (12., 21.)]);
@@ -695,6 +719,13 @@ impl<'a> Outlined<'a> {
                 for y in [7.6, 16.4] {
                     self.disk((7.4, y), 1.25, self.ink);
                     self.line(&[(11., y), (17.5, y)]);
+                }
+            }
+            Glyph::DaemonActivity => {
+                for y in [3., 10., 17.] {
+                    for x in [3., 10., 17.] {
+                        self.fill(&rect(x, y, x + 4., y + 4.), self.ink);
+                    }
                 }
             }
             Glyph::Peers => {

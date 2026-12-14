@@ -5,15 +5,24 @@
 //! `AIRC_TEST_PROGRAM_CHECK_MS`.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
+    path::Path,
+    time::Instant,
+};
 
-use serde_json::{Value, json};
+#[cfg(target_os = "macos")]
+use serde_json::Value;
+use serde_json::json;
 
-use crate::common::{Party, eventually, test_build, text};
+#[cfg(target_os = "macos")]
+use crate::common::text;
+use crate::common::{Party, eventually, test_build};
 
 /// A release build checks every 10 s.
 const WHY: &str = "the check interval is fixed in release builds";
@@ -142,6 +151,7 @@ fn an_earlier_version_is_refused_once() {
 }
 
 /// A request line on a connection of its own, whose answer is read later.
+#[cfg(target_os = "macos")]
 fn send(socket: &Path, request: &Value) -> UnixStream {
     let mut stream = UnixStream::connect(socket).unwrap();
     let mut line = serde_json::to_vec(request).unwrap();

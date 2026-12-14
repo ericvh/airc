@@ -13,6 +13,12 @@ pub(crate) enum DaemonCommand {
     Run(DaemonRunArgs),
     /// Show the identity, the address, and the connections of the daemon.
     Status,
+    /// Inspect recent journal and transport events without message contents.
+    Activity {
+        /// Last event sequence already read from this daemon run.
+        #[arg(long)]
+        after: Option<u64>,
+    },
     /// Print the change counter of the daemon. Wait until it is different
     /// from --after.
     ///
@@ -49,7 +55,9 @@ pub(crate) enum DaemonCommand {
     /// state, the sub-identity records, the profile, and the format version
     /// of the journal. It copies an older journal, upgrades the copy, reads
     /// it, and then deletes it. The command does not need a passphrase. It
-    /// can run while the daemon uses the directory.
+    /// can run while the daemon uses the directory. Text and JSON also
+    /// list files with generic temporary names for manual review. An
+    /// active writer or another program may own them.
     Check,
     /// Write a consistent copy of the state directory to a new directory.
     ///
@@ -143,7 +151,13 @@ pub(crate) struct DaemonRunArgs {
     /// an address.
     #[arg(long)]
     pub(crate) advertise_name: bool,
-    /// Start from restored state and invalidate outstanding compact capabilities.
+    /// Loopback WebSocket port behind a trusted HTTPS reverse proxy.
+    #[arg(long, requires="web_origin",value_parser=clap::value_parser!(u16).range(1..))]
+    pub(crate) web_port: Option<u16>,
+    /// Exact HTTPS origin serving the WASM client.
+    #[arg(long, requires = "web_port")]
+    pub(crate) web_origin: Option<String>,
+    /// Start from restored state and invalidate outstanding compact capabilities and introductions.
     #[arg(long)]
     pub(crate) restored: bool,
 }
@@ -275,6 +289,8 @@ impl DaemonRunArgs {
             loopback: _,
             require_peer_auth: _,
             advertise_name,
+            web_port: _,
+            web_origin: _,
             restored: _,
         } = self;
         settings.advertise_name |= advertise_name;

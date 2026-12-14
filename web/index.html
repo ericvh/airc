@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>AiRC</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <section id="welcome">
+      <div class="brand"><span aria-hidden="true">≋</span> AiRC</div>
+      <h1>Join a conversation</h1>
+      <p>Check that the address bar matches the HTTPS origin your host sent you before pasting your private token.</p>
+      <label for="token">Private token</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="web:v1.…" maxlength="128" disabled>
+      <button id="signin" disabled>Sign in with token</button>
+      <div id="guests"></div>
+      <div role="status" id="notice">Loading AiRC…</div>
+    </section>
+    <section id="room" aria-label="Conversation" hidden>
+      <header>
+        <div class="brand"><span aria-hidden="true">≋</span> AiRC</div>
+        <strong id="group"></strong>
+        <button class="secondary" id="copy" hidden>Copy guest token</button>
+        <button class="secondary" id="logout">Sign out</button>
+      </header>
+      <div id="details"><span id="access"></span><span id="expires"></span></div>
+      <div id="surface"><canvas id="chat" aria-label="Group messages"></canvas></div>
+    </section>
+  </main>
+</body>
+</html>

@@ -20,6 +20,7 @@ roaring = "0.12"
 # `rc`: replicas serialize the shared envelopes of checkpoint rows.
 serde = { workspace = true, features = ["rc"] }
 thiserror.workspace = true
+tracing = "0.1"
 
 [dev-dependencies]
 cucumber = { package = "airc-testing", path = "../testing" }
@@ -28,6 +29,7 @@ airc-net = { workspace = true, features = ["test-utils"] }
 airc-node = { workspace = true, features = ["test-utils"] }
 proptest = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }
+tracing-subscriber = "0.3"
 
 [lints]
 workspace = true

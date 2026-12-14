@@ -43,6 +43,104 @@ fn invitation_copy_feedback_belongs_to_the_invitation_copied() {
 }
 
 #[test]
+fn new_task_in_the_composer_posts_only_after_confirmation() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("composer-task");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Planning");
+    let list = Request::TaskList(api::op::TaskList {
+        channel,
+        state: None,
+    });
+    let mut screen = Screen::new(&paths);
+    let button = Id::unique("send-message").with("new-task");
+    screen.until("Message #Planning");
+    screen.click_control(button);
+    screen.until("Task request");
+    screen.input("A new request");
+    screen.until("A new request");
+    screen.click("Cancel");
+
+    screen.click("Message #Planning");
+    screen.input("Review the release");
+    screen.click_control(button);
+    screen.until("Create task");
+    screen.key(Key::Escape, Modifiers::NONE);
+    screen.until("Review the release");
+    assert!(
+        daemon.call(&list).unwrap()["tasks"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    screen.click_control(button);
+    screen.until("Create task");
+    screen.key(Key::End, Modifiers::NONE);
+    screen.input(" notes");
+    screen.click("Create task");
+    screen.until("Message #Planning");
+    let tasks = daemon.call(&list).unwrap();
+    let rows = tasks["tasks"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["request"]["text"], "Review the release notes");
+    assert!(!screen.chat.app.details_open);
+}
+
+#[test]
+fn promoting_a_chat_preserves_the_message_and_unrelated_draft() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("promote-chat");
+    let peer = fixture.state("promote-recipient");
+    let guest = fixture.start(&peer);
+    let key = Keys::public(&peer).unwrap().identity.to_string();
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Planning");
+    daemon.share(&guest, &channel);
+    let text = "Review **release notes**";
+    let id = daemon.send(&channel, text, &[&key]);
+    let mut screen = Screen::new(&paths);
+    screen.click("Message #Planning");
+    screen.input("Unfinished draft");
+    let promote = |screen: &mut Screen| {
+        screen.click_widget("message menu", |ctx| {
+            ctx.data(|data| data.get_temp::<Id>(Id::unique(("message-menu-probe", &id))))
+        });
+        screen.click("Promote to task…");
+        screen.until("Create a task in #Planning");
+        screen.until("Address participants (1 selected)");
+        screen.until(text);
+    };
+    promote(&mut screen);
+    screen.click("Cancel");
+    screen.until("Unfinished draft");
+    promote(&mut screen);
+    screen.key(Key::End, Modifiers::NONE);
+    screen.input(" by Friday");
+    screen.click("Create task");
+    screen.wait_for("task created", |screen| {
+        screen.chat.app.modal.is_none().then_some(())
+    });
+    screen.until("Unfinished draft");
+    let tasks = daemon
+        .call(&Request::TaskList(api::op::TaskList {
+            channel,
+            state: None,
+        }))
+        .unwrap();
+    let rows = tasks["tasks"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["request"]["mentions"][0], key);
+    assert_eq!(
+        rows[0]["request"]["text"],
+        "Review **release notes** by Friday"
+    );
+    let original = screen.chat.app.item(&id).unwrap();
+    assert_eq!(original.kind, api::MessageKind::Chat);
+    assert_eq!(original.text, text);
+}
+
+#[test]
 fn attachment_availability_uses_the_composer_that_submitted_the_command() {
     let fixture = Fixture::new(1);
     let paths = fixture.state("attachment-command");
@@ -53,6 +151,12 @@ fn attachment_availability_uses_the_composer_that_submitted_the_command() {
     screen.until("A thread root");
     screen.chat.open_thread(root.clone(), false, None);
     screen.until("Reply in thread");
+    assert!(
+        screen
+            .ctx
+            .read_response(Id::unique("send-thread-reply").with("new-task"))
+            .is_none()
+    );
     let main = Destination {
         stream: Stream::main(channel),
         reply_to: None,
@@ -62,8 +166,45 @@ fn attachment_availability_uses_the_composer_that_submitted_the_command() {
         reply_to: Some(root),
     };
     screen.chat.app.drafts.get_mut(&main).unwrap().loading_image = true;
+    screen.wait_for("attachment disables task creation", |screen| {
+        let button = screen
+            .ctx
+            .read_response(Id::unique("send-message").with("new-task"))?;
+        (!button.enabled()).then_some(())
+    });
     assert!(!screen.chat.command_enabled(Command::Attach));
     assert!(screen.chat.attachment_enabled(&thread));
+}
+
+#[test]
+fn identity_rechecks_a_changed_contact_without_scanning_for_other_daemons() {
+    let fixture = Fixture::new(1);
+    let paths = airc_state::Paths::at(fixture.root.path().join("identity"));
+    Keys::create_with_suite(&paths, airc_crypto::suites::Hybrid::ID, None).unwrap();
+    let _daemon = fixture.start(&paths);
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+    let contact = screen
+        .chat
+        .app
+        .workspace
+        .as_ref()
+        .unwrap()
+        .identity
+        .contact
+        .clone();
+    screen.chat.open_settings(Pane::Identity);
+    screen.paint(Vec::new());
+    let settings = screen.chat.app.settings.as_mut().unwrap();
+    assert!(!settings.daemon().discovery_started());
+    let form = settings.account().unwrap();
+    assert!(form.supports_compact_contact(&contact));
+    assert!(!form.supports_compact_contact("invalid"));
+    screen.until("Create compact contact");
+    screen.chat.open_settings(Pane::Daemons);
+    screen.paint(Vec::new());
+    let settings = screen.chat.app.settings.as_mut().unwrap();
+    assert!(settings.daemon().discovery_started());
 }
 
 #[test]
@@ -231,14 +372,14 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
     screen.chat.invoke_command(Command::Watch);
     screen.wait_for_label("thread unwatched indicator", |label, _| label == "Watch");
     let thread: api::ThreadPage = reader_api
-        .call_as(&Request::MessageThread {
+        .call_as(&Request::MessageThread(api::op::MessageThread {
             include_ignored: false,
             channel: group,
             message: root,
             before: None,
             after: None,
             limit: None,
-        })
+        }))
         .unwrap();
     assert!(!thread.watched);
     let reply = screen.wait_for_label("thread composer", |label, _| label == "Reply in thread");
@@ -248,9 +389,9 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
     assert!(!screen.chat.command_enabled(Command::Watch));
 
     let dm: api::Channel = reader_api
-        .call_as(&Request::ChannelDirect {
+        .call_as(&Request::ChannelDirect(api::op::ChannelDirect {
             identity: Keys::public(&author).unwrap().identity.to_string(),
-        })
+        }))
         .unwrap();
     reader_api.send(&dm.channel, "Direct chat message", &[]);
     screen.chat.select(Stream::main(dm.channel));
@@ -323,7 +464,7 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
     });
 
     let attached: Written = api
-        .call_as(&Request::MessageAttach {
+        .call_as(&Request::MessageAttach(api::op::MessageAttach {
             channel: channel.clone(),
             sub: None,
             text: "Verified diff".into(),
@@ -332,7 +473,7 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
             media_type: Some("application/octet-stream".into()),
             name: Some("opaque.bin".into()),
             idem: None,
-        })
+        }))
         .unwrap();
     screen.size = egui::vec2(650.0, 560.0);
     screen.click_widget("open attached patch", |ctx| {
@@ -363,6 +504,75 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
         matches!(screen.chat.app.anchor, Anchor::Around(_)).then_some(())
     });
     assert_eq!(screen.chat.app.stream.as_ref().unwrap().channel, channel);
+}
+
+#[test]
+fn command_suggestions_expand_again_after_filtering() {
+    let fixture = Fixture::new(1);
+    let owner = fixture.state("slash-menu");
+    let api = fixture.start(&owner);
+    api.create("Choices");
+    let mut screen = Screen::new(&owner);
+    screen.click("Message #Choices");
+    screen.input("/rea");
+    screen.until("Mark this conversation as read");
+    screen.paint(Vec::new());
+    for _ in 0..3 {
+        screen.key(Key::Backspace, Modifiers::NONE);
+    }
+    screen.paint(Vec::new());
+    screen.paint(Vec::new());
+    let visible = |screen: &Screen| {
+        screen
+            .labels
+            .iter()
+            .filter(|(name, _)| {
+                crate::slash::COMMANDS
+                    .iter()
+                    .any(|cmd| name.strip_prefix('/') == Some(cmd.name))
+            })
+            .count()
+    };
+    assert_eq!(visible(&screen), 10);
+    screen.key(Key::ArrowUp, Modifiers::NONE);
+    screen.until("/token");
+    screen.input("rea");
+    screen.until("Mark this conversation as read");
+    assert_eq!(visible(&screen), 1);
+    screen.size = egui::vec2(380.0, 360.0);
+    for _ in 0..3 {
+        screen.key(Key::Backspace, Modifiers::NONE);
+    }
+    screen.paint(Vec::new());
+    screen.paint(Vec::new());
+    // The toolbar wraps to several lines here. Keep the list above it.
+    let composer = screen
+        .ctx
+        .data(|data| {
+            data.get_temp::<(u64, egui::Rect)>(Id::unique("send-message").with("drop-area"))
+        })
+        .unwrap()
+        .1;
+    let menu = screen
+        .ctx
+        .memory(|memory| memory.area_rect(Id::unique("send-message").with("mention-list")))
+        .unwrap();
+    assert!(menu.bottom() <= composer.top());
+    assert!(screen.ctx.content_rect().contains_rect(menu));
+    assert!((1..10).contains(&visible(&screen)));
+    screen.size = egui::vec2(1180.0, 780.0);
+    screen.paint(Vec::new());
+    screen.paint(Vec::new());
+    assert_eq!(visible(&screen), 10);
+    screen.key(Key::Tab, Modifiers::NONE);
+    assert!(
+        screen
+            .chat
+            .app
+            .drafts
+            .values()
+            .any(|draft| draft.text == "/attach")
+    );
 }
 
 #[test]
@@ -470,7 +680,7 @@ fn sign_lifecycle(
         .unwrap()
 }
 
-fn submit_lifecycle(
+pub(super) fn submit_lifecycle(
     daemon: &super::fixture::FixtureApi<'_>,
     paths: &airc_state::Paths,
     proposal: api::LifecycleStatement,
@@ -489,17 +699,263 @@ fn submit_lifecycle(
     )
     .unwrap();
     let submitted: api::LifecycleSubmission = daemon
-        .call_as(&Request::ChannelLifecycleSubmit {
-            channel: proposal.channel,
-            digest: text::hex(&reference.digest.bytes),
-            offset: 0,
-            total_bytes: bytes.len().try_into().unwrap(),
-            part: text::hex(&bytes),
-        })
+        .call_as(&Request::ChannelLifecycleSubmit(
+            api::op::ChannelLifecycleSubmit {
+                channel: proposal.channel,
+                digest: text::hex(&reference.digest.bytes),
+                offset: 0,
+                total_bytes: bytes.len().try_into().unwrap(),
+                part: text::hex(&bytes),
+            },
+        ))
         .unwrap();
     assert_eq!(
         submitted.disposition,
         Some(api::LifecycleDisposition::Selected)
+    );
+}
+
+#[test]
+fn the_channel_window_lists_the_endpoint_that_applied_the_archive() {
+    let fixture = Fixture::new(3);
+    let paths = fixture.state("archive-holder");
+    let guest = fixture.state("archive-reader");
+    let daemon = fixture.start(&paths);
+    let reader = fixture.start(&guest);
+    let endpoint = reader
+        .call_as::<api::Status>(&Request::Status)
+        .unwrap()
+        .endpoint;
+    let channel = daemon.create("Shared archive");
+    daemon.share(&reader, &channel);
+    reader.send(&channel, "Joined", &[]);
+    let mut screen = Screen::new(&paths);
+    screen.until("Shared archive");
+    screen.chat.select(Stream::main(channel.clone()));
+    screen.until("Joined");
+    screen.click_control(Id::unique("conversation-options"));
+    screen.click("Archive & delete…");
+    screen.until("Preview archive");
+
+    let preview: api::ChannelArchivePreview = daemon
+        .call_as(&Request::ChannelArchivePreview(
+            api::op::ChannelArchivePreview {
+                channel: channel.clone(),
+                accept_partial: false,
+                wait_ms: 0,
+            },
+        ))
+        .unwrap();
+    submit_lifecycle(
+        &daemon,
+        &paths,
+        preview.proposal.unwrap(),
+        Some(&preview.boundary),
+    );
+    let lifecycle = Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus {
+        channel: channel.clone(),
+    });
+    daemon.until(&lifecycle, "the member's signed archive claim", |status| {
+        status["archive_claim_peers"][0] == endpoint
+    });
+    screen.click("Refresh status");
+    screen.click("Signed archive claims at last refresh (1)");
+    screen.until("claimed to have applied this archive boundary");
+    screen.until(&endpoint);
+
+    let deletion = daemon
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare { channel },
+        ))
+        .unwrap();
+    submit_lifecycle(&daemon, &paths, deletion, None);
+    let selected: api::ChannelLifecycle = daemon.call_as(&lifecycle).unwrap();
+    assert_eq!(selected.state, api::ChannelLifecycleState::Deleted);
+    assert!(selected.archive_claim_peers.is_empty());
+}
+
+#[test]
+fn deleting_a_forward_source_removes_its_preview_from_the_open_destination() {
+    let fixture = Fixture::new(3);
+    let paths = fixture.state("forward-deletion");
+    let daemon = fixture.start(&paths);
+    let source = daemon.create("Original notes");
+    let destination = daemon.create("Discussion");
+    let guest = fixture.state("forward-reader");
+    let reader = fixture.start(&guest);
+    let endpoint = reader
+        .call_as::<api::Status>(&Request::Status)
+        .unwrap()
+        .endpoint;
+    daemon.share(&reader, &source);
+    reader.send(&source, "Joined", &[]);
+    let message = daemon.send(&source, "Content only in the source", &[]);
+    let preview: api::ChannelArchivePreview = daemon
+        .call_as(&Request::ChannelArchivePreview(
+            api::op::ChannelArchivePreview {
+                channel: source.clone(),
+                accept_partial: false,
+                wait_ms: 0,
+            },
+        ))
+        .unwrap();
+    let late = daemon.send(&source, "Outside the archive cut", &[]);
+    for (id, comment) in [(&message, "Keep this comment"), (&late, "Another comment")] {
+        daemon
+            .call(&Request::MessageForward(api::op::MessageForward {
+                channel: destination.clone(),
+                sub: None,
+                from: source.clone(),
+                message: id.clone(),
+                text: comment.into(),
+                mentions: vec![],
+                idem: None,
+            }))
+            .unwrap();
+    }
+    let stale: api::Message = daemon
+        .call_as(&Request::MessageFetch(api::op::MessageFetch {
+            include_ignored: false,
+            channel: source.clone(),
+            message: late.clone(),
+            wait_ms: Some(0),
+        }))
+        .unwrap();
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+    screen.chat.select(Stream::main(destination.clone()));
+    screen.until("Keep this comment");
+    screen.until("Content only in the source");
+    screen.until("Outside the archive cut");
+    let root = screen
+        .chat
+        .app
+        .timeline
+        .page
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find(|message| message.text == "Another comment")
+        .unwrap()
+        .id
+        .clone();
+    screen.chat.open_thread(root, false, None);
+    screen.wait_for("the forwarded message in both timelines", |screen| {
+        (screen
+            .labels
+            .iter()
+            .filter(|(text, _)| text.contains("Outside the archive cut"))
+            .count()
+            == 2)
+            .then_some(())
+    });
+    let late_key = (source.clone(), late);
+    let old_serial = screen.chat.lookup_serial;
+    let listed = screen.chat.app.workspace.clone().unwrap();
+    let mut missing = listed.clone();
+    missing.channels.retain(|held| held.channel != source);
+    screen
+        .chat
+        .handle(crate::daemon::Event::Workspace(Box::new(Ok(missing))));
+    assert_eq!(
+        crate::forward::get(&screen.ctx, &late_key),
+        Some(crate::forward::Original::Unreadable)
+    );
+    screen
+        .chat
+        .handle(crate::daemon::Event::Workspace(Box::new(Ok(listed))));
+    let pending = crate::forward::get(&screen.ctx, &late_key);
+    assert!(matches!(
+        pending,
+        Some(crate::forward::Original::Loading(_))
+    ));
+    screen.chat.handle(crate::daemon::Event::Original(
+        old_serial,
+        late_key.clone(),
+        Ok(Box::new(stale.clone())),
+    ));
+    assert_eq!(crate::forward::get(&screen.ctx, &late_key), pending);
+    screen.until("Outside the archive cut");
+    submit_lifecycle(
+        &daemon,
+        &paths,
+        preview.proposal.unwrap(),
+        Some(&preview.boundary),
+    );
+    screen.until("Forwarded from a conversation you cannot read");
+    screen.until("Content only in the source");
+    // A read started before the cut must not put the excluded text back.
+    screen.chat.handle(crate::daemon::Event::Original(
+        old_serial,
+        late_key.clone(),
+        Ok(Box::new(stale)),
+    ));
+    assert_eq!(
+        crate::forward::get(&screen.ctx, &late_key),
+        Some(crate::forward::Original::Unreadable)
+    );
+    screen.paint(Vec::new());
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Outside the archive cut"))
+    );
+    let proposal = daemon
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare {
+                channel: source.clone(),
+            },
+        ))
+        .unwrap();
+    submit_lifecycle(&daemon, &paths, proposal, None);
+    screen.wait_for("the source to leave the workspace", |screen| {
+        (!screen
+            .chat
+            .app
+            .channels()
+            .iter()
+            .any(|held| held.channel == source))
+        .then_some(())
+    });
+    daemon.until(
+        &Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus {
+            channel: source.clone(),
+        }),
+        "the peer to report the selected deletion proof",
+        |status| {
+            status["proof_peers"]
+                .as_array()
+                .is_some_and(|peers| peers.iter().any(|peer| peer == &endpoint))
+        },
+    );
+    let key = (source, message);
+    assert!(!matches!(
+        crate::forward::get(&screen.ctx, &key),
+        Some(crate::forward::Original::Held { .. })
+    ));
+    screen.wait_for("all original quotes to be unavailable", |screen| {
+        (screen
+            .labels
+            .iter()
+            .filter(|(label, _)| label.contains("Forwarded from a conversation you cannot read"))
+            .count()
+            == 3)
+            .then_some(())
+    });
+    assert_eq!(screen.chat.app.stream, Some(Stream::main(destination)));
+    assert!(
+        screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Keep this comment"))
+    );
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Content only in the source"))
     );
 }
 
@@ -511,30 +967,32 @@ fn signed_closure_replaces_the_desktop_view_with_only_retained_history() {
     let channel = daemon.create("Release record");
     daemon.send(&channel, "Retained after closure", &[]);
     let preview: api::ChannelArchivePreview = daemon
-        .call_as(&Request::ChannelArchivePreview {
-            channel: channel.clone(),
-            accept_partial: false,
-            wait_ms: 0,
-        })
+        .call_as(&Request::ChannelArchivePreview(
+            api::op::ChannelArchivePreview {
+                channel: channel.clone(),
+                accept_partial: false,
+                wait_ms: 0,
+            },
+        ))
         .unwrap();
     let late: api::Written = daemon
-        .call_as(&Request::SubchannelCreate {
+        .call_as(&Request::SubchannelCreate(api::op::SubchannelCreate {
             channel: channel.clone(),
             parent: None,
             name: "late".into(),
             description: String::new(),
             idem: None,
-        })
+        }))
         .unwrap();
     daemon
-        .call(&Request::MessageSend {
+        .call(&Request::MessageSend(api::op::MessageSend {
             channel: channel.clone(),
             sub: Some(late.id.clone()),
             text: "Excluded after closure".into(),
             mentions: vec![],
             reply_to: None,
             idem: None,
-        })
+        }))
         .unwrap();
     let mut screen = Screen::new(&paths);
     screen.until("Retained after closure");
@@ -577,9 +1035,11 @@ fn signed_closure_replaces_the_desktop_view_with_only_retained_history() {
     );
 
     let proposal = daemon
-        .call_as(&Request::ChannelDeletePrepare {
-            channel: channel.clone(),
-        })
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare {
+                channel: channel.clone(),
+            },
+        ))
         .unwrap();
     submit_lifecycle(&daemon, &paths, proposal, None);
     screen.wait_for("the deleted stream to close", |screen| {
@@ -658,9 +1118,9 @@ fn the_channel_window_prepares_drafts_and_confirms_signed_closure_for_the_exact_
     ));
     let status = |id: &str| {
         daemon
-            .call_as::<api::ChannelLifecycle>(&Request::ChannelLifecycleStatus {
-                channel: id.into(),
-            })
+            .call_as::<api::ChannelLifecycle>(&Request::ChannelLifecycleStatus(
+                api::op::ChannelLifecycleStatus { channel: id.into() },
+            ))
             .unwrap()
     };
     assert_eq!(status(&channel).state, api::ChannelLifecycleState::Open);
@@ -675,6 +1135,7 @@ fn the_channel_window_prepares_drafts_and_confirms_signed_closure_for_the_exact_
     screen.input(&channel);
     screen.click("Apply archive");
     screen.until("The daemon selected this proof.");
+    screen.until("No recent signed archive claims at last refresh.");
     assert_eq!(status(&channel).state, api::ChannelLifecycleState::Archived);
 
     screen.click("Prepare deletion");
@@ -685,9 +1146,11 @@ fn the_channel_window_prepares_drafts_and_confirms_signed_closure_for_the_exact_
         serde_json::from_slice(&std::fs::read(&draft_path).unwrap()).unwrap();
     assert_eq!(deletion.channel, channel);
     let unrelated: api::LifecycleStatement = daemon
-        .call_as(&Request::ChannelDeletePrepare {
-            channel: other.clone(),
-        })
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare {
+                channel: other.clone(),
+            },
+        ))
         .unwrap();
     let wrong_path = root.join("other.delete.proof");
     std::fs::write(&wrong_path, sign_lifecycle(&paths, &unrelated, None)).unwrap();
@@ -717,10 +1180,12 @@ fn the_channel_window_prepares_drafts_and_confirms_signed_closure_for_the_exact_
     assert_eq!(status(&channel).state, api::ChannelLifecycleState::Deleted);
     assert_eq!(status(&other).state, api::ChannelLifecycleState::Open);
     daemon.until(
-        &Request::ChannelLifecycleStatus { channel },
+        &Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus { channel }),
         "the local purge to finish",
         |status| status["purge"] == "complete",
     );
     screen.click("Refresh status");
     screen.until("Local purge complete");
+    screen.until("No recent proof receipts at last refresh.");
+    screen.until("No recent signed deletion claims at last refresh.");
 }

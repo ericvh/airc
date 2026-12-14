@@ -16,6 +16,7 @@ native = ["dep:eframe", "dep:pollster", "dep:rfd", "dep:wgpu", "dep:muda", "dep:
 
 [dependencies]
 airc-proto.workspace = true
+airc-conversation.workspace = true
 airc-api.workspace = true
 airc-state.workspace = true
 airc-net.workspace = true

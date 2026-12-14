@@ -10,6 +10,12 @@ Changing a device preference saves it immediately. Closing the window
 saves its size if it changed. AiRC skips the size of a maximized or
 full-screen window.
 
+When an SSH connection opens or its channel list changes, AiRC checks
+missing channels associated with that connection's countdowns and handled
+mute imports. Only a confirmed deletion from the pinned daemon clears those
+records. Other identities keep their countdowns and import history. Shared
+legacy rules stay in the file for other connections.
+
 ## Window, preferences and typography
 
 The example shows the default window and text settings. It includes the
@@ -17,7 +23,7 @@ optional `update_check` with daily checks enabled. AiRC leaves this field
 out until you answer the [update question](gui.md#update-check).
 
 ```yaml
-version: 14
+version: 16
 window:
   width: 1180     # points, minimum 650
   height: 780     # points, minimum 480
@@ -44,17 +50,28 @@ use `mint`, `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green` and
 `graphite`. Use `system` to follow macOS or a quoted `"#rrggbb"` value to
 choose a custom colour.
 
+## GitHub CLI
+
+[Settings → Integrations](gui-messages.md#github-previews) stores the optional
+absolute path in `github.executable`. Without it AiRC searches absolute
+directories on `PATH` and common install directories, including Homebrew.
+`github.repositories` stores each allowed github.com repository with
+the AiRC identity and daemon location. Both fields default to empty.
+Credentials, cached source and GitHub responses stay out of this file.
+
 ## Typography
 
 - Message text is set in Lato 2 (SIL Open Font License 1.1), bundled in
   `crates/gui/assets/fonts`. Glyphs it lacks, such as emoji and some symbols,
   come from egui's fonts. Code, keys, and hashes stay in egui's monospaced
-  face.
-- Rows wrap at 90% of the width remaining after the avatar column,
-  insets and any card padding.
-  The remaining 10% stays clear at the right. The hover actions straddle
-  the row's top edge. On a row without an author line they can cover the
-  end of its first line.
+  face. Lato uses semibold for strong emphasis and bold for author
+  names, headings and table headers. Inline code has a lightly shaded
+  background. Common measurements such as `100 ms` wrap together in prose.
+- In the docked thread side pane, messages use all the space left after
+  the avatar column, insets and any card padding. In the main timeline
+  and floating thread window, text wraps at 90% of that space.
+  The hover actions straddle the row's top edge. On a row without an
+  author line they can cover the end of its first line.
 - The sizes of names, times, headings, code, and the text of controls are
   fixed multiples of `size`. The multiples are the constants of
   `typography.rs`.
@@ -111,14 +128,17 @@ remote_countdowns:    # each SSH daemon's running countdowns, by pinned identity
       text: Deploy
 deleted_local_channels:
   - ch:GROUP_DELETED
+deleted_remote_channels:
+  "REMOTE_IDENTITY":
+    - ch:REMOTE_GROUP_DELETED
 ```
 
 ## Version checks
 
 | File version | Startup behaviour |
 |---|---|
-| Current (14) | Reads it. An unknown key stops the client. |
-| Older (1–13) | Fills in the defaults of added settings. At launch it saves the original bytes as `gui.yaml.vN`, where N is the old version, and writes the current version. |
+| Current (16) | Reads it. An unknown key stops the client. |
+| Older (1–15) | Fills in the defaults of added settings. At launch it saves the original bytes as `gui.yaml.vN`, where N is the old version, and writes the current version. |
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | Missing, zero or non-integer version | Stops with a message on stderr. |
 
@@ -131,6 +151,8 @@ version before the upgrade. New fields take their defaults.
 
 | Version | Change |
 |---|---|
+| 16 | Add optional GitHub CLI path and per-repository preview permissions. No repository is enabled by the upgrade. |
+| 15 | Remember confirmed remote deletions by pinned SSH identity. Earlier files start with no remote tombstones. |
 | 14 | Record local group tombstones and remove the deleted groups' local countdowns and legacy mute records. |
 | 13 | Track handled legacy notification mutes by daemon location and identity. Keep the version 12 rules as a local fallback. Upgrading sends no rules. |
 | 12 | Store `remote_countdowns` by pinned SSH identity. Version 11 had no daemon identity, so its countdowns stay in the local list. |

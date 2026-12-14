@@ -22,6 +22,13 @@ const MAX_RECEIVED_SIDE: u32 = 1024;
 /// local identity.
 #[derive(Clone, Default)]
 pub(crate) struct People {
+    pub group: Option<String>,
+    pub channels: HashMap<String, String>,
+    pub paths: HashMap<String, String>,
+    /// Only canonical subscription paths resolve by name. A losing
+    /// announcement can still have a display name in `paths`.
+    pub subchannels: HashMap<String, String>,
+    pub roles: HashMap<String, &'static str>,
     pub faces: HashMap<String, TextureHandle>,
     pub statuses: HashMap<String, StatusText>,
     /// What a glance shows of each participant beyond picture and status.
@@ -33,6 +40,37 @@ pub(crate) struct People {
 }
 
 impl People {
+    pub fn subchannel(&self, channel: &str, token: &str) -> Option<crate::daemon::Stream> {
+        if self.group.as_deref() != Some(channel) {
+            return None;
+        }
+        let id = if token.starts_with("msg:") && self.paths.contains_key(token) {
+            token
+        } else {
+            self.subchannels
+                .get(token.strip_prefix('#').unwrap_or(token))?
+        };
+        Some(crate::daemon::Stream {
+            channel: channel.into(),
+            sub: Some(id.into()),
+        })
+    }
+
+    pub fn location(&self, channel: &str, sub: Option<&str>) -> String {
+        let label = match sub {
+            Some(sub) => self
+                .paths
+                .get(sub)
+                .filter(|_| self.group.as_deref() == Some(channel))
+                .map_or_else(|| crate::theme::short(sub), String::as_str),
+            None => self
+                .channels
+                .get(channel)
+                .map_or_else(|| crate::theme::short(channel), String::as_str),
+        };
+        format!("#{}", literal(label, false))
+    }
+
     fn id() -> Id {
         Id::unique("people")
     }

@@ -1,51 +1,20 @@
 //! Stateless protocol rules, exercised on two suites with different key,
 //! signature, and digest lengths.
 
-use std::sync::Arc;
-
+mod support;
 use airc_crypto::suites::Classic;
 use airc_crypto::suites::insecure::Insecure;
-use airc_crypto::{
-    KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy, Signature, SuiteId,
-};
+use airc_crypto::{KemPublicKey, KemSecretKey, PublicKey, SeededEntropy};
 use airc_proto::{
-    AclOp, AuthorLog, AvatarFormat, BareLog, Body, Chain, ChannelId, ChannelScope, Content,
-    Delegation, Envelope, EpochKeys, Error, FORWARD_VERSION, Genesis, Grant, HistoryAccess,
-    IdemKey, KeyBundle, KeyUpdate, MAX_ENVELOPE_VERSION, MIN_WIRE_VERSION, Mention, MentionTarget,
-    MsgId, Observer, ParticipantKind, Role, Sealed, Signable, Signed, Slot, Span, Summary,
-    TransportBinding, TransportKind, WIRE_VERSION, Wire, Wrap, decode_strict, encode,
-    signing_input, verify_chain,
+    AclOp, AuthorLog, BARE_WIRE_VERSION, BareLog, Body, Chain, ChannelId, Content, Envelope,
+    EpochKeys, Error, FORWARD_VERSION, Grant, HistoryAccess, KEYLESS_WIRE_VERSION, KeyBundle,
+    KeyUpdate, MAX_ENVELOPE_VERSION, MIN_WIRE_VERSION, Mention, MentionTarget, MsgId, Observer,
+    ParticipantKind, Role, Sealed, Signed, Slot, Summary, WIRE_VERSION, Wire, Wrap, decode_strict,
+    encode,
 };
 
-fn registry() -> Registry {
-    let mut registry = Registry::default();
-    registry.register(Arc::new(Insecure)).unwrap();
-    registry
-}
-
-fn key(suite: SuiteId, seed: &str) -> (SecretKey, PublicKey) {
-    registry()
-        .get(suite)
-        .unwrap()
-        .sig_keygen(&mut SeededEntropy::new(seed.as_bytes()))
-        .unwrap()
-}
-
-fn genesis(creator: &PublicKey, nonce: u8) -> Genesis {
-    Genesis {
-        suite: creator.suite,
-        creator: creator.clone(),
-        name: "ops".into(),
-        creator_kem: kem("creator").1,
-        creator_chain: Vec::new(),
-        nonce: [nonce; 16],
-        observers: Vec::new(),
-        max_hops: airc_proto::limits::DEFAULT_MAX_HOPS,
-        sub_lifetime_ms: airc_proto::limits::DEFAULT_SUB_LIFETIME_MS,
-        max_subs: airc_proto::limits::DEFAULT_MAX_SUBS,
-    }
-}
-
+use airc_proto::verify_chain;
+use support::*;
 fn kem(seed: &str) -> (KemSecretKey, KemPublicKey) {
     registry()
         .get(Classic::ID)
@@ -62,6 +31,18 @@ fn update(
     fresh: bool,
     recipients: &[(&PublicKey, &KemPublicKey)],
 ) -> KeyUpdate {
+    update_as(channel, author, seq, fresh, recipients, false)
+}
+
+/// As [`update`], with the recipients named when `named`.
+fn update_as(
+    channel: &ChannelId,
+    author: &PublicKey,
+    seq: u64,
+    fresh: bool,
+    recipients: &[(&PublicKey, &KemPublicKey)],
+    named: bool,
+) -> KeyUpdate {
     let registry = registry();
     let mut entropy = SeededEntropy::new(b"keys");
     let bundle = KeyBundle {
@@ -77,7 +58,15 @@ fn update(
     let mut wraps: Vec<Wrap> = recipients
         .iter()
         .map(|(recipient, kem)| {
-            Wrap::seal(slot, recipient, kem, &bundle, &registry, &mut entropy).unwrap()
+            Wrap::seal(
+                slot,
+                airc_proto::Recipient::of(recipient, named),
+                kem,
+                &bundle,
+                &registry,
+                &mut entropy,
+            )
+            .unwrap()
         })
         .collect();
     wraps.sort_by(|a, b| a.recipient.cmp(&b.recipient));
@@ -98,21 +87,6 @@ fn create(creator: &PublicKey, nonce: u8) -> Body {
     Body::Acl(AclOp::Create(genesis, keys))
 }
 
-fn group(creator: &PublicKey) -> ChannelId {
-    genesis(creator, 0).channel_id(&registry()).unwrap()
-}
-
-/// Keys of the one epoch the tests seal under.
-fn epoch(channel: &ChannelId) -> (MsgId, EpochKeys) {
-    let keys = EpochKeys::generate(
-        channel.suite(),
-        &registry(),
-        &mut SeededEntropy::new(b"test epoch"),
-    )
-    .unwrap();
-    (MsgId(channel.digest().clone()), keys)
-}
-
 #[test]
 fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
     use airc_crypto::suites::PostQuantum;
@@ -128,7 +102,7 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
         .map(|index| key(PostQuantum::ID, &format!("pq owner {index}")).1)
         .collect();
     owners.sort_unstable();
-    let declaration = Body::Quorum(QuorumOp::Declare {
+    let declaration = Body::Quorum(Box::new(QuorumOp::Declare {
         declaration: QuorumDeclaration {
             name: "quorum".into(),
             electorate: Electorate::Owners(owners),
@@ -137,7 +111,7 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
             kind: QuorumKind::Vote { deadline_ms: 10 },
         },
         roster: epoch.clone(),
-    });
+    }));
     let declaration_slot = Slot {
         channel: &channel,
         author: &author,
@@ -164,7 +138,7 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
     }
     .seal(&secret, &registry)
     .unwrap();
-    let relay = Body::Quorum(QuorumOp::DeclarationProof(signed));
+    let relay = Body::Quorum(Box::new(QuorumOp::DeclarationProof(signed)));
     let relay_slot = Slot {
         seq: 1,
         ..declaration_slot
@@ -195,261 +169,11 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
     assert_eq!(sealed.open(chat_slot, &keys, &registry).unwrap(), chat);
 }
 
-fn slot<'a>(channel: &'a ChannelId, author: &'a PublicKey) -> Slot<'a> {
-    Slot {
-        channel,
-        author,
-        seq: 0,
-    }
-}
-
-/// Entry 0 of `author` with a sealed chat message.
-fn try_chat(channel: &ChannelId, author: &PublicKey, content: Content) -> Result<Envelope, Error> {
-    let (id, keys) = epoch(channel);
-    let body = Body::Chat {
-        content,
-        reply_to: None,
-    };
-    let sealed = Sealed::seal(
-        slot(channel, author),
-        Chain::Content,
-        &id,
-        &keys,
-        &body,
-        &registry(),
-    )?;
-    Ok(entry(channel, author, Body::Sealed(sealed)))
-}
-
-fn chat(channel: &ChannelId, author: &PublicKey, content: Content) -> Envelope {
-    try_chat(channel, author, content).unwrap()
-}
-
-/// The decrypted body of an entry made by [`chat`].
-fn opened(envelope: &Envelope) -> Body {
-    let Body::Sealed(sealed) = &envelope.body else {
-        return envelope.body.clone();
-    };
-    let (_, keys) = epoch(&envelope.channel);
-    sealed
-        .open(
-            slot(&envelope.channel, &envelope.author),
-            &keys,
-            &registry(),
-        )
-        .unwrap()
-}
-
-/// Entry 0 of `author`, citing a placeholder ACL reference where one is required.
-fn entry(channel: &ChannelId, author: &PublicKey, body: Body) -> Envelope {
-    let mut envelope = Envelope::new(channel.clone(), author.clone(), 0, None, body);
-    if !channel.is_direct() && !matches!(envelope.body, Body::Acl(AclOp::Create(..))) {
-        envelope.auth = vec![MsgId(channel.digest().clone())];
-    }
-    envelope
-}
-
-fn delegation(issuer: &PublicKey, subject: &PublicKey) -> Delegation {
-    Delegation {
-        issuer: issuer.clone(),
-        subject: subject.clone(),
-        kind: ParticipantKind::Agent,
-        may_delegate: false,
-        channels: ChannelScope::Any,
-        not_before_ms: 1_000,
-        not_after_ms: Some(2_000),
-        sub: false,
-    }
-}
-
 fn invalid<T: std::fmt::Debug>(result: Result<T, Error>) -> &'static str {
     match result {
         Err(Error::Invalid(reason)) => reason,
         other => panic!("expected Error::Invalid, got {other:?}"),
     }
-}
-
-fn chain_error<T: std::fmt::Debug>(result: Result<T, Error>) -> &'static str {
-    match result {
-        Err(Error::Chain(reason)) => reason,
-        other => panic!("expected Error::Chain, got {other:?}"),
-    }
-}
-
-#[test]
-fn envelope_round_trips_on_every_suite() {
-    let registry = registry();
-    for suite in [Classic::ID, Insecure::ID] {
-        let (secret, author) = key(suite, "alice");
-        let channel = group(&author);
-        let envelope = chat(&channel, &author, Content::text("hello"));
-        let signed = envelope.seal(&secret, &registry).unwrap();
-
-        let wire = encode(&signed).unwrap();
-        let received: Signed<Envelope> = decode_strict(&wire).unwrap();
-        let verified = Envelope::open(&received, &registry).unwrap();
-
-        assert_eq!(verified.envelope, envelope);
-        assert_eq!(verified.id.0.suite, suite);
-    }
-}
-
-#[test]
-fn id_is_a_function_of_content_only() {
-    let registry = registry();
-    let (secret, author) = key(Classic::ID, "alice");
-    let channel = group(&author);
-    let envelope = chat(&channel, &author, Content::text("hello"));
-
-    let first = Envelope::open(&envelope.seal(&secret, &registry).unwrap(), &registry).unwrap();
-    let again = Envelope::open(&envelope.seal(&secret, &registry).unwrap(), &registry).unwrap();
-    assert_eq!(first.id, again.id);
-
-    let mut other = envelope;
-    other.idem = Some(IdemKey([1; 16]));
-    let other = Envelope::open(&other.seal(&secret, &registry).unwrap(), &registry).unwrap();
-    assert_ne!(first.id, other.id);
-}
-
-#[test]
-fn tampering_is_rejected() {
-    let registry = registry();
-    let (secret, author) = key(Classic::ID, "alice");
-    let channel = group(&author);
-    let signed = chat(&channel, &author, Content::text("hello"))
-        .seal(&secret, &registry)
-        .unwrap();
-
-    let mut payload = signed.payload().to_vec();
-    let last = payload.len() - 1;
-    payload[last] ^= 1;
-    let forged = Signed::<Envelope>::from_parts(payload, signed.signature().clone());
-    assert!(Envelope::open(&forged, &registry).is_err());
-
-    let mut signature = signed.signature().clone();
-    signature.bytes[0] ^= 1;
-    let forged = Signed::<Envelope>::from_parts(signed.payload().to_vec(), signature);
-    assert_eq!(
-        Envelope::open(&forged, &registry).err(),
-        Some(Error::Crypto(airc_crypto::Error::InvalidSignature))
-    );
-}
-
-#[test]
-fn signature_does_not_transfer_between_domains() {
-    let registry = registry();
-    let (secret, identity) = key(Classic::ID, "alice");
-    let binding = TransportBinding {
-        identity,
-        transport: TransportKind::Iroh,
-        node_id: vec![9; 32],
-        not_after_ms: 10,
-    };
-    let signed = Signed::seal(&binding, &secret, &registry).unwrap();
-    assert_eq!(signed.open(&registry).unwrap().value, binding);
-
-    let suite = registry.get(Classic::ID).unwrap();
-    let wrong_domain = suite
-        .sign(&secret, &signing_input(Envelope::DOMAIN, signed.payload()))
-        .unwrap();
-    let forged = Signed::<TransportBinding>::from_parts(signed.payload().to_vec(), wrong_domain);
-    assert_eq!(
-        forged.open(&registry).err(),
-        Some(Error::Crypto(airc_crypto::Error::InvalidSignature))
-    );
-}
-
-#[test]
-fn non_canonical_payload_is_rejected_even_when_signed() {
-    let registry = registry();
-    let (secret, author) = key(Classic::ID, "alice");
-    let channel = group(&author);
-    let mut payload = encode(&chat(&channel, &author, Content::text("hello"))).unwrap();
-    payload.push(0);
-    let signature: Signature = registry
-        .get(Classic::ID)
-        .unwrap()
-        .sign(&secret, &signing_input(Envelope::DOMAIN, &payload))
-        .unwrap();
-    let signed = Signed::<Envelope>::from_parts(payload, signature);
-    assert_eq!(
-        Envelope::open(&signed, &registry).err(),
-        Some(Error::NonCanonical)
-    );
-}
-
-#[test]
-fn a_locally_sealed_envelope_is_what_opening_it_gives() {
-    let registry = registry();
-    for suite in [Classic::ID, Insecure::ID] {
-        let (secret, author) = key(suite, "alice");
-        let channel = group(&author);
-        let envelope = chat(&channel, &author, Content::text("hello"));
-        let (signed, verified) = envelope.clone().seal_verified(&secret, &registry).unwrap();
-        assert_eq!(signed, envelope.seal(&secret, &registry).unwrap());
-        let opened = Envelope::open(&signed, &registry).unwrap();
-        assert_eq!(
-            (&verified.id, &verified.envelope),
-            (&opened.id, &opened.envelope)
-        );
-        let peeked = signed.peek(&registry).unwrap();
-        assert_eq!(
-            (MsgId(peeked.id().clone()), peeked.value()),
-            (opened.id.clone(), &opened.envelope)
-        );
-        let reopened = peeked.open(&registry).unwrap();
-        assert_eq!(
-            (MsgId(reopened.id), reopened.value),
-            (opened.id, opened.envelope)
-        );
-    }
-    let (mallory, _) = key(Classic::ID, "mallory");
-    let (_, author) = key(Classic::ID, "alice");
-    let envelope = chat(&group(&author), &author, Content::text("hello"));
-    assert_eq!(
-        envelope.seal_verified(&mallory, &registry).err(),
-        Some(Error::SignerMismatch)
-    );
-}
-
-#[test]
-fn seal_requires_the_authors_key() {
-    let registry = registry();
-    let (_, author) = key(Classic::ID, "alice");
-    let (mallory, _) = key(Classic::ID, "mallory");
-    let channel = group(&author);
-    let envelope = chat(&channel, &author, Content::text("hello"));
-    assert_eq!(
-        envelope.seal(&mallory, &registry).err(),
-        Some(Error::SignerMismatch)
-    );
-}
-
-#[test]
-fn unknown_suite_is_rejected() {
-    let (secret, author) = key(Insecure::ID, "alice");
-    let channel = group(&author);
-    let signed = chat(&channel, &author, Content::text("hello"))
-        .seal(&secret, &registry())
-        .unwrap();
-    assert_eq!(
-        Envelope::open(&signed, &Registry::default()).err(),
-        Some(Error::Crypto(airc_crypto::Error::UnknownSuite(
-            Insecure::ID
-        )))
-    );
-}
-
-#[test]
-fn author_must_use_the_channel_suite() {
-    let registry = registry();
-    let (_, creator) = key(Classic::ID, "alice");
-    let (secret, outsider) = key(Insecure::ID, "bob");
-    let envelope = chat(&group(&creator), &outsider, Content::text("hello"));
-    assert_eq!(
-        invalid(envelope.seal(&secret, &registry)),
-        "author key is not of the channel suite"
-    );
 }
 
 #[test]
@@ -605,118 +329,6 @@ fn direct_channel_is_symmetric_and_has_no_acl() {
 }
 
 #[test]
-fn mentions_address_by_signed_target_not_by_text() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let (_, bot) = key(Classic::ID, "bot");
-    let (_, bot_owner) = key(Classic::ID, "bob");
-    let (_, sibling) = key(Classic::ID, "sibling");
-    let (_, stranger) = key(Classic::ID, "carol");
-    let channel = group(&alice);
-
-    let plain = chat(&channel, &alice, Content::text("@bot do the thing"));
-    assert!(!plain.addresses(&opened(&plain), &bot, &bot_owner));
-
-    let mention = |target, span| Mention { target, span };
-    let direct = chat(
-        &channel,
-        &alice,
-        Content {
-            text: "@bot do the thing".into(),
-            mentions: vec![mention(
-                MentionTarget::Identity(bot.clone()),
-                Some(Span { start: 0, end: 4 }),
-            )],
-            attachments: Vec::new(),
-        },
-    );
-    direct.seal(&secret, &registry).unwrap();
-    assert!(direct.addresses(&opened(&direct), &bot, &bot_owner));
-    assert!(!direct.addresses(&opened(&direct), &sibling, &bot_owner));
-    assert!(!direct.addresses(&opened(&direct), &alice, &alice));
-
-    let by_owner = chat(
-        &channel,
-        &alice,
-        Content {
-            text: "any of bob's agents".into(),
-            mentions: vec![mention(MentionTarget::Owner(bot_owner.clone()), None)],
-            attachments: Vec::new(),
-        },
-    );
-    assert!(by_owner.addresses(&opened(&by_owner), &bot, &bot_owner));
-    assert!(by_owner.addresses(&opened(&by_owner), &sibling, &bot_owner));
-    assert!(!by_owner.addresses(&opened(&by_owner), &stranger, &stranger));
-
-    let everyone = chat(
-        &channel,
-        &alice,
-        Content {
-            text: "all".into(),
-            mentions: vec![mention(MentionTarget::Everyone, None)],
-            attachments: Vec::new(),
-        },
-    );
-    assert!(everyone.addresses(&opened(&everyone), &stranger, &stranger));
-}
-
-#[test]
-fn mention_spans_are_validated() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let (_, bot) = key(Classic::ID, "bot");
-    let channel = group(&alice);
-    let with_spans = |text: &str, spans: &[(u32, u32)]| {
-        try_chat(
-            &channel,
-            &alice,
-            Content {
-                text: text.into(),
-                mentions: spans
-                    .iter()
-                    .map(|&(start, end)| Mention {
-                        target: MentionTarget::Identity(bot.clone()),
-                        span: Some(Span { start, end }),
-                    })
-                    .collect(),
-                attachments: Vec::new(),
-            },
-        )
-        .and_then(|e| e.seal(&secret, &registry))
-    };
-
-    with_spans("@a @b", &[(0, 2), (3, 5)]).unwrap();
-    assert_eq!(
-        invalid(with_spans("@a", &[(0, 3)])),
-        "mention span out of range"
-    );
-    assert_eq!(
-        invalid(with_spans("@a", &[(1, 1)])),
-        "mention span out of range"
-    );
-    assert_eq!(
-        invalid(with_spans("é", &[(0, 1)])),
-        "mention span splits a character"
-    );
-    assert_eq!(
-        invalid(with_spans("@a @b", &[(3, 5), (0, 2)])),
-        "mention spans overlap or are unordered"
-    );
-}
-
-#[test]
-fn oversized_text_is_rejected() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let channel = group(&alice);
-    let text = "x".repeat(airc_proto::limits::MAX_TEXT_BYTES + 1);
-    assert!(matches!(
-        try_chat(&channel, &alice, Content::text(text)).and_then(|e| e.seal(&secret, &registry)),
-        Err(Error::TooLarge { what: "text", .. })
-    ));
-}
-
-#[test]
 fn grant_carries_history_mode_and_chain() {
     let registry = registry();
     let (owner_secret, owner) = key(Classic::ID, "bob");
@@ -760,112 +372,6 @@ fn grant_carries_history_mode_and_chain() {
 }
 
 #[test]
-fn delegation_chain_rules() {
-    let registry = registry();
-    let (owner_secret, owner) = key(Classic::ID, "owner");
-    let (agent_secret, agent) = key(Classic::ID, "agent");
-    let (_, sub) = key(Classic::ID, "sub");
-    let (_, stranger) = key(Classic::ID, "stranger");
-    let channel = group(&owner);
-    let elsewhere = genesis(&owner, 7).channel_id(&registry).unwrap();
-    let seal = |d: &Delegation, secret: &SecretKey| Signed::seal(d, secret, &registry).unwrap();
-
-    let root = verify_chain(&[], &owner, None, 0, &registry).unwrap();
-    assert_eq!((root.owner, root.kind), (owner.clone(), None));
-
-    let leaf = seal(&delegation(&owner, &agent), &owner_secret);
-    let one = [leaf.clone()];
-    verify_chain(&one, &agent, None, 1_000, &registry).unwrap();
-    assert_eq!(
-        chain_error(verify_chain(&one, &agent, None, 999, &registry)),
-        "link not yet valid"
-    );
-    assert_eq!(
-        chain_error(verify_chain(&one, &agent, None, 2_000, &registry)),
-        "link expired"
-    );
-    assert_eq!(
-        chain_error(verify_chain(&one, &stranger, None, 1_500, &registry)),
-        "chain does not end at the subject"
-    );
-
-    let onward = seal(&delegation(&agent, &sub), &agent_secret);
-    assert_eq!(
-        chain_error(verify_chain(
-            &[leaf, onward.clone()],
-            &sub,
-            None,
-            1_500,
-            &registry
-        )),
-        "issuer may not delegate"
-    );
-
-    let mut delegable = delegation(&owner, &agent);
-    delegable.may_delegate = true;
-    delegable.channels = ChannelScope::Only(vec![channel.clone()]);
-    let delegable = seal(&delegable, &owner_secret);
-    let two = [delegable.clone(), onward.clone()];
-    let principal = verify_chain(&two, &sub, Some(&channel), 1_500, &registry).unwrap();
-    assert_eq!(principal.owner, owner);
-    assert_eq!(
-        chain_error(verify_chain(&two, &sub, Some(&elsewhere), 1_500, &registry)),
-        "channel outside delegation scope"
-    );
-
-    let unrelated = seal(&delegation(&owner, &sub), &owner_secret);
-    assert_eq!(
-        chain_error(verify_chain(
-            &[delegable, unrelated],
-            &sub,
-            None,
-            1_500,
-            &registry
-        )),
-        "link issuer is not the previous subject"
-    );
-
-    let forged = Signed::<Delegation>::from_parts(
-        encode(&delegation(&owner, &stranger)).unwrap(),
-        onward.signature().clone(),
-    );
-    assert_eq!(
-        verify_chain(&[forged], &stranger, None, 1_500, &registry).err(),
-        Some(Error::Crypto(airc_crypto::Error::InvalidSignature))
-    );
-}
-
-#[test]
-fn malformed_delegations_are_rejected() {
-    let registry = registry();
-    let (secret, owner) = key(Classic::ID, "owner");
-    let (_, agent) = key(Classic::ID, "agent");
-    let (_, foreign) = key(Insecure::ID, "agent");
-    let seal = |d: &Delegation| Signed::seal(d, &secret, &registry);
-
-    assert_eq!(
-        invalid(seal(&delegation(&owner, &owner))),
-        "delegation to self"
-    );
-    assert_eq!(
-        invalid(seal(&delegation(&owner, &foreign))),
-        "delegation crosses suites"
-    );
-    let mut empty_window = delegation(&owner, &agent);
-    empty_window.not_after_ms = Some(empty_window.not_before_ms);
-    assert_eq!(
-        invalid(seal(&empty_window)),
-        "delegation validity window is empty"
-    );
-    let mut empty_scope = delegation(&owner, &agent);
-    empty_scope.channels = ChannelScope::Only(Vec::new());
-    assert_eq!(
-        invalid(seal(&empty_scope)),
-        "delegation scope lists no channels"
-    );
-}
-
-#[test]
 fn auth_is_required_exactly_outside_direct_channels_and_genesis() {
     let registry = registry();
     let (secret, alice) = key(Classic::ID, "alice");
@@ -894,6 +400,7 @@ fn auth_is_required_exactly_outside_direct_channels_and_genesis() {
 fn wire_messages_round_trip() {
     let registry = registry();
     let (secret, alice) = key(Classic::ID, "alice");
+    let alice_key = alice.clone();
     let channel = group(&alice);
     let signed = chat(&channel, &alice, Content::text("x"))
         .seal(&secret, &registry)
@@ -930,9 +437,32 @@ fn wire_messages_round_trip() {
     ] {
         let mut bytes = wire.to_bytes().unwrap();
         assert_eq!(bytes[0], WIRE_VERSION);
-        assert_eq!(Wire::from_bytes(&bytes).unwrap(), wire);
+        // Sync 11 names a summary's authors; they resolve to the same keys.
+        let decoded = match Wire::from_bytes(&bytes).unwrap() {
+            Wire::NamedSync {
+                bindings,
+                summaries,
+                reply,
+            } => Wire::Sync {
+                bindings,
+                summaries: summaries
+                    .into_iter()
+                    .map(|named| {
+                        named.resolve(|name| {
+                            (*name == airc_proto::author_name(&alice_key))
+                                .then(|| alice_key.clone())
+                        })
+                    })
+                    .collect(),
+                reply,
+            },
+            other => other,
+        };
+        assert_eq!(decoded, wire);
 
-        // Sync 9 is the same message without the summaries' bare positions.
+        // Sync 9 is sync 10 without the summaries' bare positions.
+        let ten = wire.to_bytes_as(BARE_WIRE_VERSION).unwrap();
+        assert_eq!(Wire::from_bytes(&ten).unwrap(), wire);
         let old = wire.to_bytes_as(MIN_WIRE_VERSION).unwrap();
         assert_eq!(old[0], MIN_WIRE_VERSION);
         let mut expected = wire.clone();
@@ -941,7 +471,7 @@ fn wire_messages_round_trip() {
                 .iter_mut()
                 .for_each(|summary| summary.bare.clear());
         } else {
-            assert_eq!(old[1..], bytes[1..]);
+            assert_eq!(old[1..], ten[1..]);
         }
         assert_eq!(Wire::from_bytes(&old).unwrap(), expected);
         assert!(wire.to_bytes_as(MIN_WIRE_VERSION - 1).is_err());
@@ -955,6 +485,358 @@ fn wire_messages_round_trip() {
         }
     }
     assert_eq!(invalid(Wire::from_bytes(&[])), "empty datagram");
+}
+
+#[test]
+fn a_payload_cut_of_its_author_joins_back_byte_for_byte() {
+    let registry = airc_crypto::Registry::default();
+    for suite in [Classic::ID, airc_crypto::suites::Hybrid::ID] {
+        let (secret, alice) = registry
+            .get(suite)
+            .unwrap()
+            .sig_keygen(&mut SeededEntropy::new(b"rows"))
+            .unwrap();
+        let signed = chat(&group(&alice), &alice, Content::text("kept once"))
+            .seal(&secret, &registry)
+            .unwrap();
+        let (cut, author) = airc_proto::cut_author(signed.payload()).unwrap();
+        assert_eq!(author, alice);
+        let key = encode(&alice).unwrap().len();
+        assert_eq!(cut.len() + key, signed.payload().len());
+        assert_eq!(
+            airc_proto::join_author(&cut, &author).unwrap(),
+            signed.payload()
+        );
+        assert!(airc_proto::join_author(&cut[..1], &author).is_err());
+    }
+}
+
+#[test]
+fn keyless_batches_carry_each_author_key_once() {
+    let registry = airc_crypto::Registry::default();
+    for suite in [Classic::ID, airc_crypto::suites::Hybrid::ID] {
+        let (secret, alice) = registry
+            .get(suite)
+            .unwrap()
+            .sig_keygen(&mut SeededEntropy::new(b"keyless"))
+            .unwrap();
+        let channel = group(&alice);
+        let batch: Vec<_> = ["one", "two", "three"]
+            .into_iter()
+            .map(|text| {
+                chat(&channel, &alice, Content::text(text))
+                    .seal(&secret, &registry)
+                    .unwrap()
+            })
+            .collect();
+        // A payload that is no envelope travels whole.
+        let whole = Signed::<Envelope>::from_parts(vec![7; 9], batch[0].signature().clone());
+        let wire = Wire::Envelopes(batch.iter().cloned().chain([whole]).collect());
+        let keyless = wire.to_bytes_as(KEYLESS_WIRE_VERSION).unwrap();
+        let full = wire.to_bytes_as(BARE_WIRE_VERSION).unwrap();
+        assert_eq!(Wire::from_bytes(&keyless).unwrap(), wire);
+        // One key for the batch instead of three; an item's key index, its
+        // tags, its empty list of other keys and its seal's tag take a few
+        // bytes.
+        let key = encode(&alice).unwrap().len();
+        assert!(
+            full.len() - keyless.len() >= 2 * (key - 9),
+            "{suite}: {} bytes keyless, {} with every key",
+            keyless.len(),
+            full.len()
+        );
+    }
+}
+
+/// A run's signature travels once in a batch; each entry keeps its path.
+#[test]
+fn keyless_batches_carry_each_run_signature_once() {
+    let registry = airc_crypto::Registry::default();
+    let suite = airc_crypto::suites::Hybrid::ID;
+    let (secret, alice) = registry
+        .get(suite)
+        .unwrap()
+        .sig_keygen(&mut SeededEntropy::new(b"runs"))
+        .unwrap();
+    let channel = group(&alice);
+    let run: Vec<_> = (0..8)
+        .map(|seq| {
+            detachable_chat(
+                &channel,
+                &alice,
+                seq,
+                airc_proto::RUN_ENVELOPE_VERSION,
+                "hello",
+            )
+        })
+        .collect();
+    let sealed: Vec<_> = Envelope::seal_run(run, &secret, &registry)
+        .unwrap()
+        .into_iter()
+        .map(|(signed, _)| signed)
+        .collect();
+    let wire = Wire::Envelopes(sealed.clone());
+    let bytes = wire.to_bytes_as(KEYLESS_WIRE_VERSION).unwrap();
+    let Wire::Envelopes(received) = Wire::from_bytes(&bytes).unwrap() else {
+        panic!("a batch of envelopes");
+    };
+    assert_eq!(received, sealed);
+    for signed in &received {
+        Envelope::open(signed, &registry).unwrap();
+    }
+    let signature = airc_proto::RunProof::decode(sealed[0].signature())
+        .unwrap()
+        .signature;
+    let full: usize = sealed
+        .iter()
+        .map(|signed| signed.signature().bytes.len())
+        .sum();
+    let once = full - 7 * signature.bytes.len();
+    let payloads: usize = sealed.iter().map(|signed| signed.payload().len()).sum();
+    assert!(
+        bytes.len() < payloads + once,
+        "{} bytes for {payloads} of payload and {once} of proofs",
+        bytes.len()
+    );
+}
+
+/// A sync 11 batch bounds the signatures it holds to verify, a run's
+/// counted once, and holds a whole run; earlier versions bound envelopes.
+#[test]
+fn sync_11_batches_bound_signatures_to_verify() {
+    let registry = airc_crypto::Registry::default();
+    let (secret, alice) = key(Classic::ID, "alice");
+    let channel = group(&alice);
+    let run = |first: u64, count: u64| -> Vec<Signed<Envelope>> {
+        let entries = (first..first + count)
+            .map(|seq| {
+                detachable_chat(
+                    &channel,
+                    &alice,
+                    seq,
+                    airc_proto::RUN_ENVELOPE_VERSION,
+                    "hi",
+                )
+            })
+            .collect();
+        Envelope::seal_run(entries, &secret, &registry)
+            .unwrap()
+            .into_iter()
+            .map(|(signed, _)| signed)
+            .collect()
+    };
+    let decodes = |envelopes: Vec<Signed<Envelope>>, version| {
+        Wire::from_bytes(&Wire::Envelopes(envelopes).to_bytes_as(version).unwrap()).is_ok()
+    };
+    let whole = |count: usize| -> Vec<Signed<Envelope>> {
+        (0..count)
+            .map(|n| {
+                chat(&channel, &alice, Content::text(format!("whole {n}")))
+                    .seal(&secret, &registry)
+                    .unwrap()
+            })
+            .collect()
+    };
+    let most = airc_proto::limits::MAX_BATCH_ENTRIES as u64;
+    assert!(decodes(run(0, most), KEYLESS_WIRE_VERSION));
+    let mut past = run(0, most);
+    past.extend(run(most, 1));
+    assert!(!decodes(past, KEYLESS_WIRE_VERSION));
+    let signatures = airc_proto::limits::MAX_BATCH;
+    assert!(decodes(whole(signatures), KEYLESS_WIRE_VERSION));
+    assert!(!decodes(whole(signatures + 1), KEYLESS_WIRE_VERSION));
+    assert!(!decodes(run(0, signatures as u64 + 1), BARE_WIRE_VERSION));
+}
+
+#[test]
+fn sync_11_batches_cut_only_keys_the_batch_repeats() {
+    let registry = registry();
+    let suite = registry.get(airc_crypto::suites::Hybrid::ID).unwrap();
+    let (secret, admin) = suite.sig_keygen(&mut SeededEntropy::new(b"admin")).unwrap();
+    let channel = group(&admin);
+    let members: Vec<(PublicKey, KemPublicKey)> = (0..8u8)
+        .map(|seed| {
+            let key = suite
+                .sig_keygen(&mut SeededEntropy::new(&[seed, 1]))
+                .unwrap()
+                .1;
+            let kem = suite
+                .kem_keygen(&mut SeededEntropy::new(&[seed, 2]))
+                .unwrap()
+                .1;
+            (key, kem)
+        })
+        .collect();
+    // The admin, author of both updates, is also a recipient of each.
+    let admin_kem = suite
+        .kem_keygen(&mut SeededEntropy::new(b"admin kem"))
+        .unwrap()
+        .1;
+    let recipients: Vec<_> = members
+        .iter()
+        .map(|(key, kem)| (key, kem))
+        .chain([(&admin, &admin_kem)])
+        .collect();
+    let batch: Vec<_> = (0..2u64)
+        .map(|seq| {
+            let mut envelope = entry(
+                &channel,
+                &admin,
+                Body::Acl(AclOp::Rekey(update(
+                    &channel,
+                    &admin,
+                    seq,
+                    true,
+                    &recipients,
+                ))),
+            );
+            envelope.seq = seq;
+            envelope.prev = seq.checked_sub(1).map(|_| MsgId(channel.digest().clone()));
+            envelope.seal(&secret, &registry).unwrap()
+        })
+        .collect();
+    let wire = Wire::Envelopes(batch);
+    let keyless = wire.to_bytes_as(KEYLESS_WIRE_VERSION).unwrap();
+    let full = wire.to_bytes_as(BARE_WIRE_VERSION).unwrap();
+    assert_eq!(Wire::from_bytes(&keyless).unwrap(), wire);
+    // Nine distinct keys occur twenty times, as the two authors and the
+    // nine recipients of each update; the batch sends each once.
+    let key = encode(&admin).unwrap().len();
+    assert!(
+        full.len() >= keyless.len() + 11 * (key - 16),
+        "{} bytes keyless, {} with every key",
+        keyless.len(),
+        full.len()
+    );
+}
+
+#[test]
+fn version_22_key_updates_name_their_recipients() {
+    let registry = registry();
+    let suite = registry.get(airc_crypto::suites::Hybrid::ID).unwrap();
+    let (secret, admin) = suite.sig_keygen(&mut SeededEntropy::new(b"admin")).unwrap();
+    let channel = group(&admin);
+    let members: Vec<_> = (0..airc_proto::limits::MAX_WRAPS as u16)
+        .map(|n| {
+            let seed = n.to_be_bytes();
+            let key = suite.sig_keygen(&mut SeededEntropy::new(&seed)).unwrap().1;
+            let (kem_secret, kem) = suite
+                .kem_keygen(&mut SeededEntropy::new(&[seed[0], seed[1], 1]))
+                .unwrap();
+            (key, kem, kem_secret)
+        })
+        .collect();
+    let recipients: Vec<_> = members.iter().map(|(key, kem, _)| (key, kem)).collect();
+    let rekey = |named| {
+        entry(
+            &channel,
+            &admin,
+            Body::Acl(AclOp::Rekey(update_as(
+                &channel,
+                &admin,
+                0,
+                true,
+                &recipients,
+                named,
+            ))),
+        )
+    };
+    let named = rekey(true);
+    assert_eq!(named.version, airc_proto::NAMED_RECIPIENTS_ENVELOPE_VERSION);
+    let sealed = named.seal(&secret, &registry).unwrap();
+    let keyed = rekey(false).seal(&secret, &registry).unwrap();
+    // Each recipient is named in 48 bytes instead of carrying its key.
+    let key = encode(&admin).unwrap().len();
+    let fingerprint = 48;
+    assert_eq!(
+        keyed.payload().len() - sealed.payload().len(),
+        members.len() * (key - fingerprint)
+    );
+    let opened = Envelope::open(&sealed, &registry).unwrap().envelope;
+    assert_eq!(opened, named);
+    let Body::Acl(AclOp::Rekey(keys)) = &opened.body else {
+        panic!("a rekey")
+    };
+    // A recipient finds its wrap by its name and opens it.
+    let (member, _, kem_secret) = &members[7];
+    assert!(keys.is_for(members.iter().map(|(key, _, _)| key)));
+    let wrap = keys
+        .wraps
+        .iter()
+        .find(|wrap| wrap.recipient.is(member))
+        .unwrap();
+    assert!(wrap.open(opened.slot(), kem_secret, &registry).is_ok());
+    // Names belong to version 22 alone, and keys to the versions before.
+    let mut early = named;
+    early.version = airc_proto::OPERATOR_ENVELOPE_VERSION;
+    assert!(early.seal(&secret, &registry).is_err());
+    let mut late = rekey(false);
+    late.version = airc_proto::NAMED_RECIPIENTS_ENVELOPE_VERSION;
+    assert!(late.seal(&secret, &registry).is_err());
+    // A direct channel's key updates carry the parties' keys.
+    let (other_secret, other) = suite.sig_keygen(&mut SeededEntropy::new(b"other")).unwrap();
+    let direct = ChannelId::direct(&admin, &other, &registry).unwrap();
+    let kems: Vec<_> = [b"a kem", b"b kem"]
+        .map(|seed| suite.kem_keygen(&mut SeededEntropy::new(seed)).unwrap().1)
+        .to_vec();
+    let parties = [(&admin, &kems[0]), (&other, &kems[1])];
+    let mut named_direct = Envelope::new(
+        direct.clone(),
+        admin.clone(),
+        0,
+        None,
+        Body::Acl(AclOp::Rekey(update_as(
+            &direct, &admin, 0, true, &parties, true,
+        ))),
+    );
+    assert!(named_direct.seal(&secret, &registry).is_err());
+    named_direct.body = Body::Acl(AclOp::Rekey(update_as(
+        &direct, &admin, 0, true, &parties, false,
+    )));
+    named_direct.version = named_direct.body.version();
+    assert!(named_direct.seal(&secret, &registry).is_ok());
+    let _ = other_secret;
+}
+
+#[test]
+fn sync_11_summaries_name_authors_by_fingerprint() {
+    let registry = airc_crypto::Registry::default();
+    let suite = registry.get(airc_crypto::suites::Hybrid::ID).unwrap();
+    let keys: Vec<_> = (0..16u8)
+        .map(|seed| {
+            suite
+                .sig_keygen(&mut SeededEntropy::new(&[seed]))
+                .unwrap()
+                .1
+        })
+        .collect();
+    let channel = group(&keys[0]);
+    let summary = |authors: usize| Wire::Sync {
+        bindings: Vec::new(),
+        summaries: vec![Summary {
+            have: keys[..authors]
+                .iter()
+                .enumerate()
+                .map(|(seq, author)| AuthorLog {
+                    author: author.clone(),
+                    ranges: vec![(0, 1_000 + seq as u64)],
+                    head: MsgId(channel.digest().clone()),
+                })
+                .collect(),
+            ..Summary::empty(channel.clone())
+        }],
+        reply: false,
+    };
+    for version in [BARE_WIRE_VERSION, KEYLESS_WIRE_VERSION] {
+        let per_author = (summary(16).to_bytes_as(version).unwrap().len()
+            - summary(0).to_bytes_as(version).unwrap().len())
+            / 16;
+        if version >= KEYLESS_WIRE_VERSION {
+            assert!(per_author <= 120, "{per_author} bytes per author");
+        } else {
+            assert!(per_author > 2_000, "{per_author} bytes per author");
+        }
+    }
 }
 
 #[test]
@@ -983,127 +865,6 @@ fn membership_and_cards_are_control_entries() {
     assert!(create(&alice, 0).is_control());
     assert!(card.is_control());
     assert!(!chat.is_control());
-}
-
-#[test]
-fn sealed_body_opens_only_with_its_key_at_its_position() {
-    let registry = registry();
-    let (_, alice) = key(Classic::ID, "alice");
-    let (_, bob) = key(Classic::ID, "bob");
-    let channel = group(&alice);
-    let epoch = MsgId(channel.digest().clone());
-    let mut entropy = SeededEntropy::new(b"epoch");
-    let keys = EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap();
-    let other = EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap();
-    let body = Body::Chat {
-        content: Content::text("the plan"),
-        reply_to: None,
-    };
-    let slot = Slot {
-        channel: &channel,
-        author: &alice,
-        seq: 4,
-    };
-    let sealed = Sealed::seal(slot, Chain::Content, &epoch, &keys, &body, &registry).unwrap();
-    assert!(!sealed.ciphertext.windows(8).any(|w| w == b"the plan"));
-    assert_eq!(sealed.open(slot, &keys, &registry).unwrap(), body);
-    let longer = Body::Chat {
-        content: Content::text("a longer plan with another sentence"),
-        reply_to: None,
-    };
-    let later = Slot { seq: 5, ..slot };
-    let comparable =
-        Sealed::seal(later, Chain::Content, &epoch, &keys, &longer, &registry).unwrap();
-    assert_eq!(sealed.ciphertext.len(), comparable.ciphertext.len());
-    assert_eq!(comparable.open(later, &keys, &registry).unwrap(), longer);
-
-    // Wrong key, a holder of the control key only, another position, another author.
-    assert!(sealed.open(slot, &other, &registry).is_err());
-    assert_eq!(
-        invalid(sealed.open(slot, &keys.control_only(), &registry)),
-        "no key for the chain"
-    );
-    assert!(
-        sealed
-            .open(Slot { seq: 5, ..slot }, &keys, &registry)
-            .is_err()
-    );
-    assert!(
-        sealed
-            .open(
-                Slot {
-                    author: &bob,
-                    ..slot
-                },
-                &keys,
-                &registry
-            )
-            .is_err()
-    );
-
-    // The chain is fixed by the kind of body, and ACL operations are never sealed.
-    assert_eq!(
-        invalid(Sealed::seal(
-            slot,
-            Chain::Control,
-            &epoch,
-            &keys,
-            &body,
-            &registry
-        )),
-        "body is sealed under the wrong chain"
-    );
-    assert_eq!(
-        invalid(Sealed::seal(
-            slot,
-            Chain::Control,
-            &epoch,
-            &keys,
-            &Body::Acl(AclOp::Leave),
-            &registry
-        )),
-        "body kind cannot be sealed"
-    );
-    assert!(
-        Body::Sealed(Sealed {
-            chain: Chain::Control,
-            ..sealed.clone()
-        })
-        .is_control()
-    );
-    assert!(!Body::Sealed(sealed).is_control());
-}
-
-#[test]
-fn a_wrap_opens_only_for_its_recipient_at_its_position() {
-    let registry = registry();
-    let (_, alice) = key(Classic::ID, "alice");
-    let (_, bob) = key(Classic::ID, "bob");
-    let (bob_secret, bob_kem) = kem("bob");
-    let (eve_secret, _) = kem("eve");
-    let channel = group(&alice);
-    let mut entropy = SeededEntropy::new(b"wrap");
-    let bundle = KeyBundle {
-        fresh: Some(EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap()),
-        earlier: Vec::new(),
-    };
-    let slot = Slot {
-        channel: &channel,
-        author: &alice,
-        seq: 1,
-    };
-    let wrap = Wrap::seal(slot, &bob, &bob_kem, &bundle, &registry, &mut entropy).unwrap();
-    assert_eq!(wrap.open(slot, &bob_secret, &registry).unwrap(), bundle);
-    assert!(wrap.open(slot, &eve_secret, &registry).is_err());
-    assert!(
-        wrap.open(Slot { seq: 2, ..slot }, &bob_secret, &registry)
-            .is_err()
-    );
-    let readdressed = Wrap {
-        recipient: alice.clone(),
-        ..wrap
-    };
-    assert!(readdressed.open(slot, &bob_secret, &registry).is_err());
 }
 
 #[test]
@@ -1294,94 +1055,6 @@ fn only_acl_operations_travel_unencrypted() {
     assert_eq!(
         invalid(entry(&direct, &alice, request).seal(&secret, &registry)),
         "key request in a direct channel"
-    );
-}
-
-#[test]
-fn card_avatars_and_statuses_are_bounded_and_typed() {
-    use airc_proto::limits::{MAX_AVATAR_BYTES, MAX_STATUS_BYTES};
-    let registry = registry();
-    let (_, alice) = key(Classic::ID, "alice");
-    let channel = group(&alice);
-    let epoch = MsgId(channel.digest().clone());
-    let mut entropy = SeededEntropy::new(b"epoch");
-    let keys = EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap();
-    let slot = Slot {
-        channel: &channel,
-        author: &alice,
-        seq: 1,
-    };
-    let png = |len: usize| {
-        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-        bytes.resize(len, 0);
-        bytes
-    };
-    let card = |format, bytes| {
-        Body::Card(airc_proto::Card {
-            display_name: "alice".into(),
-            kind: ParticipantKind::Human,
-            chain: Vec::new(),
-            model: None,
-            skills: Vec::new(),
-            about: String::new(),
-            avatar: Some(airc_proto::Avatar { format, bytes }),
-        })
-    };
-    let status = |emoji: Option<&str>, text: &str, until_ms| {
-        Body::Status(airc_proto::Status {
-            emoji: emoji.map(str::to_owned),
-            text: text.to_owned(),
-            until_ms,
-        })
-    };
-    let round_trip = |body: &Body| {
-        Sealed::seal(slot, Chain::Control, &epoch, &keys, body, &registry)
-            .and_then(|sealed| sealed.open(slot, &keys, &registry))
-    };
-
-    for good in [
-        card(AvatarFormat::Png, png(MAX_AVATAR_BYTES)),
-        card(AvatarFormat::Jpeg, vec![0xff, 0xd8, 0xff, 0xe0]),
-        card(AvatarFormat::Webp, b"RIFF\0\0\0\0WEBPVP8 ".to_vec()),
-        status(Some("🌴"), "On holiday", Some(1_000)),
-        status(Some("🎧"), "", None),
-        status(None, &"x".repeat(MAX_STATUS_BYTES), None),
-        status(None, "", None),
-    ] {
-        assert_eq!(round_trip(&good).unwrap(), good);
-    }
-    for (bad, reason) in [
-        (
-            card(AvatarFormat::Png, png(MAX_AVATAR_BYTES + 1)),
-            "too large",
-        ),
-        (
-            card(AvatarFormat::Jpeg, png(64)),
-            "avatar bytes do not match its format",
-        ),
-        (
-            status(Some("ok"), "busy", None),
-            "status emoji must be one Unicode emoji",
-        ),
-        (
-            status(None, &"x".repeat(MAX_STATUS_BYTES + 1), None),
-            "too large",
-        ),
-        (status(None, "", Some(1)), "a cleared status has no expiry"),
-    ] {
-        let error = round_trip(&bad).unwrap_err().to_string();
-        assert!(error.contains(reason), "{error}");
-    }
-    assert!(
-        Sealed::seal(
-            slot,
-            Chain::Content,
-            &epoch,
-            &keys,
-            &status(None, "away", None),
-            &registry
-        )
-        .is_err()
     );
 }
 
@@ -1674,5 +1347,63 @@ fn a_shared_public_key_encodes_as_its_byte_vector() {
         let encoded = encode(&key).unwrap();
         assert_eq!(encoded, encode(&(Classic::ID, bytes)).unwrap());
         assert_eq!(decode_strict::<PublicKey>(&encoded).unwrap(), key);
+    }
+}
+
+#[test]
+fn introduction_frames_bind_the_recipient_and_authenticate_the_whole_control() {
+    use airc_crypto::suites::{Hybrid, PostQuantum};
+    use airc_proto::{
+        TransportBinding, TransportKind,
+        introduction::delivery::{Capability, Control, Frame, Message},
+    };
+    for suite in [Classic::ID, PostQuantum::ID, Hybrid::ID] {
+        let registry = registry();
+        let alg = registry.get(suite).unwrap();
+        let mut random = SeededEntropy::new(b"introduction frame");
+        let (alice, a) = key(suite, "Alice");
+        let (bob, b) = key(suite, "Bob");
+        let (secret, kem) = alg.kem_keygen(&mut random).unwrap();
+        let (wrong, _) = alg.kem_keygen(&mut random).unwrap();
+        let cap = Capability {
+            route: TransportBinding {
+                identity: b.clone(),
+                transport: TransportKind::InMemory,
+                node_id: vec![1, 2, 3],
+                not_after_ms: 123,
+            },
+            kem,
+        };
+        let bytes = Frame::advertise(&cap, &bob, &registry).unwrap();
+        assert!(matches!(
+            Frame::open(&bytes, &a, &wrong, &registry),
+            Ok(Frame::Advertise(_))
+        ));
+        let request = epoch(&group(&a)).0;
+        let control = Control {
+            sender: a.clone(),
+            to: b.clone(),
+            request: request.0,
+            until_ms: 123,
+            message: Message::Ready,
+        };
+        let mut sealed = Frame::seal(&control, &alice, &cap, &registry, &mut random).unwrap();
+        assert!(Frame::recognizes(&sealed));
+        assert!(matches!(
+            Frame::open(&sealed, &b, &secret, &registry),
+            Ok(Frame::Sealed(Control {
+                message: Message::Ready,
+                ..
+            }))
+        ));
+        assert!(Frame::open(&sealed, &a, &secret, &registry).is_err());
+        assert!(Frame::open(&sealed, &b, &wrong, &registry).is_err());
+        let mut newer = sealed.clone();
+        newer[6] = 99;
+        assert!(Frame::open(&newer, &b, &secret, &registry).is_err());
+        *sealed.last_mut().unwrap() ^= 1;
+        assert!(Frame::open(&sealed, &b, &secret, &registry).is_err());
+        sealed.resize(airc_proto::limits::MAX_INTRODUCTION_FRAME_BYTES + 1, 0);
+        assert!(Frame::open(&sealed, &b, &secret, &registry).is_err());
     }
 }

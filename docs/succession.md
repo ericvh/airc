@@ -334,6 +334,12 @@ nothing to read on this replica; it counts once an entry arrives. A key is
 checked only against entries held with their ciphertext: an entry whose
 content retention discarded checks nothing.
 
+After [source deletion](adr/0075-owner-channel-archive-and-deletion.md#delete-and-keep-a-tombstone),
+`Node::missing_history` and `Node::deliver_history` return `DeletedChannel`.
+The daemon omits the missing epoch count. The successor retains signed
+deliveries, including ones that arrive after deletion. The recipient
+skips key recovery for the deleted source.
+
 ### Source ciphertext for successor seats
 
 A recipient checks delivered keys against source envelopes it holds. A
@@ -448,6 +454,11 @@ part that would make the parts of a manifest exceed its total, or differ
 from it once all are held, is refused. An import whose parts are all held
 is dropped from memory; importing the manifest again starts it over, and
 its parts change nothing more.
+
+After [source deletion](adr/0075-owner-channel-archive-and-deletion.md#delete-and-keep-a-tombstone),
+`Node::history_import` and `Node::history_import_part` return `DeletedChannel`
+for the source's manifest and parts, including parts imported before
+deletion. Replaying the journal preserves the refusal.
 
 The daemon returns a manifest from `history_export` with the export's ID
 and part count, and each part from `history_export_part`, holding the parts

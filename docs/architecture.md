@@ -52,6 +52,9 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-daemon` | The daemon: node driver loop, request handlers, saved local state, sub-identities, profile, offline delegation | Implemented with one primary identity, its delegation chain, and its sub-identities |
 | `airc-cli` | The `airc` binary: daemon, mailbox, MCP server, and command-line client | Implemented |
 | `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see [mcp.md](mcp.md) |
+| `airc-browser` | WASM login and conversation client of a separate WebSocket listener | [Browser guide](browser.md) |
+| `airc-conversation` | Shared egui row header, wrapping and composer submission | Implemented |
+| `airc-web` | Browser proof and restricted protocol | Implemented |
 | `airc-gui` | Native egui client of the local API | Implemented, see [gui.md](gui.md) |
 | `airc-mailbox` | Keyless store-and-forward over iroh | Implemented, see [mailbox.md](mailbox.md) |
 | `airc-testing` | Runner and shared step-argument parsing for executable Gherkin features; a development dependency only | Implemented, see [ADR 0047](adr/0047-shared-behaviour-test-crate.md) |
@@ -70,11 +73,14 @@ Dependencies between workspace crates, from each crate's `Cargo.toml`:
 | `airc-keys` | `airc-crypto`, `airc-state` |
 | `airc-runtime` | `airc-crypto`, `airc-net`, `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
 | `airc-api` | `airc-crypto`, `airc-net`, `airc-proto`, `airc-state` |
-| `airc-daemon` | `airc-api`, `airc-keys`, `airc-runtime`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
+| `airc-daemon` | `airc-api`, `airc-web`, `airc-keys`, `airc-runtime`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
 | `airc-mcp` | `airc-api`, `airc-state` |
 | `airc-mailbox` | `airc-runtime`, `airc-state`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto` |
-| `airc-gui` | `airc-api`, `airc-state`, `airc-proto`, `airc-net`; `airc-daemon` in tests |
-| `airc-cli` | `airc-api`, `airc-daemon`, `airc-state`, `airc-mcp`, `airc-mailbox`, `airc-crypto`, `airc-proto`, `airc-net` (iroh); `airc-node` and `airc-testing` in tests |
+| `airc-browser` | `airc-conversation`, `airc-web`, `airc-crypto` |
+| `airc-conversation` | None |
+| `airc-web` | `airc-crypto` |
+| `airc-gui` | `airc-api`, `airc-conversation`, `airc-state`, `airc-proto`, `airc-net`; `airc-daemon` in tests |
+| `airc-cli` | `airc-api`, `airc-web`, `airc-daemon`, `airc-state`, `airc-mcp`, `airc-mailbox`, `airc-crypto`, `airc-proto`, `airc-net` (iroh); `airc-node` and `airc-testing` in tests |
 | `airc-testing` | No workspace crate |
 
 `airc-net` builds its iroh transport only with the `iroh` feature; its

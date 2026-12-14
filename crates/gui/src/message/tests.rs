@@ -9,6 +9,26 @@ use super::{Row, RowLayout, chat_message};
 use crate::forward::{self, Original};
 
 #[test]
+fn only_chat_with_visible_text_can_be_promoted() {
+    let mut message = chat_message("msg:a", "peer");
+    assert!(!super::can_promote(&message));
+    message.text = "Do this".into();
+    message.refers_to = Some("msg:root".into());
+    assert!(super::can_promote(&message));
+    message.ignored = true;
+    assert!(!super::can_promote(&message));
+    message.ignored = false;
+    for kind in [
+        MessageKind::Request,
+        MessageKind::Retracted,
+        MessageKind::Forward,
+    ] {
+        message.kind = kind;
+        assert!(!super::can_promote(&message));
+    }
+}
+
+#[test]
 fn a_forward_shows_its_original_once_it_is_read() {
     let ctx = Context::default();
     crate::theme::install(&ctx);
@@ -25,11 +45,13 @@ fn a_forward_shows_its_original_once_it_is_read() {
     let names = HashMap::new();
     let options = RowLayout {
         width: 600.0,
+        docked_thread: false,
         fence_width: 480.0,
         max_fence_height: 200.0,
         continued: false,
         zone: &TimeZone::UTC,
         prior_syntax: None,
+        lease: None,
         channel: None,
     };
     let mut cached: Option<Row> = None;
@@ -126,11 +148,13 @@ fn a_saved_message_says_so_above_its_author() {
                 &HashMap::new(),
                 RowLayout {
                     width: 600.0,
+                    docked_thread: false,
                     fence_width: 480.0,
                     max_fence_height: 200.0,
                     continued: false,
                     zone: &TimeZone::UTC,
                     prior_syntax: None,
+                    lease: None,
                     channel: None,
                 },
             );
@@ -169,11 +193,13 @@ fn a_body_laid_out_again_from_kept_parts_matches_a_fresh_layout() {
                 names,
                 RowLayout {
                     width,
+                    docked_thread: false,
                     fence_width: 480.0,
                     max_fence_height: 200.0,
                     continued: false,
                     zone: &TimeZone::UTC,
                     prior_syntax: None,
+                    lease: None,
                     channel: None,
                 },
             );
@@ -247,20 +273,16 @@ fn revising_follows_the_channel_kind_policy_and_role() {
 }
 
 #[test]
-fn a_row_wraps_at_ninety_percent_of_the_width_beside_the_avatar() {
-    use super::{CARD_PADDING, INSET, TEXT_LEFT, text_width};
+fn only_the_thread_side_pane_uses_the_full_width_beside_the_avatar() {
+    use super::{CARD_PADDING, INSET, TEXT_LEFT, text_width, usable_width};
     for width in [400.0, 880.0, 1600.0] {
-        let usable = width - TEXT_LEFT - INSET;
-        assert!(
-            (text_width(width, false) - usable * 0.9).abs() < 0.01,
-            "{width}"
-        );
-        let card = usable - CARD_PADDING;
-        assert!(
-            (text_width(width, true) - card * 0.9).abs() < 0.01,
-            "{width}"
-        );
+        for (card, padding) in [(false, 0.0), (true, CARD_PADDING)] {
+            let usable = usable_width(width, card);
+            assert_eq!(usable, width - TEXT_LEFT - INSET - padding);
+            assert_eq!(text_width(usable, true), usable);
+            assert!((text_width(usable, false) - usable * 0.9).abs() < 0.01);
+        }
     }
     // A pane too narrow for the avatar still gives the text some width.
-    assert_eq!(text_width(60.0, false), 40.0);
+    assert_eq!(text_width(usable_width(60.0, false), false), 40.0);
 }

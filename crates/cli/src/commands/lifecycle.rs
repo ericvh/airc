@@ -32,11 +32,13 @@ pub(super) fn archive(
     if let Some(proof) = files.proof {
         return apply(session, channel, &proof, files.confirm.as_deref(), false);
     }
-    let value = session.call(api::Request::ChannelArchivePreview {
-        channel,
-        accept_partial,
-        wait_ms: wait_ms.unwrap_or_default(),
-    })?;
+    let value = session.call(api::Request::ChannelArchivePreview(
+        api::op::ChannelArchivePreview {
+            channel,
+            accept_partial,
+            wait_ms: wait_ms.unwrap_or_default(),
+        },
+    ))?;
     let preview: api::ChannelArchivePreview = typed(&value)?;
     let heading = if preview.partial {
         "Partial archive preview"
@@ -65,7 +67,9 @@ pub(super) fn delete(
     if let Some(proof) = files.proof {
         return apply(session, channel, &proof, files.confirm.as_deref(), true);
     }
-    let value = session.call(api::Request::ChannelDeletePrepare { channel })?;
+    let value = session.call(api::Request::ChannelDeletePrepare(
+        api::op::ChannelDeletePrepare { channel },
+    ))?;
     let draft: api::LifecycleStatement = typed(&value)?;
     let description = format!(
         "Deletion statement for {} ({})\nApproval required from the creating owner and every permanent observer.",
@@ -76,7 +80,9 @@ pub(super) fn delete(
 }
 
 pub(super) fn status(session: &Session, channel: String) -> Result<Output, Failure> {
-    let value = session.call(api::Request::ChannelLifecycleStatus { channel })?;
+    let value = session.call(api::Request::ChannelLifecycleStatus(
+        api::op::ChannelLifecycleStatus { channel },
+    ))?;
     let status: api::ChannelLifecycle = typed(&value)?;
     let description = status_text(&status);
     Ok(Output::single(value, status.channel, description))
@@ -86,6 +92,30 @@ fn status_text(status: &api::ChannelLifecycle) -> String {
     let mut description = format!("Channel {} is {}", status.channel, api::name(&status.state));
     if status.purge != api::LifecyclePurge::None {
         description.push_str(&format!("\nLocal purge is {}", api::name(&status.purge)));
+    }
+    for (peers, heading) in [
+        (
+            &status.proof_peers,
+            "Peers reporting the selected proof in the last minute (application and erasure unverified)",
+        ),
+        (
+            &status.archive_claim_peers,
+            "Peers with signed claims of applying this archive in the last minute",
+        ),
+        (
+            &status.deletion_claim_peers,
+            "Peers with signed claims of applying this deletion in the last minute (erasure unverified)",
+        ),
+    ] {
+        if peers.is_empty() {
+            continue;
+        }
+        description.push('\n');
+        description.push_str(heading);
+        for peer in peers {
+            description.push_str("\n  ");
+            description.push_str(&label(peer));
+        }
     }
     if status.awaiting_history.is_some() {
         description.push_str("\nAn archive proof is awaiting history.");
@@ -131,8 +161,9 @@ fn apply(
     let channel_id = if let Some(channel_id) = text::parse_channel(&channel) {
         channel_id
     } else {
-        let located: api::ChannelLifecycle =
-            typed(&connection.call(&api::Request::ChannelLifecycleStatus { channel })?)?;
+        let located: api::ChannelLifecycle = typed(&connection.call(
+            &api::Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus { channel }),
+        )?)?;
         text::parse_channel(&located.channel).ok_or_else(|| {
             failure(
                 "connection_failed",
@@ -400,4 +431,32 @@ fn write_proof(
             label(&file)
         ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_legacy_proof_report_never_appears_as_a_signed_deletion_claim() {
+        let mut value = json!({
+            "channel": "group", "state": "deleted", "purge": "complete",
+            "proof": "ab", "proof_peers": ["aa"]
+        });
+        let legacy: api::ChannelLifecycle = serde_json::from_value(value.clone()).unwrap();
+        assert!(legacy.archive_claim_peers.is_empty());
+        assert!(legacy.deletion_claim_peers.is_empty());
+        assert_eq!(serde_json::to_value(&legacy).unwrap(), value);
+        let receipt = "Channel group is deleted\nLocal purge is complete\nPeers reporting the selected proof in the last minute (application and erasure unverified)\n  aa";
+        assert_eq!(status_text(&legacy), receipt);
+
+        value["deletion_claim_peers"] = json!(["bb"]);
+        let current = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            status_text(&current),
+            format!(
+                "{receipt}\nPeers with signed claims of applying this deletion in the last minute (erasure unverified)\n  bb"
+            )
+        );
+    }
 }

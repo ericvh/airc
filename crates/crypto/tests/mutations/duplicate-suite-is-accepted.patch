@@ -1,0 +1,9 @@
+--- a/crates/crypto/src/registry.rs
++++ b/crates/crypto/src/registry.rs
+@@ -25,5 +25,5 @@
+         let id = suite.id();
+         if self.suites.contains_key(&id) {
+-            return Err(Error::DuplicateSuite(id));
++            return Ok(());
+         }
+         self.suites.insert(id, suite);

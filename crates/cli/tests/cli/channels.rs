@@ -3,6 +3,99 @@ use serde_json::Value;
 use std::time::Duration;
 
 #[test]
+fn restarted_member_delivers_deletion_to_a_former_writer() {
+    let (mut owner, mut holder, group) = pair(("delete-owner", "delete-holder"));
+    let mut writer = Party::new("delete-writer");
+    writer.start();
+    crate::common::invite_writer(&owner, &writer, &group);
+    let initial = writer.json(&["daemon", "status"]);
+    let identity = text(&initial, "identity");
+    let endpoint = text(&initial, "endpoint");
+    writer.json(&["message", "send", &group, "Before revocation"]);
+    holder.sees(&group, &["Before revocation"]);
+    let mut restored = Party::uninitialized("delete-restored");
+    writer.json(&["daemon", "backup", "--to", restored.dir.to_str().unwrap()]);
+    writer.stop();
+
+    owner.json(&["channel", "revoke", &group, &identity]);
+    holder.until(&["channel", "members", &group], |status| {
+        status["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["identity"] != identity)
+    });
+    let proof = crate::common::approve_deletion(&mut owner, &group);
+    owner.start();
+    let digest = crate::common::submit_deletion(&owner, &group, &proof);
+    let lifecycle = ["channel", "lifecycle", &group];
+    let connect = |party: &Party, peer: &Party| {
+        let addr = text(&peer.json(&["daemon", "status"]), "addr");
+        party.json(&["peer", "add", &addr]);
+    };
+    connect(&holder, &owner);
+    let applied = holder.until(&lifecycle, |s| s["purge"] == "complete");
+    assert_eq!(applied["proof"], digest);
+    owner.stop();
+    holder.stop();
+
+    // Only the restarted holder can supply the proof.
+    writer.start();
+    assert_eq!(writer.json(&lifecycle)["state"], "open");
+    assert_eq!(writer.chats(&group), ["Before revocation"]);
+    holder.start();
+    connect(&writer, &holder);
+    let deleted = writer.until(&lifecycle, |s| s["purge"] == "complete");
+    assert_eq!(deleted["state"], "deleted");
+    assert_eq!(deleted["proof"], digest);
+    assert_eq!(
+        writer.error(&["message", "read", &group]),
+        ("deleted_channel".into(), 1)
+    );
+    holder.until(&lifecycle, |s| {
+        assert_eq!(s["proof"], digest);
+        ["proof_peers", "deletion_claim_peers"].iter().all(|field| {
+            s[*field]
+                .as_array()
+                .is_some_and(|peers| peers.iter().any(|peer| peer == &endpoint))
+        })
+    });
+    writer.stop();
+    holder.stop();
+
+    // The backup predates revocation, but its endpoint already acknowledged deletion.
+    restored.start();
+    let status = restored.json(&["daemon", "status"]);
+    assert_eq!(status["identity"], identity);
+    assert_eq!(status["endpoint"], endpoint);
+    assert_eq!(status["signing_hold"]["reason"], "moved");
+    assert_eq!(
+        status["signing_hold"]["held"],
+        serde_json::json!([{"identity": identity, "channel": group}])
+    );
+    assert_eq!(restored.chats(&group), ["Before revocation"]);
+    holder.start();
+    connect(&restored, &holder);
+    let reapplied = restored.until(&lifecycle, |s| s["purge"] == "complete");
+    assert_eq!(reapplied["proof"], digest);
+    assert_eq!(
+        restored.json(&["daemon", "status"])["signing_hold"]["held"],
+        serde_json::json!([])
+    );
+    holder.stop();
+    restored.stop();
+    restored.start();
+    let reopened = restored.json(&lifecycle);
+    assert_eq!(reopened["state"], "deleted");
+    assert_eq!(reopened["proof"], digest);
+    assert_eq!(reopened["purge"], "complete");
+    assert_eq!(
+        restored.error(&["message", "read", &group]),
+        ("deleted_channel".into(), 1)
+    );
+}
+
+#[test]
 fn an_operator_invites_and_revokes_ordinary_members() {
     let (alice, operator, channel) = pair(("operator-admin", "operator-member"));
     let mut guest = Party::new("operator-guest");
@@ -133,7 +226,7 @@ fn two_daemons_share_a_channel_and_a_direct_message() {
     bob.start();
     let a = alice.json(&["daemon", "status"]);
     let b = bob.json(&["daemon", "status"]);
-    assert_eq!(a["api_version"], 1);
+    assert_eq!(a["api_version"], airc_api::api::API_VERSION);
     assert_eq!(a["contact"], shown["contact"]);
     assert_eq!(
         alice.error(&["daemon", "run", "--no-relay"]).0,
@@ -769,7 +862,9 @@ fn a_history_archive_in_parts_resumes_an_interrupted_import() {
     );
     assert!(
         alice
-            .call_result(&airc_api::api::Request::HistoryExportPart { export, index: 0 })
+            .call_result(&airc_api::api::Request::HistoryExportPart(
+                airc_api::api::op::HistoryExportPart { export, index: 0 }
+            ))
             .is_err()
     );
     let epochs = exported["epochs"].as_u64().unwrap();

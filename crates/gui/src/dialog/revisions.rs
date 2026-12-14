@@ -1,7 +1,7 @@
 //! Editing and retracting chat messages, and the list of a message's
 //! revisions (ADR 0035).
 
-use airc_api::api::{Request, Revisions, Visibility};
+use airc_api::api::{Request, Revisions, Visibility, op};
 use egui::{RichText, Ui};
 
 use crate::theme::{self, MUTED, TEXT, caption, literal};
@@ -30,12 +30,14 @@ impl EditForm {
         let text = self.text.trim_end();
         (
             "Save edit",
-            (!text.trim().is_empty()).then(|| Request::MessageEdit {
-                channel: self.channel.clone(),
-                message: self.message.clone(),
-                text: text.to_owned(),
-                mentions: crate::mention::mentioned(text, &self.people),
-                idem: None,
+            (!text.trim().is_empty()).then(|| {
+                Request::MessageEdit(op::MessageEdit {
+                    channel: self.channel.clone(),
+                    message: self.message.clone(),
+                    text: text.to_owned(),
+                    mentions: crate::mention::mentioned(text, &self.people, &self.channel),
+                    idem: None,
+                })
             }),
         )
     }
@@ -82,7 +84,7 @@ impl RetractForm {
         if !self.moderation {
             return (
                 "Retract",
-                Some(Request::MessageRetract {
+                Some(Request::MessageRetract(op::MessageRetract {
                     channel: self.channel.clone(),
                     message: self.message.clone(),
                     visibility: Visibility::Shown,
@@ -90,7 +92,7 @@ impl RetractForm {
                     reason_text: None,
                     public: false,
                     idem: None,
-                }),
+                })),
             );
         }
         ui.label("Placeholder");
@@ -133,14 +135,16 @@ impl RetractForm {
         let text = self.reason_text.trim();
         (
             "Remove",
-            (!long).then(|| Request::MessageRetract {
-                channel: self.channel.clone(),
-                message: self.message.clone(),
-                visibility: self.visibility,
-                reason: Some(self.reason.to_owned()),
-                reason_text: (!text.is_empty()).then(|| text.to_owned()),
-                public: self.public,
-                idem: None,
+            (!long).then(|| {
+                Request::MessageRetract(op::MessageRetract {
+                    channel: self.channel.clone(),
+                    message: self.message.clone(),
+                    visibility: self.visibility,
+                    reason: Some(self.reason.to_owned()),
+                    reason_text: (!text.is_empty()).then(|| text.to_owned()),
+                    public: self.public,
+                    idem: None,
+                })
             }),
         )
     }
@@ -150,7 +154,7 @@ impl RetractForm {
 pub(super) fn revisions(ui: &mut Ui, revisions: &Revisions) {
     let last = revisions.items.len().saturating_sub(1);
     for (index, revision) in revisions.items.iter().enumerate() {
-        let when = theme::time(revision.timestamp_ms, "%Y-%m-%d %H:%M:%S UTC");
+        let when = crate::time::utc_second(revision.timestamp_ms);
         let label = match index {
             0 => format!("Original · {when}"),
             index if index == last => format!("Edit {index}, in force · {when}"),

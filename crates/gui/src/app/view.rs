@@ -32,6 +32,10 @@ pub(super) fn activity_fills_workspace(width: f32) -> bool {
 impl Chat {
     pub(super) fn paint_workspace(&mut self, ui: &mut Ui, ctx: &Context) -> Vec<Action> {
         let mut actions = Vec::new();
+        self.app.timeline.watched = false;
+        if let Some(thread) = &mut self.app.thread {
+            thread.timeline.watched = false;
+        }
         self.top_bar(ui, &mut actions);
         let width = ctx.content_rect().width();
         self.left_navigation(ui, width, &mut actions);
@@ -56,7 +60,7 @@ impl Chat {
                 .default_size((width * 0.32).clamp(320.0, 410.0))
                 .size_range(300.0..=width * 0.5)
                 .frame(theme::panel(BACKGROUND, 10, 8))
-                .show(ui, |ui| self.thread_panel(ui, &mut actions));
+                .show(ui, |ui| self.thread_panel(ui, &mut actions, true));
         }
         if !activity
             && !participant
@@ -91,7 +95,7 @@ impl Chat {
                 .default_width((width - 90.0).clamp(285.0, 425.0))
                 .default_height((ctx.content_rect().height() - 96.0).max(360.0))
                 .anchor(egui::Align2::RIGHT_TOP, [-12.0, 50.0])
-                .show(ctx, |ui| self.thread_panel(ui, &mut actions));
+                .show(ctx, |ui| self.thread_panel(ui, &mut actions, false));
         }
         if !activity
             && !participant
@@ -106,6 +110,34 @@ impl Chat {
                 .default_height(420.0)
                 .anchor(egui::Align2::RIGHT_TOP, [-12.0, 61.0])
                 .show(ctx, |ui| self.inspector(ui, &mut actions));
+        }
+
+        if self.app.introductions.open
+            && let Some(workspace) = &self.app.workspace
+        {
+            self.app.introductions.show(
+                ctx,
+                workspace,
+                &self.app.names,
+                self.app.online && self.app.pending_write.is_none(),
+                &mut actions,
+            );
+        }
+        // Wide and narrow layouts paint the two timelines in opposite orders.
+        if self.app.timeline.watched
+            && let Some(page) = &self.app.timeline.page
+            && let Some(last) = page.items.last()
+            && let Some(stream) = &self.app.stream
+        {
+            let mut position = last.position.max(page.cursor);
+            if let Some(thread) = &self.app.thread
+                && thread.key.stream == *stream
+            {
+                position = thread.read_through(position);
+            }
+            if position > page.cursor {
+                actions.push(Action::Ack(stream.clone(), position));
+            }
         }
 
         let pending = self.app.pending_write.is_some();
@@ -341,6 +373,20 @@ impl Chat {
                     return;
                 }
                 panels::sidebar_title(ui, self.app.scope);
+                if let Some(page) = self
+                    .app
+                    .workspace
+                    .as_ref()
+                    .and_then(|w| w.introductions.as_ref())
+                    && (self.app.scope == super::Scope::Direct
+                        || !page.requests.is_empty()
+                        || !page.outgoing.is_empty()
+                        || !page.handoffs.is_empty()
+                        || !page.outcomes.is_empty()
+                        || page.next.is_some())
+                {
+                    self.app.introductions.sidebar(ui, page);
+                }
                 if panels::filter_field(
                     ui,
                     &mut self.app.filter,
@@ -401,12 +447,18 @@ impl Chat {
         }
     }
 
-    fn thread_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    fn thread_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>, docked: bool) {
         let can_write = self.app.can_write();
         let people = self.app.people();
         let revise = self.app.revise_permissions();
         if let Some(thread) = &mut self.app.thread {
+            thread.timeline.set_docked_thread(docked);
             thread.revise = revise;
+            if let Some(page) = &mut thread.timeline.page
+                && let Some(main) = &self.app.timeline.page
+            {
+                page.cursor = main.cursor;
+            }
             let draft = thread.root.as_ref().map(|root| {
                 self.app
                     .drafts
@@ -418,14 +470,18 @@ impl Chat {
             });
             let ignores = crate::ignores::known(&self.app.ignores)
                 .filter(|_| self.app.online && self.app.pending_write.is_none());
+            let access = crate::thread::Access {
+                can_write,
+                pending: self.app.pending_write.is_some(),
+                toolbar_blocked: self.app.channel_window.is_some() || self.app.settings.is_some(),
+                ignores,
+            };
             if let Some(action) = thread.show(
                 ui,
                 &self.app.names,
                 &people,
                 draft,
-                can_write,
-                self.app.pending_write.is_some(),
-                ignores,
+                access,
                 &mut self.app.previews,
             ) {
                 actions.push(Action::Thread(action));
@@ -656,10 +712,22 @@ impl Chat {
         };
         self.header(ui, &stream, &heading, role, actions);
 
+        let direct_peer = self.app.channel().and_then(|ch| ch.peer.clone());
         Panel::bottom("compose")
             .show_separator_line(false)
             .frame(theme::panel(BACKGROUND, composer::PANE_INSET, 12))
             .show(ui, |ui| {
+                if self.app.online
+                    && let Some(page) = self
+                        .app
+                        .workspace
+                        .as_ref()
+                        .and_then(|w| w.introductions.as_ref())
+                    && let Some(pair) = &page.suggestion
+                    && direct_peer.as_ref() == Some(&pair[1])
+                {
+                    super::introductions::suggest(ui, &self.app.names, pair, actions);
+                }
                 let reply_disabled = if !self.app.online {
                     "Connect to the daemon to send messages."
                 } else if group_archived {
@@ -678,16 +746,19 @@ impl Chat {
                     reply_to: None,
                 };
                 let draft = self.app.drafts.entry(destination.clone()).or_default();
-                let enabled = can_write && self.app.pending_write.is_none();
+                let writing = composer::Writing {
+                    can_write,
+                    pending: self.app.pending_write.is_some(),
+                    channel_tasks: can_write && group && stream.sub.is_none(),
+                    hint: &hint,
+                    reason: reply_disabled,
+                };
                 let focus = std::mem::take(&mut self.app.focus_composer);
                 if let Some(action) = composer::show(
                     ui,
                     draft,
                     &people,
-                    enabled,
-                    can_write,
-                    &hint,
-                    reply_disabled,
+                    writing,
                     focus,
                     Id::unique("send-message"),
                 ) {
@@ -768,7 +839,7 @@ impl Chat {
             } else if self.app.anchor != Anchor::Latest {
                 (
                     "No messages on this page",
-                    "Use Back to latest to return to the conversation.",
+                    "Choose Latest in the title bar to return to the conversation.",
                 )
             } else {
                 (
@@ -780,7 +851,9 @@ impl Chat {
             return;
         }
         let can = message::Permissions {
+            toolbar_blocked: self.app.channel_window.is_some() || self.app.settings.is_some(),
             write: can_write,
+            request_task: can_write && group && self.app.pending_write.is_none(),
             watch: self.app.can_watch_timeline(),
             unread: self.app.online,
             revising: self.app.revise_permissions(),
@@ -819,13 +892,6 @@ impl Chat {
             && self.app.modal.is_none()
             && !self.app.finder.open
             && ui.input(|input| input.focused);
-        if self.app.timeline.watched
-            && let Some(page) = &self.app.timeline.page
-            && let Some(last) = page.items.last()
-            && last.position > page.cursor
-        {
-            actions.push(Action::Ack(last.position));
-        }
     }
 
     /// The certified boundary of the open channel: where its conversation
@@ -906,6 +972,7 @@ impl Chat {
         let showing = self.app.include_ignored;
         let header = ConversationHeader {
             title: heading,
+            history: self.app.anchor != Anchor::Latest,
             icon,
             details_open: is_group.then_some(self.app.details_open),
             online: self.app.online,
@@ -916,24 +983,14 @@ impl Chat {
                 .map(|(icon, label)| (icon, label, showing)),
         };
         match header.show(ui, |ui| self.conversation_menu(ui, stream, role, actions)) {
+            Some(HeaderAction::Latest) => actions.push(Action::Latest),
             Some(HeaderAction::Details) => actions.push(Action::Details),
             Some(HeaderAction::ShowIgnored) => actions.push(Action::ShowIgnored),
             None => {}
         }
 
-        let info = sub.filter(|sub| sub.archived || !sub.description.is_empty());
-        let older = self
-            .app
-            .timeline
-            .page
-            .as_ref()
-            .is_some_and(|page| page.older);
-        let history = older || self.app.anchor != Anchor::Latest;
-        if info.is_none() && !history {
-            return;
-        }
-        theme::panel(BACKGROUND, 19, 3).show(ui, |ui| {
-            if let Some(sub) = info {
+        if let Some(sub) = sub.filter(|sub| sub.archived || !sub.description.is_empty()) {
+            theme::panel(BACKGROUND, 19, 3).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if sub.archived {
                         ui.label(caption("Archived"));
@@ -945,23 +1002,8 @@ impl Chat {
                         .on_hover_text(literal(&sub.description, true));
                     }
                 });
-            }
-            if history {
-                ui.horizontal(|ui| {
-                    if older && ui.button("Load earlier messages").clicked() {
-                        actions.push(Action::Earlier);
-                    }
-                    if self.app.anchor != Anchor::Latest {
-                        if self.app.newer && ui.button("Newer").clicked() {
-                            actions.push(Action::Newer);
-                        }
-                        if ui.button("Back to latest").clicked() {
-                            actions.push(Action::Latest);
-                        }
-                    }
-                });
-            }
-        });
+            });
+        }
     }
 
     fn conversation_menu(
@@ -1024,8 +1066,5 @@ impl Chat {
 /// The first line of a pending message, at most 80 characters.
 fn short_text(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default();
-    match line.char_indices().nth(80) {
-        Some((at, _)) => format!("{}…", &line[..at]),
-        None => line.to_owned(),
-    }
+    theme::cut_chars(line, 80, str::to_owned)
 }

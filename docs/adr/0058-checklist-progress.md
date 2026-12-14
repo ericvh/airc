@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed on 2026-12-10. Implemented in the timeline and thread message
+Proposed on 2026-12-10. Accepted on 2026-12-13. Implemented in the timeline and thread message
 renderer. [Desktop reference](../gui-messages.md#checklists-and-tables)
 
 ## Context

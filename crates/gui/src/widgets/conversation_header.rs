@@ -24,10 +24,40 @@ fn button(ui: &mut Ui, icon: Icon, id: Id, label: &str, selected: bool) -> Respo
     })
 }
 
+fn latest(ui: &mut Ui) -> Response {
+    let style = Control {
+        id: Id::unique("conversation-latest"),
+        label: "Back to latest messages",
+        visible: true,
+        selected: false,
+    };
+    // Collapse the label before crowding the title on narrow panes.
+    let labelled = ui.available_width() >= 180.;
+    let (_, rect) = ui.allocate_space(vec2(if labelled { 78. } else { BUTTON.x }, BUTTON.y));
+    icons::control(ui, rect, style, |ui, _, _| {
+        let color = crate::theme::accent();
+        let center = if labelled {
+            ui.painter().text(
+                rect.left_center() + vec2(28., 0.),
+                egui::Align2::LEFT_CENTER,
+                "Latest",
+                egui::FontId::proportional(13.),
+                color,
+            );
+            rect.left_center() + vec2(16., 0.)
+        } else {
+            rect.center()
+        };
+        Icon::ArrowDown.paint(ui.painter(), center, 16., color);
+    })
+}
+
 /// A single row for channels, sub-channels and direct messages.
 pub(crate) struct ConversationHeader<'a> {
     /// The full conversation name or path, also shown on hover.
     pub title: &'a str,
+    /// Offer a return to the live conversation even when history is empty.
+    pub history: bool,
     /// The channel, branch or direct message glyph.
     pub icon: Icon,
     /// The state of the details panel, absent for direct messages.
@@ -40,6 +70,8 @@ pub(crate) struct ConversationHeader<'a> {
 
 /// A header toggle. The caller handles the menu contents separately.
 pub(crate) enum HeaderAction {
+    /// Return to the latest messages and follow incoming ones.
+    Latest,
     /// Show or hide the channel inspector.
     Details,
     /// Show or hide ignored entries in this conversation.
@@ -104,6 +136,10 @@ impl ConversationHeader<'_> {
             }
         }
 
+        if self.history && latest(&mut row).clicked() {
+            action = Some(HeaderAction::Latest);
+        }
+
         // Measure after placing the controls so long paths never push them out of view.
         let mut title = row.available_rect_before_wrap();
         if title.width() >= 23. {
@@ -154,6 +190,7 @@ mod tests {
             bar = Rect::from_min_size(ui.cursor().min, vec2(width, 50.));
             ConversationHeader {
                 title: name,
+                history: true,
                 icon: Icon::Branch,
                 details_open: Some(true),
                 online: true,
@@ -175,6 +212,16 @@ mod tests {
             assert_eq!(control.rect.right(), right);
             right = control.rect.left() - 2.;
         }
+        let latest = ctx
+            .read_response(Id::unique("conversation-latest"))
+            .unwrap();
+        assert_eq!(latest.rect.right(), right);
+        assert_eq!(latest.rect.center().y, bar.center().y);
+        assert_eq!(
+            latest.rect.width(),
+            if width == 220. { BUTTON.x } else { 78. }
+        );
+        right = latest.rect.left() - 2.;
         let title = output
             .shapes
             .iter()
@@ -197,6 +244,7 @@ mod tests {
                 let mut output = ctx.run_ui(RawInput::default(), |ui| {
                     ConversationHeader {
                         title: "General",
+                        history: false,
                         icon: if group { Icon::Channel } else { Icon::Direct },
                         details_open: group.then_some(false),
                         online,
@@ -209,6 +257,7 @@ mod tests {
                 assert_eq!(visible("conversation-details"), group);
                 assert_eq!(visible("conversation-options"), online);
                 assert!(!visible("conversation-ignored"));
+                assert!(!visible("conversation-latest"));
             }
         }
     }

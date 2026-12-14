@@ -19,13 +19,17 @@ struct SystemAccent {
 /// restyles only when the palette changes.
 pub(crate) fn follow(ctx: &Context) {
     let accent = Preferences::get(ctx).accent;
-    let palette = match accent.colour() {
-        Some([r, g, b]) => Palette::from_accent(Color32::from_rgb(r, g, b)),
-        None => system(ctx, platform_accent).map_or_default(Palette::from_accent),
+    let source = match accent.colour() {
+        Some([r, g, b]) => Color32::from_rgb(r, g, b),
+        None => system(ctx, platform_accent).unwrap_or_else(Palette::default_source),
     };
-    if theme::set_palette(palette) {
-        theme::install(ctx);
-        ctx.request_repaint();
+    let mut palette = theme::palette();
+    if source != palette.source {
+        palette = Palette::from_accent(source);
+        if theme::set_palette(palette) {
+            theme::install(ctx);
+            ctx.request_repaint();
+        }
     }
     // At launch the palette may already match, while the controls still
     // use the library's own colours.
@@ -203,6 +207,7 @@ mod tests {
             // Mint keeps its earlier colours; another test holds them
             // close to its tones.
             let palette = Palette::from_accent(source);
+            assert_eq!(palette.surface(), palette.tone(Tone::Surface));
             if palette != Palette::MINT {
                 assert_eq!(palette.accent, palette.tone(Tone::Mark));
                 assert_eq!(palette.selected, palette.tone(Tone::Wash));
@@ -215,6 +220,7 @@ mod tests {
         use crate::theme::Tone;
         let lightness = |colour: Color32| 116.0 * theme::luminance(colour).cbrt() - 16.0;
         let mint = Palette::MINT;
+        assert_eq!(mint.surface(), mint.tone(Tone::Surface));
         for (kept, tone) in [(mint.accent, Tone::Mark), (mint.selected, Tone::Wash)] {
             let apart = (lightness(kept) - lightness(tone.of(mint.source))).abs();
             assert!(apart < 2.5, "{tone:?}: {apart}");

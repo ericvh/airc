@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
 
+use airc_api::api;
+
 use super::Idem;
 
 /// Bulk input.
@@ -62,30 +64,7 @@ pub(crate) enum MessageCommand {
     /// Verify an attachment and save it in a new local file.
     Download(DownloadArgs),
     /// Send a message to a channel.
-    Send {
-        /// The channel, as a ch:… token or a name.
-        channel: String,
-        /// Send to this sub-channel. Give its announcement token (msg:…).
-        #[arg(long, value_name = "SUBCHANNEL")]
-        sub: Option<String>,
-        /// The message text. Use '-' to read the text from stdin.
-        #[arg(required_unless_present = "batch")]
-        text: Option<String>,
-        /// Mention this identity key (0001:…). You can repeat this option.
-        #[arg(long, value_name = "IDENTITY")]
-        mention: Vec<String>,
-        /// Send the message as a reply to this message. Give its msg:…
-        /// token.
-        #[arg(long, value_name = "MESSAGE")]
-        reply_to: Option<String>,
-        /// If a certified cutover closed the channel, send to its successor.
-        #[arg(long, conflicts_with = "batch")]
-        follow_successor: bool,
-        #[command(flatten)]
-        batch: Batch,
-        #[command(flatten)]
-        idem: Idem,
-    },
+    Send(SendArgs),
     /// List your messages that a closed channel holds outside its boundary.
     ///
     /// Your daemon wrote them before it learned of the cutover, so they
@@ -158,43 +137,7 @@ pub(crate) enum MessageCommand {
     ///
     /// Reading does not move the cursor. Use --ack or 'airc message ack' to
     /// move it.
-    Read {
-        /// Include ignored chat messages, marked as ignored.
-        #[arg(long)]
-        include_ignored: bool,
-        /// The channel, as a ch:… token or a name.
-        channel: String,
-        /// Read this sub-channel, not the main stream. Give its
-        /// announcement token (msg:…).
-        #[arg(long, value_name = "SUBCHANNEL")]
-        sub: Option<String>,
-        /// Read after this position, not after the read cursor.
-        #[arg(long, value_name = "POSITION")]
-        after: Option<u64>,
-        /// The maximum number of entries.
-        #[arg(long, default_value_t = 100, value_name = "N")]
-        limit: usize,
-        /// If no entry is unread, wait for a new entry. This is the maximum
-        /// time, in seconds. 0 does not wait.
-        #[arg(long, value_name = "SECONDS", default_value_t = 0)]
-        wait: u64,
-        /// Move the read cursor past the printed entries.
-        #[arg(long)]
-        ack: bool,
-        /// Continue to print new entries when they arrive, until you stop
-        /// the command.
-        #[arg(long, conflicts_with = "wait")]
-        follow: bool,
-        /// Stop before the printed texts are more than this number of
-        /// bytes. The command always prints at least one entry. The JSON
-        /// result contains the position to continue from.
-        #[arg(long, value_name = "BYTES", conflicts_with = "follow")]
-        max_bytes: Option<u64>,
-        /// If the channel succeeds another, first print the latest entries
-        /// of the predecessor, up to --limit, and the boundary.
-        #[arg(long, conflicts_with = "follow")]
-        predecessor: bool,
-    },
+    Read(ReadArgs),
     /// Read the latest entries of a channel. This does not move the read
     /// cursor.
     History {
@@ -212,7 +155,7 @@ pub(crate) enum MessageCommand {
         #[arg(long, value_name = "POSITION")]
         before: Option<u64>,
         /// The maximum number of entries, from 1 to 100.
-        #[arg(long, default_value_t = 100, value_name = "N")]
+        #[arg(long, default_value_t = api::MAX_PAGE, value_name = "N")]
         limit: usize,
     },
     /// Read the top-level messages of a channel.
@@ -237,7 +180,7 @@ pub(crate) enum MessageCommand {
         #[arg(long, value_name = "POSITION")]
         after: Option<u64>,
         /// The maximum number of messages, from 1 to 100.
-        #[arg(long, default_value_t = 100, value_name = "N")]
+        #[arg(long, default_value_t = api::MAX_PAGE, value_name = "N")]
         limit: usize,
     },
     /// Read a thread: its first message and its replies.
@@ -258,7 +201,7 @@ pub(crate) enum MessageCommand {
         #[arg(long, value_name = "POSITION")]
         after: Option<u64>,
         /// The maximum number of replies, from 1 to 100.
-        #[arg(long, default_value_t = 100, value_name = "N")]
+        #[arg(long, default_value_t = api::MAX_PAGE, value_name = "N")]
         limit: usize,
     },
     /// Choose if the replies in a thread are addressed to this identity.
@@ -360,7 +303,7 @@ pub(crate) enum MessageCommand {
         /// The text to find. The search is literal and ignores case.
         query: String,
         /// The maximum number of matches, from 1 to 100.
-        #[arg(long, default_value_t = 100, value_name = "N")]
+        #[arg(long, default_value_t = api::MAX_PAGE, value_name = "N")]
         limit: usize,
     },
     /// Read one entry and the entries around it, in the stream that
@@ -406,14 +349,21 @@ pub(crate) enum MessageCommand {
         #[arg(long, value_name = "SECONDS", default_value_t = 0)]
         timeout: u64,
         /// The maximum number of entries.
-        #[arg(long, default_value_t = 100, value_name = "N")]
+        #[arg(long, default_value_t = api::MAX_PAGE, value_name = "N")]
         limit: usize,
     },
     /// Read addressed message references without moving any cursor.
     Inbox {
         /// Maximum number of references, from 1 through 100.
-        #[arg(long, default_value_t = 100, value_name = "N")]
+        #[arg(long, default_value_t = api::MAX_PAGE, value_name = "N")]
         limit: usize,
+    },
+    /// Observe new inbox arrivals from one participant without acknowledging them.
+    InboxArrival {
+        /// Channel token.
+        channel: String,
+        /// Full signing identity of the author.
+        author: String,
     },
     /// Wait for the addressed inbox to change.
     InboxWait {
@@ -427,7 +377,7 @@ pub(crate) enum MessageCommand {
     /// contain them.
     Mentions {
         /// The maximum number of mentions, from 1 to 100.
-        #[arg(long, default_value_t = 100, value_name = "N")]
+        #[arg(long, default_value_t = api::MAX_PAGE, value_name = "N")]
         limit: usize,
     },
     /// Mark one mention as seen. This does not move a read cursor.
@@ -478,9 +428,74 @@ pub(crate) enum MessageCommand {
     /// List the messages that you saved for later. Due reminders are first.
     Later {
         /// The maximum number of messages, from 1 to 100.
-        #[arg(long, default_value_t = 100, value_name = "N")]
+        #[arg(long, default_value_t = api::MAX_PAGE, value_name = "N")]
         limit: usize,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct SendArgs {
+    /// The channel, as a ch:… token or a name.
+    pub(crate) channel: String,
+    /// Send to this sub-channel. Give its announcement token (msg:…).
+    #[arg(long, value_name = "SUBCHANNEL")]
+    pub(crate) sub: Option<String>,
+    /// The message text. Use '-' to read the text from stdin.
+    #[arg(required_unless_present = "batch")]
+    pub(crate) text: Option<String>,
+    /// Mention this identity key (0001:…). You can repeat this option.
+    #[arg(long, value_name = "IDENTITY")]
+    pub(crate) mention: Vec<String>,
+    /// Send the message as a reply to this message. Give its msg:…
+    /// token.
+    #[arg(long, value_name = "MESSAGE")]
+    pub(crate) reply_to: Option<String>,
+    /// If a certified cutover closed the channel, send to its successor.
+    #[arg(long, conflicts_with = "batch")]
+    pub(crate) follow_successor: bool,
+    #[command(flatten)]
+    pub(crate) batch: Batch,
+    #[command(flatten)]
+    pub(crate) idem: Idem,
+}
+
+#[derive(Args)]
+pub(crate) struct ReadArgs {
+    /// Include ignored chat messages, marked as ignored.
+    #[arg(long)]
+    pub(crate) include_ignored: bool,
+    /// The channel, as a ch:… token or a name.
+    pub(crate) channel: String,
+    /// Read this sub-channel, not the main stream. Give its
+    /// announcement token (msg:…).
+    #[arg(long, value_name = "SUBCHANNEL")]
+    pub(crate) sub: Option<String>,
+    /// Read after this position, not after the read cursor.
+    #[arg(long, value_name = "POSITION")]
+    pub(crate) after: Option<u64>,
+    /// The maximum number of entries.
+    #[arg(long, default_value_t = api::MAX_PAGE, value_name = "N")]
+    pub(crate) limit: usize,
+    /// If no entry is unread, wait for a new entry. This is the maximum
+    /// time, in seconds. 0 does not wait.
+    #[arg(long, value_name = "SECONDS", default_value_t = 0)]
+    pub(crate) wait: u64,
+    /// Move the read cursor past the printed entries.
+    #[arg(long)]
+    pub(crate) ack: bool,
+    /// Continue to print new entries when they arrive, until you stop
+    /// the command.
+    #[arg(long, conflicts_with = "wait")]
+    pub(crate) follow: bool,
+    /// Stop before the printed texts are more than this number of
+    /// bytes. The command always prints at least one entry. The JSON
+    /// result contains the position to continue from.
+    #[arg(long, value_name = "BYTES", conflicts_with = "follow")]
+    pub(crate) max_bytes: Option<u64>,
+    /// If the channel succeeds another, first print the latest entries
+    /// of the predecessor, up to --limit, and the boundary.
+    #[arg(long, conflicts_with = "follow")]
+    pub(crate) predecessor: bool,
 }
 
 #[derive(Args)]

@@ -19,6 +19,7 @@
 | Mailbox, checkpoints, and per-peer retention | [mailbox.md](mailbox.md) |
 | Sub-channels | [subchannels.md](subchannels.md) |
 | Setup tutorial for the desktop client, with screenshots in `images/` | [setup.md](setup.md) |
+| Browser setup, login, guests and HTTPS rehearsal | [browser.md](browser.md) |
 | Desktop workspace, composer commands, channels, notifications and preferences | [gui.md](gui.md) |
 | Message actions, formatting, files and patch review | [gui-messages.md](gui-messages.md) |
 | Local and SSH daemons, peers, mailboxes, network and service controls | [gui-connections.md](gui-connections.md) |

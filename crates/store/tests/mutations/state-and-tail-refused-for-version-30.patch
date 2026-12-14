@@ -1,11 +1,9 @@
 --- a/crates/store/src/lib.rs
 +++ b/crates/store/src/lib.rs
-@@ -339,7 +339,7 @@
-     let found = format_version(&transaction)
-         .map_err(sqlite)?
-         .unwrap_or_default();
--    check_version(path, found, STATE_AND_TAIL_SINCE..=VERSION)?;
-+    check_version(path, found, STATE_AND_TAIL_SINCE..=VERSION - 1)?;
+@@ -378,5 +378,5 @@
+         STATE_AND_TAIL_SINCE
+     };
+-    check_version(path, found, oldest..=VERSION)?;
++    check_version(path, found, oldest..=VERSION - 1)?;
      let head = read_head(&transaction, path)?;
-     transaction.commit().map_err(sqlite)?;
-     Ok(head)
+     let private = key

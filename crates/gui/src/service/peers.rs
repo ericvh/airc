@@ -156,7 +156,8 @@ impl DaemonPane {
                 if index > 0 {
                     rule(ui);
                 }
-                if let Some(addr) = peer_row(ui, peer, now, editable) {
+                let row = ui.vertical(|ui| peer_row(ui, peer, now, editable));
+                if let Some(addr) = row.inner {
                     retry = Some(PaneAction::RetryPeer(addr));
                 }
             }
@@ -354,36 +355,32 @@ fn failing_for(since: u64, now: u64) -> String {
     span((now.saturating_sub(since) / 60_000).max(1))
 }
 
-/// What the row says under a peer's ID about its state.
-fn state_line(peer: &api::Peer, now: u64) -> String {
+/// The connection detail beyond the state badge, when known.
+fn state_detail(peer: &api::Peer, now: u64) -> Option<String> {
     match state(peer) {
-        api::PeerState::Connected => match peer
+        api::PeerState::Connected => peer
             .addr
             .as_deref()
             .and_then(text::parse_peer_addr)
             .and_then(|addr| addr.direct.first().copied())
-        {
-            Some(route) => format!("Connected · saved direct address {route}"),
-            None => "Connected".to_owned(),
-        },
-        api::PeerState::Waiting => match peer.added_ms {
+            .map(|route| format!("Saved direct address {route}")),
+        api::PeerState::Waiting => Some(match peer.added_ms {
             Some(added) => format!(
                 "Added {} · waiting for the first connection",
                 ago(added, now)
             ),
             None => "Waiting for the first connection".to_owned(),
-        },
-        api::PeerState::Unreachable => match peer.failing_since_ms {
+        }),
+        api::PeerState::Unreachable => Some(match peer.failing_since_ms {
             Some(since) => format!(
                 "No relay or direct route answered for {}",
                 failing_for(since, now)
             ),
             None => "No relay or direct route answers".to_owned(),
-        },
-        api::PeerState::Offline => match peer.connected_ms {
-            Some(seen) => format!("Last connected {}", ago(seen, now)),
-            None => "Not connected".to_owned(),
-        },
+        }),
+        api::PeerState::Offline => peer
+            .connected_ms
+            .map(|seen| format!("Last connected {}", ago(seen, now))),
     }
 }
 
@@ -414,11 +411,50 @@ fn name_hover(name: &api::PeerName) -> String {
     }
 }
 
+/// Keep names and version details together when a row needs to wrap.
+fn inline_caption(ui: &mut Ui, text: String) -> Option<egui::Response> {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let line = ui.painter().layout_no_wrap(text, font, MUTED);
+    (line.size().x <= ui.available_width()).then(|| ui.label(line))
+}
+
+fn peer_details(ui: &mut Ui, peer: &api::Peer, now: u64) {
+    let version = match &peer.release {
+        Some(release) => format!(
+            "AiRC {}  ·  Sync {}  ·  Max envelope {}",
+            literal(&release.version, false),
+            release.sync,
+            release.envelope
+        ),
+        None => peer.observed_sync.map_or_else(
+            || "AiRC release not reported".into(),
+            |sync| format!("Sync {sync} observed  ·  AiRC release not reported"),
+        ),
+    };
+    let line = match state_detail(peer, now) {
+        Some(detail) => {
+            inline_caption(ui, format!("{detail}  ·  {version}")).unwrap_or_else(|| {
+                let line = ui.label(caption(detail));
+                ui.label(caption(version));
+                line
+            })
+        }
+        None => ui.label(caption(version)),
+    };
+    if let Some(failure) = &peer.failure
+        && state(peer) != api::PeerState::Connected
+    {
+        line.on_hover_text(literal(failure, true));
+    }
+}
+
 /// A peer of the list. Returns its address when Retry was clicked.
 fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<String> {
     let state = state(peer);
     let mut retry = None;
-    ui.horizontal(|ui| {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    let mut name = peer.name.as_ref();
+    let header = ui.horizontal(|ui| {
         let (health, word) = match state {
             api::PeerState::Connected => (Health::Good, "Connected"),
             api::PeerState::Waiting => (Health::Waiting, "Waiting"),
@@ -427,6 +463,7 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<S
         };
         widgets::dot(ui, health);
         ui.add_space(4.0);
+        let id_left = ui.next_widget_position().x;
         ui.label(
             RichText::new(theme::short(&peer.peer))
                 .monospace()
@@ -445,10 +482,6 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<S
         {
             ui.ctx().copy_text(peer.peer.clone());
         }
-        if let Some(name) = &peer.name {
-            ui.label(caption(name_label(name)))
-                .on_hover_text(name_hover(name));
-        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             widgets::tag(ui, word, health);
             if state == api::PeerState::Unreachable
@@ -460,54 +493,49 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<S
             {
                 retry = Some(addr.clone());
             }
+            if let Some(candidate) = name {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if let Some(label) = inline_caption(ui, name_label(candidate)) {
+                        label.on_hover_text(name_hover(candidate));
+                        name = None;
+                    }
+                });
+            }
         });
+        id_left
     });
-    ui.horizontal(|ui| {
-        ui.add_space(17.0);
-        let line = ui.label(caption(state_line(peer, now)));
-        if let Some(failure) = peer
-            .failure
-            .as_deref()
-            .filter(|_| state != api::PeerState::Connected)
-        {
-            line.on_hover_text(literal(failure, true));
+    // Align the text with the ID and let captions use their own line height.
+    let mut details = ui.available_rect_before_wrap();
+    details.min.x = header.inner;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(details), |ui| {
+        if let Some(name) = name {
+            ui.label(caption(name_label(name)))
+                .on_hover_text(name_hover(name));
+        }
+        peer_details(ui, peer, now);
+        ui.spacing_mut().interact_size.y = 0.0;
+        for notice in &peer.version_notices {
+            let action = if notice.version > notice.supported {
+                "Update this daemon"
+            } else {
+                "Peer needs an update"
+            };
+            let layer = match notice.layer {
+                api::VersionLayer::Sync => "Sync",
+                api::VersionLayer::Envelope => "Envelope",
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(action).strong().color(theme::WARNING));
+                ui.add(
+                    egui::Label::new(caption(format!(
+                        "{layer} {} on peer · {} supported here",
+                        notice.version, notice.supported
+                    )))
+                    .wrap(),
+                );
+            });
         }
     });
-    let version = match &peer.release {
-        Some(release) => format!(
-            "AiRC {}  ·  Sync {}  ·  Max envelope {}",
-            literal(&release.version, false),
-            release.sync,
-            release.envelope
-        ),
-        None => peer.observed_sync.map_or_else(
-            || "AiRC release not reported".into(),
-            |sync| format!("Sync {sync} observed  ·  AiRC release not reported"),
-        ),
-    };
-    ui.horizontal(|ui| {
-        ui.add_space(17.0);
-        ui.label(caption(version));
-    });
-    for notice in &peer.version_notices {
-        let action = if notice.version > notice.supported {
-            "Update this daemon"
-        } else {
-            "Peer needs an update"
-        };
-        let layer = match notice.layer {
-            api::VersionLayer::Sync => "Sync",
-            api::VersionLayer::Envelope => "Envelope",
-        };
-        ui.horizontal(|ui| {
-            ui.add_space(17.0);
-            ui.label(RichText::new(action).strong().color(theme::WARNING));
-            ui.label(caption(format!(
-                "{layer} {} on peer · {} supported here",
-                notice.version, notice.supported
-            )));
-        });
-    }
     retry
 }
 
@@ -571,22 +599,25 @@ mod tests {
             ..peer(api::PeerState::Waiting)
         };
         assert_eq!(
-            state_line(&waiting, now),
-            "Added 2 min ago · waiting for the first connection"
+            state_detail(&waiting, now).as_deref(),
+            Some("Added 2 min ago · waiting for the first connection")
         );
         let unreachable = api::Peer {
             failing_since_ms: Some(now - 6 * 60_000),
             ..peer(api::PeerState::Unreachable)
         };
         assert_eq!(
-            state_line(&unreachable, now),
-            "No relay or direct route answered for 6 min"
+            state_detail(&unreachable, now).as_deref(),
+            Some("No relay or direct route answered for 6 min")
         );
         let offline = api::Peer {
             connected_ms: Some(now - 3 * 86_400_000),
             ..peer(api::PeerState::Offline)
         };
-        assert_eq!(state_line(&offline, now), "Last connected 3 days ago");
+        assert_eq!(
+            state_detail(&offline, now).as_deref(),
+            Some("Last connected 3 days ago")
+        );
         assert_eq!(ago(now - 3_600_000, now), "1 hour ago");
         assert_eq!(ago(now, now), "just now");
 
@@ -597,5 +628,101 @@ mod tests {
         };
         assert_eq!(state(&older), api::PeerState::Offline);
         assert!(order(&unreachable) < order(&waiting) && order(&waiting) < order(&offline));
+    }
+
+    #[test]
+    fn connected_rows_only_add_a_detail_for_a_saved_direct_route() {
+        let mut connected = peer(api::PeerState::Connected);
+        assert_eq!(state_detail(&connected, 0), None);
+        let mut address = PeerAddr {
+            peer: airc_net::PeerId(vec![1; 32]),
+            relays: vec!["https://relay.example/".into()],
+            direct: Vec::new(),
+        };
+        connected.addr = Some(text::peer_addr(&address));
+        assert_eq!(state_detail(&connected, 0), None);
+        address.direct.push("192.0.2.1:51768".parse().unwrap());
+        connected.addr = Some(text::peer_addr(&address));
+        assert_eq!(
+            state_detail(&connected, 0).as_deref(),
+            Some("Saved direct address 192.0.2.1:51768")
+        );
+    }
+
+    fn saved_address() -> String {
+        text::peer_addr(&PeerAddr {
+            peer: airc_net::PeerId(vec![0xab; 32]),
+            relays: vec![],
+            direct: vec!["192.0.2.230:51768".parse().unwrap()],
+        })
+    }
+
+    #[test]
+    fn narrow_peer_row_keeps_the_advertised_name_below_retry() {
+        let mut row = peer(api::PeerState::Unreachable);
+        row.peer = "ab".repeat(32);
+        row.addr = Some(saved_address());
+        row.name = Some(api::PeerName {
+            identity: "0001:aa".into(),
+            name: "Ada Lovelace at the Analytical Engine".into(),
+            name_source: api::NameSource::Advertised,
+        });
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360., 200.));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            peer_row(ui, &row, 0, true);
+        });
+        output.textures_delta.clear();
+        let visible = |label: &str| {
+            let mut matches = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    let rect = text.galley.rect.translate(text.pos.to_vec2());
+                    assert!(shape.clip_rect.contains_rect(rect));
+                    Some(rect)
+                }
+                _ => None,
+            });
+            let rect = matches.next().unwrap_or_else(|| panic!("Missing {label}"));
+            assert!(matches.next().is_none(), "Duplicate {label}");
+            rect
+        };
+        let retry = visible("Retry");
+        let name = visible("Ada Lovelace at the Analytical Engine · advertised, unverified");
+        assert!(name.top() >= retry.bottom());
+    }
+
+    #[test]
+    fn saved_address_shares_the_version_line_when_it_fits() {
+        let mut row = peer(api::PeerState::Connected);
+        row.peer = "ab".repeat(32);
+        row.release = Some(api::PeerRelease {
+            version: "0.3.0".into(),
+            sync: 10,
+            envelope: 21,
+        });
+        let address = saved_address();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let mut height = |width, addr| {
+                row.addr = addr;
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    peer_row(ui, &row, 0, true)
+                })
+                .response
+                .rect
+                .height()
+            };
+            let compact = height(530., None);
+            assert_eq!(height(530., Some(address.clone())), compact);
+            assert!(height(360., Some(address.clone())) > compact);
+        });
+        output.textures_delta.clear();
     }
 }

@@ -1,5 +1,6 @@
 use std::collections::{HashMap, hash_map::Entry};
 use std::ops::Range;
+use std::time::Duration;
 
 use airc_api::api::{HistoryPage, Message, MessageActivity, MessageKind};
 use egui::{Align2, FontId, Rangef, Rect, ScrollArea, Stroke, Ui, vec2};
@@ -18,12 +19,16 @@ use chronology::{
 const ESTIMATE: f32 = 77.0;
 const GROUPED_ESTIMATE: f32 = 36.0;
 const DAY_HEIGHT: f32 = 38.0;
+const PAGE_LINK_HEIGHT: f32 = 34.0;
 const NEW_HEIGHT: f32 = 30.0;
 const OVERSCAN: f32 = 160.0;
+const HIGHLIGHT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Timeline {
     /// The page as received, used for paging and acknowledgements.
     pub page: Option<HistoryPage>,
+    /// A later page follows this conversation history. Threads page separately.
+    pub newer: bool,
     rows: HashMap<u64, Row>,
     activity: HashMap<String, MessageActivity>,
     /// Page indices in the order they're drawn.
@@ -33,7 +38,7 @@ pub(crate) struct Timeline {
     offsets: Vec<f32>,
     width: f32,
     fence_width: f32,
-    max_fence_height: f32,
+    viewport_height: f32,
     scale: f32,
     /// The palette generation the cached layouts were coloured with.
     palette: u64,
@@ -43,10 +48,15 @@ pub(crate) struct Timeline {
     /// Whether the newest message of the page lies wholly below the view.
     pub below: bool,
     jump: Option<Jump>,
-    highlight: Option<String>,
+    /// The destination remains the menu target after its tint expires.
+    target: Option<String>,
+    /// Keep expired deadlines until the row leaves the page so a refresh
+    /// or a second scroll past the same message cannot restart its tint.
+    highlight_until: HashMap<String, f64>,
     /// In a thread pane, the message the thread starts with. A reply to it
     /// shows no link back to it.
     pub thread_root: Option<String>,
+    docked_thread: bool,
     start_at_end: bool,
     /// Set when a new page arrives while the view is at the end: the next
     /// frame places the view at the new end before drawing, so rows that
@@ -87,6 +97,7 @@ impl Default for Timeline {
     fn default() -> Self {
         Self {
             page: None,
+            newer: false,
             rows: HashMap::new(),
             activity: HashMap::new(),
             order: Vec::new(),
@@ -95,7 +106,7 @@ impl Default for Timeline {
             offsets: vec![0.0],
             width: 0.0,
             fence_width: 0.0,
-            max_fence_height: 0.0,
+            viewport_height: 0.0,
             scale: 0.0,
             palette: crate::theme::generation(),
             next_offset: None,
@@ -103,8 +114,10 @@ impl Default for Timeline {
             at_end: true,
             below: false,
             jump: None,
-            highlight: None,
+            target: None,
+            highlight_until: HashMap::new(),
             thread_root: None,
+            docked_thread: false,
             start_at_end: true,
             pin_end: false,
             watched: false,
@@ -144,6 +157,7 @@ impl Timeline {
 
     pub fn reset(&mut self, at_end: bool) {
         self.page = None;
+        self.newer = false;
         self.rows.clear();
         self.activity.clear();
         self.order.clear();
@@ -151,7 +165,8 @@ impl Timeline {
         self.reindex();
         self.next_offset = None;
         self.jump = None;
-        self.highlight = None;
+        self.target = None;
+        self.highlight_until.clear();
         self.state = None;
         self.below = false;
         self.start_at_end = at_end;
@@ -179,6 +194,15 @@ impl Timeline {
             self.new_after = Some(page.cursor);
             self.caught_up = false;
         }
+    }
+
+    /// A first load establishes the baseline for subsequent live updates.
+    pub fn advances(&self, last: Option<&Message>) -> bool {
+        self.page
+            .as_ref()
+            .and_then(|page| page.items.last())
+            .zip(last)
+            .is_some_and(|(old, new)| old.position < new.position)
     }
 
     pub fn item(&self, id: &str) -> Option<&Message> {
@@ -244,6 +268,8 @@ impl Timeline {
                 .map_or(order.len(), |(index, _)| index);
             (index, intra)
         });
+        self.highlight_until
+            .retain(|id, _| page.items.iter().any(|item| item.id == *id));
         self.page = Some(page);
         self.activity = activity;
         self.order = order;
@@ -261,6 +287,15 @@ impl Timeline {
         self.reindex();
     }
 
+    /// Moving a thread to or from the side pane changes wrapping even
+    /// when the two containers have the same width.
+    pub(crate) fn set_docked_thread(&mut self, docked: bool) {
+        if self.docked_thread != docked {
+            self.docked_thread = docked;
+            self.invalidate_layout();
+        }
+    }
+
     pub(crate) fn mark_layout(&mut self, update: LayoutUpdate<'_>) {
         if let Some(page) = &self.page {
             for message in &page.items {
@@ -273,7 +308,7 @@ impl Timeline {
 
     pub(crate) fn menu_target(&self) -> Option<&str> {
         let page = self.page.as_ref()?;
-        self.highlight
+        self.target
             .as_ref()
             .and_then(|id| page.items.iter().find(|item| &item.id == id))
             .filter(|item| {
@@ -313,20 +348,25 @@ impl Timeline {
     }
 
     pub fn jump_to(&mut self, id: String) {
-        self.highlight = Some(id.clone());
+        self.highlight_until.remove(&id);
+        self.target = Some(id.clone());
         self.jump = Some(Jump::Message(id));
     }
 
     pub fn jump_latest(&mut self) {
-        self.highlight = None;
+        self.target = None;
         self.jump = Some(Jump::End);
     }
 
     fn reindex(&mut self) {
         self.offsets.clear();
-        self.offsets.push(0.0);
+        let mut sum = if self.thread_root.is_none() && self.page.as_ref().is_some_and(|p| p.older) {
+            PAGE_LINK_HEIGHT
+        } else {
+            0.0
+        };
+        self.offsets.push(sum);
         if let Some(page) = &self.page {
-            let mut sum = 0.0;
             for &index in &self.order {
                 let (item, calendar) = (&page.items[index], &self.chronology[index]);
                 sum += calendar.divider_height()
@@ -361,11 +401,15 @@ impl Timeline {
         };
         let source_index = self.order[index];
         let message = &page.items[source_index];
+        let channel = previews.map(|view| view.channel);
+        let lease = crate::message::Lease::read(ui.ctx(), channel, &page.items, message, names);
         let layout = RowLayout {
             width: self.width,
+            docked_thread: self.docked_thread,
             fence_width: self.fence_width,
-            max_fence_height: self.max_fence_height,
-            channel: previews.map(|view| view.channel),
+            max_fence_height: (self.viewport_height / 3.0).floor(),
+            channel,
+            lease: lease.as_ref(),
             continued: self.chronology[source_index].continued,
             zone: &self.zone,
             prior_syntax: None,
@@ -506,6 +550,7 @@ impl Timeline {
 
     fn total(&self) -> f32 {
         self.offsets.last().copied().unwrap_or_default()
+            + if self.newer { PAGE_LINK_HEIGHT } else { 0.0 }
     }
 
     pub fn show(
@@ -533,7 +578,12 @@ impl Timeline {
             self.invalidate_layout();
         }
         let viewport_height = ui.available_height();
-        self.max_fence_height = (viewport_height / 3.0).floor();
+        // The composer can claim space after the first frame. Pin before
+        // painting so the last row and its hit targets move together.
+        if self.viewport_height != viewport_height {
+            self.viewport_height = viewport_height;
+            self.pin_end |= self.at_end && self.jump.is_none();
+        }
         if (self.at_end && self.jump.is_none()) || self.start_at_end {
             self.measure_end(ui, viewport_height, names, previews.as_ref());
         }
@@ -542,20 +592,30 @@ impl Timeline {
             .auto_shrink([false, false])
             .stick_to_bottom(self.at_end && self.jump.is_none())
             .animated(true);
-        if self.state.is_none() || (self.start_at_end && self.page.is_some()) {
+        let position = if self.state.is_none() || (self.start_at_end && self.page.is_some()) {
             let offset = if self.start_at_end {
-                (self.total() - viewport_height).max(0.0)
+                self.total() - viewport_height
             } else {
                 0.0
             };
-            scroll = scroll.vertical_scroll_offset(offset);
             self.start_at_end = self.page.is_none();
             self.pin_end = false;
+            Some(offset)
         } else if std::mem::take(&mut self.pin_end) {
             self.next_offset = None;
-            scroll = scroll.vertical_scroll_offset((self.total() - viewport_height).max(0.0));
-        } else if let Some(offset) = self.next_offset.take() {
+            Some(self.total() - viewport_height)
+        } else {
+            self.next_offset.take()
+        };
+        if let Some(offset) = position {
             scroll = scroll.vertical_scroll_offset(offset.max(0.0));
+        }
+        // egui tests the new offset against the previous frame's bounds.
+        // Placing a longer page at its end must not launch a spring back
+        // to the old end. Leave ordinary scroll frames and momentum alone.
+        let placing = position.is_some() && ui.spacing().scroll.kinetic.rubber_band;
+        if placing {
+            ui.spacing_mut().scroll.kinetic.rubber_band = false;
         }
         let mut correction = None;
         let output = scroll.show_viewport(ui, |ui, viewport| {
@@ -567,6 +627,14 @@ impl Timeline {
             ui.set_min_size(vec2(width, self.total()));
             let mut action = None;
             if let Some(page) = &self.page {
+                // Page by the daemon's read positions, regardless of the
+                // timestamp order used to paint the rows between these links.
+                if self.offsets[0] > 0.0
+                    && let Some(first) = page.items.first()
+                    && page_link(ui, origin, width, "Earlier messages", -1.0)
+                {
+                    action = Some(Action::Earlier(first.position));
+                }
                 for index in visible {
                     let source_index = self.order[index];
                     let item = &page.items[source_index];
@@ -605,11 +673,26 @@ impl Timeline {
                     let row = &self.rows[&item.position];
                     let rect = Rect::from_min_size(top_left, vec2(width, row.height));
                     if rect.intersects(ui.clip_rect()) {
-                        let highlighted = self.highlight.as_ref() == Some(&item.id);
+                        let targeted = self.target.as_ref() == Some(&item.id)
+                            || (item.addressed && item.position > page.cursor);
+                        let highlighted =
+                            targeted && highlight_visible(ui, &mut self.highlight_until, &item.id);
                         action = row
                             .show(ui, rect, item, can, highlighted, previews.as_mut())
                             .or(action);
                     }
+                }
+                if self.newer
+                    && let Some(last) = page.items.last()
+                    && page_link(
+                        ui,
+                        origin + vec2(0.0, self.offsets[self.order.len()]),
+                        width,
+                        "Newer messages",
+                        1.0,
+                    )
+                {
+                    action = Some(Action::Newer(last.position));
                 }
             }
             // Set the timeline's scroll delta after the nested fence areas
@@ -645,6 +728,9 @@ impl Timeline {
             }
             action
         });
+        if placing {
+            ui.spacing_mut().scroll.kinetic.rubber_band = true;
+        }
         let max = (self.total() - output.inner_rect.height()).max(0.0);
         let offset = output.state.unclamped_offset().y;
         // egui handles wheel and scrollbar movement after painting. Carry
@@ -660,6 +746,58 @@ impl Timeline {
         self.below = rows > 0 && self.offsets[rows - 1] >= top + output.inner_rect.height();
         output.inner
     }
+}
+
+/// A quiet link that scrolls with the end of the page it extends.
+fn page_link(ui: &Ui, origin: egui::Pos2, width: f32, label: &str, direction: f32) -> bool {
+    let row = Rect::from_min_size(origin, vec2(width, PAGE_LINK_HEIGHT));
+    if !ui.is_rect_visible(row) {
+        return false;
+    }
+    let painter = ui.painter();
+    let color = theme::accent();
+    let text = painter.layout_no_wrap(label.into(), FontId::proportional(12.5), color);
+    let rect = Rect::from_center_size(row.center(), vec2(text.size().x + 38.0, 28.0));
+    let response = ui
+        .interact(rect, ui.scope_id().with(label), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if response.hovered() || response.has_focus() {
+        painter.rect_filled(rect, 14.0, theme::HOVER);
+    }
+    let center = rect.left_center() + vec2(15.0, 0.0);
+    painter.add(egui::Shape::line(
+        vec![
+            center + vec2(-4.0, -2.0 * direction),
+            center + vec2(0.0, 2.0 * direction),
+            center + vec2(4.0, -2.0 * direction),
+        ],
+        Stroke::new(1.5, color),
+    ));
+    painter.galley(
+        rect.left_center() + vec2(27.0, -text.size().y * 0.5),
+        text,
+        color,
+    );
+    response.clicked()
+}
+
+/// Start the timer on the first focused frame that actually draws the row.
+fn highlight_visible(ui: &Ui, deadlines: &mut HashMap<String, f64>, id: &str) -> bool {
+    let (now, focused) = ui.input(|input| (input.time, input.focused));
+    let remaining = if let Some(&until) = deadlines.get(id) {
+        if now >= until {
+            return false;
+        }
+        Duration::from_secs_f64(until - now)
+    } else if focused {
+        deadlines.insert(id.to_owned(), now + HIGHLIGHT.as_secs_f64());
+        HIGHLIGHT
+    } else {
+        return true;
+    };
+    ui.ctx().request_repaint_after(remaining);
+    true
 }
 
 /// The id of the button that returns a timeline to its newest message.
@@ -725,28 +863,22 @@ fn day_divider(
     response
 }
 
-/// The line above the first message not read yet: a wave with its label
-/// in a gap at the centre.
+/// A fine rule above the first unread message, with the label in the centre.
 fn new_divider(ui: &Ui, rect: Rect) {
     const LABEL: &str = "New";
-    const WAVELENGTH: f32 = 12.0;
-    const AMPLITUDE: f32 = 1.5;
-    const STEP: f32 = 1.5;
     let painter = ui.painter();
     let text = painter.layout_no_wrap(LABEL.to_owned(), FontId::proportional(12.5), theme::NEW);
     let text_rect = Align2::CENTER_CENTER.anchor_size(rect.center(), text.size());
     let line = rect.shrink2(vec2(crate::message::INSET, 0.0));
     let gap = text_rect.expand2(vec2(12.0, 0.0));
     for (start, end) in [(line.left(), gap.left()), (gap.right(), line.right())] {
-        let steps = ((end - start) / STEP).floor().max(0.0) as usize;
-        let points = (0..=steps)
-            .map(|step| {
-                let along = step as f32 * STEP;
-                let phase = along / WAVELENGTH * std::f32::consts::TAU;
-                egui::pos2(start + along, rect.center().y + AMPLITUDE * phase.sin())
-            })
-            .collect();
-        painter.add(egui::Shape::line(points, Stroke::new(1.0_f32, theme::NEW)));
+        if start < end {
+            painter.hline(
+                start..=end,
+                rect.center().y,
+                Stroke::new(1.0, theme::NEW.gamma_multiply(0.55)),
+            );
+        }
     }
     painter.galley(text_rect.min, text, theme::NEW);
     ui.interact(

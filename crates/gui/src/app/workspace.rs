@@ -27,6 +27,8 @@ impl Chat {
         if self.app.stream == stream {
             return;
         }
+        crate::reference::local::clear(&self.ctx);
+        self.source_poll.invalidate();
         let same_group = stream
             .as_ref()
             .is_some_and(|stream| self.app.in_channel(&stream.channel));
@@ -35,7 +37,6 @@ impl Chat {
         self.app.stream = stream;
         self.app.thread = None;
         self.app.anchor = Anchor::Latest;
-        self.app.newer = false;
         self.app.page_error = None;
         self.app.note = None;
         self.app.timeline.reset(true);
@@ -55,6 +56,8 @@ impl Chat {
             self.app.details = None;
             self.app.detail_error = None;
             self.app.names.clear();
+            self.app.references = None;
+            self.app.reference_names.clear();
             if !self.app.is_group() {
                 self.app.names = self.app.direct_names();
             }
@@ -74,7 +77,6 @@ impl Chat {
             .timeline
             .reset(matches!(anchor, Anchor::Latest | Anchor::Before(_)));
         self.app.anchor = anchor;
-        self.app.newer = false;
         self.app.note = None;
         self.app.page_error = None;
         self.page_poll.invalidate();
@@ -131,7 +133,7 @@ impl Chat {
                 self.select(Stream::main(channel));
             }
             None => self.begin_write(
-                Request::ChannelDirect { identity },
+                Request::ChannelDirect(api::op::ChannelDirect { identity }),
                 PendingWrite::Direct(label),
             ),
         }
@@ -267,7 +269,29 @@ impl Chat {
                     people.faces.insert(card.identity.clone(), face.clone());
                 }
             }
+            people.group = self.app.stream.as_ref().map(|s| s.channel.clone());
+            people.subchannels = group
+                .subchannels
+                .iter()
+                .filter_map(|s| Some((s.path.clone()?, s.id.clone())))
+                .collect();
+            people.paths = group
+                .subchannels
+                .iter()
+                .map(|s| (s.id.clone(), s.path.as_ref().unwrap_or(&s.name).clone()))
+                .collect();
+            people.roles = group
+                .members
+                .iter()
+                .map(|m| (m.identity.clone(), crate::theme::role(m.role)))
+                .collect();
             people.glances = participant::glances(&group.cards);
+            for member in &group.members {
+                if member.identity != member.owner {
+                    let glance = people.glances.entry(member.identity.clone()).or_default();
+                    glance.owner.get_or_insert_with(|| member.owner.clone());
+                }
+            }
             for status in &group.statuses {
                 people
                     .statuses
@@ -275,6 +299,11 @@ impl Chat {
             }
         }
         if let Some(workspace) = &self.app.workspace {
+            people.channels = workspace
+                .channels
+                .iter()
+                .map(|c| (c.channel.clone(), crate::panels::title(c)))
+                .collect();
             let me = &workspace.identity.identity;
             people.me = Some(me.clone());
             if let Some((_, face)) = &self.app.own_face {
@@ -333,6 +362,7 @@ impl App {
             .zip(self.group.as_ref())
             .map(|(stream, group)| (stream.channel.as_str(), group.subchannels.as_slice()));
         if crate::forge::Links::new(channels, group).store(ctx) {
+            crate::forge::preview::github::invalidate(ctx);
             self.mark_timeline_layout(crate::message::LayoutUpdate::Forge);
         }
     }
@@ -488,10 +518,24 @@ impl App {
         people
     }
 
+    /// Task recipients can be selected by key even before they publish a name.
+    pub(super) fn task_people(&self) -> Vec<(String, String)> {
+        let mut people = self.people();
+        if let Some(group) = &self.group {
+            for member in &group.members {
+                if !member.me && !self.names.contains_key(&member.identity) {
+                    people.push((member.identity.clone(), String::new()));
+                }
+            }
+        }
+        people
+    }
+
     /// The names a direct channel shows its members by: those read from
     /// group channels, and this identity's own.
     pub(super) fn direct_names(&self) -> HashMap<String, String> {
         let mut names = self.known.clone();
+        names.extend(self.reference_names.clone());
         if let Some(workspace) = &self.workspace
             && let Some(card) = &workspace.profile.card
             && !card.display_name.trim().is_empty()

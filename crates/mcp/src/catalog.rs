@@ -165,6 +165,8 @@ tools! {
         handled, and change or remove a reminder with `save`.";
     "inbox" => InboxRead [Reads]
         "Returns a bounded page of unread addressed message references eligible for notifications and its revision. Read the actual entries with fetch_message or read. Acknowledge only positions you have handled.";
+    "inbox_arrival" => InboxArrival [Reads]
+        "Observe new unread arrivals from one signing identity in one channel. Baseline the sequence on first read, reconnect or epoch change. Reread within 120 seconds. Returns a reference only while eligible. Does not start a turn or acknowledge mail.";
     "inbox_wait" => InboxWait [Reads]
         "Returns when the acting identity's inbox revision changes or wait_ms elapses. Pass a revision from inbox. This never moves a read cursor.";
     "mentions" => MessageMentions [Reads, peer_text]
@@ -185,6 +187,10 @@ tools! {
         "Posts a chat entry to a channel or its `sub` stream. `mentions` address identities; `reply_to` names the \
         entry answered. A channel that a certified cutover closed refuses with `channel_succeeded`, whose \
         message names the successor; send there only when the user asks to continue in the successor.";
+    "send_batch" => MessageSendBatch [Writes]
+        "Posts `messages` to a channel's main stream in one request, in order: each has `text`, and may have \
+        `mentions`, `reply_to` and `idem`. Messages written together are signed once, so a batch costs less \
+        than the same messages sent one by one. Returns the entries written, in order.";
     "pending" => MessagePending [Reads]
         "This identity's chat entries that a closed channel holds outside its cutover's boundary: written \
         before the cutover was known, stored, and not part of the channel.";
@@ -198,7 +204,7 @@ tools! {
     "channel_delete_prepare" => ChannelDeletePrepare [Reads, peer_text]
         "Returns the exact group's unsigned deletion statement and public genesis for owner and permanent observer approval. Primary identity only.";
     "channel_lifecycle_status" => ChannelLifecycleStatus [Reads]
-        "Returns a group's durable local decision, pending archive, and local purge status. Use the group token after deletion. Primary identity only.";
+        "Returns a group's durable local decision, pending archive, local purge status and separate lists of recent proof receipts and signed claims of applying the archive or deletion. Receipt alone cannot establish application. Neither establishes erasure. Use the group token after deletion. Primary identity only.";
     "channel_lifecycle_submit" => ChannelLifecycleSubmit [Membership]
         "Submits a part of an already signed archive or deletion proof for the exact group token. The final part may close the group and start irreversible local deletion. Use the next received offset until the reply includes status and disposition. Primary group administration only.";
     "migration_status" => MigrationStatus [Reads]
@@ -227,6 +233,10 @@ tools! {
         "Issues a compact bearer invitation to a hybrid group for up to 32 readers or writers. Operators can invite with history from admission, and admins can also include earlier history. Share the invitation only with its intended holder. Each call issues a new token.";
     "request_keys" => ChannelRequestKeys [Writes]
         "Asks the group operators and admins to resend the channel keys this identity is entitled to. Each call writes a separate request entry.";
+    "introduction_requests" => IntroductionRequests [Local]
+        "Lists pending requests and withdrawable approvals for the primary identity. Records expiry locally. Continue with after set to next even on empty pages. Local references only. No consent or contact exchange. A dishonest introducer could substitute keys.";
+    "introduced_contact" => ContactIntroduced [Reads]
+        "Reads the peer contact saved for this private identity for use with dm. Only the primary connection can read it. Does not start or approve an introduction or connect to the peer.";
     "resolve_contact" => ContactResolveReference [Writes]
         "Resolves a compact contact staged by the daemon operator and returns its verified full contact for grant or dm. Supply only the single-use reference from airc contact stage.";
     "grant" => ChannelGrant [Membership]
@@ -317,7 +327,23 @@ tools! {
 pub(super) const WITHOUT_TOOL: &[Operation] = {
     use Operation::*;
     &[
+        IntroductionStart,
+        IntroductionActivity,
+        IntroductionEvidence,
+        IntroductionPermit,
+        IntroductionPrivate,
+        IntroductionSuppress,
+        IntroductionAccept,
+        IntroductionDecline,
+        IntroductionDismiss,
+        IntroductionBlock,
+        WebIssue,
+        WebRevoke,
+        WebOffer,
+        WebWithdraw,
+        WebList,
         Changes,
+        DaemonActivity,
         Stop,
         DaemonBackup,
         SigningRelease,

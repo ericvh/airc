@@ -43,6 +43,19 @@ use file::{
     passphrase_key, remove_clear_backups, write_key_file,
 };
 
+// Publish the reference and report whether the directory entry is durable.
+type PublishCredential = fn(&Paths, &KeyFile, Option<(u32, &[u8])>) -> Result<bool, Error>;
+
+fn publish_credential(
+    paths: &Paths,
+    file: &KeyFile,
+    original: Option<(u32, &[u8])>,
+) -> Result<bool, Error> {
+    write_key_file(&paths.keys(), file, original)?;
+    // Both replacement paths in airc-state already sync the parent on Unix.
+    Ok(cfg!(unix))
+}
+
 /// A failure of the system credential store.
 fn credential_store(error: keyring::Error) -> Error {
     Error::CredentialStore(Box::new(error))
@@ -107,7 +120,7 @@ impl Keys {
         create_state_dir(&paths.dir).map_err(io_at(&paths.dir))?;
         let _lock = key_update_lock(paths)?;
         let keys = Self::new_identity(paths, suite)?;
-        keys.write_credentials(paths, &SystemCredentials, None)?;
+        keys.write_credentials(paths, &SystemCredentials, None, publish_credential)?;
         Ok(keys)
     }
 
@@ -219,13 +232,14 @@ impl Keys {
     /// current version under the same protection, keeping the original as
     /// `keys.json.vN`.
     pub fn load(paths: &Paths, passphrase: Option<&SecretString>) -> Result<Self, Error> {
-        Self::load_with(paths, passphrase, &SystemCredentials)
+        Self::load_with(paths, passphrase, &SystemCredentials, publish_credential)
     }
 
     fn load_with(
         paths: &Paths,
         passphrase: Option<&SecretString>,
         credentials: &impl CredentialStore,
+        publish: PublishCredential,
     ) -> Result<Self, Error> {
         let document = Self::read_document(paths)?;
         if document.original.is_none() {
@@ -236,7 +250,7 @@ impl Keys {
         let document = Self::read_document(paths)?;
         let keys = Self::load_from_file(paths, &document.file, passphrase, credentials)?;
         if document.original.is_some() {
-            keys.rewrite(paths, &document, passphrase, credentials)?;
+            keys.rewrite(paths, &document, passphrase, credentials, publish)?;
         }
         Ok(keys)
     }
@@ -250,6 +264,7 @@ impl Keys {
         document: &KeyDocument,
         passphrase: Option<&SecretString>,
         credentials: &impl CredentialStore,
+        publish: PublishCredential,
     ) -> Result<(), Error> {
         let file = &document.file;
         let original = document.legacy_bytes();
@@ -266,7 +281,7 @@ impl Keys {
                 )
             }
             (None, Some(reference)) => {
-                if self.write_credentials(paths, credentials, original)? {
+                if self.write_credentials(paths, credentials, original, publish)? {
                     credentials.delete(reference);
                 }
                 Ok(())
@@ -281,19 +296,20 @@ impl Keys {
         paths: &Paths,
         passphrase: Option<&SecretString>,
     ) -> Result<Self, Error> {
-        Self::rotate_peer_auth_with(paths, passphrase, &SystemCredentials)
+        Self::rotate_peer_auth_with(paths, passphrase, &SystemCredentials, publish_credential)
     }
 
     fn rotate_peer_auth_with(
         paths: &Paths,
         passphrase: Option<&SecretString>,
         credentials: &impl CredentialStore,
+        publish: PublishCredential,
     ) -> Result<Self, Error> {
         let _lock = key_update_lock(paths)?;
         let document = Self::read_document(paths)?;
         let mut keys = Self::load_from_file(paths, &document.file, passphrase, credentials)?;
         keys.peer_auth = new_peer_auth()?;
-        keys.rewrite(paths, &document, passphrase, credentials)?;
+        keys.rewrite(paths, &document, passphrase, credentials, publish)?;
         Ok(keys)
     }
 
@@ -469,7 +485,12 @@ impl Keys {
         if file.credential.is_some() {
             return remove_clear_backups(paths);
         }
-        let durable = keys.write_credentials(paths, credentials, document.legacy_bytes())?;
+        let durable = keys.write_credentials(
+            paths,
+            credentials,
+            document.legacy_bytes(),
+            publish_credential,
+        )?;
         if durable && file.sealed.is_some() && file.passphrase_in_store != Some(false) {
             for entry in passphrase_entries(file) {
                 let _ = entry.delete_credential();
@@ -483,6 +504,7 @@ impl Keys {
         paths: &Paths,
         credentials: &impl CredentialStore,
         original: Option<(u32, &[u8])>,
+        publish: PublishCredential,
     ) -> Result<bool, Error> {
         let (mut file, secrets) = self.file_parts()?;
         let reference = CredentialRef::generate()?;
@@ -491,11 +513,18 @@ impl Keys {
             .put(&reference, &plain)
             .map_err(credential_store)?;
         file.credential = Some(reference.clone());
-        if let Err(error) = write_key_file(&paths.keys(), &file, original) {
-            credentials.delete(&reference);
-            return Err(error);
-        }
-        sync_key_directory(paths)
+        publish(paths, &file, original).inspect_err(|_| {
+            // A directory flush can fail after the rename. Under the writer
+            // lock, discard only an entry the visible file cannot need.
+            let unused = match Self::read_file(paths) {
+                Ok(visible) => visible.credential.as_ref() != Some(&reference),
+                Err(Error::Uninitialized(_)) => true,
+                Err(_) => false,
+            };
+            if unused {
+                credentials.delete(&reference);
+            }
+        })
     }
 }
 
@@ -555,23 +584,11 @@ mod tests {
     }
 
     #[test]
-    fn historical_keys_open_without_writes_and_upgrade_with_one_backup() {
+    fn concurrent_upgrades_keep_one_original_and_one_current_file() {
         let (_temp, paths) = scratch("legacy-keys");
         write_legacy_keys(&paths);
         let backup = paths.dir.join("keys.json.v1");
         let public = Keys::public(&paths).unwrap();
-        let registry = Registry::default();
-        let suite = registry.get(Classic::ID).unwrap();
-        let legacy_identity = SecretKey::new(Classic::ID, vec![0x11; 32]);
-        let legacy_kem = KemSecretKey::new(Classic::ID, vec![0x22; 32]);
-        assert_eq!(public.identity, suite.sig_public(&legacy_identity).unwrap());
-        assert_eq!(public.kem, suite.kem_public(&legacy_kem).unwrap());
-        assert!(!public.protected && !public.in_credential_store);
-        assert_eq!(public.peer_auth, None);
-        assert_eq!(fs::read(paths.keys()).unwrap(), LEGACY_KEYS);
-        assert!(!paths.dir.join("keys.lock").exists());
-        assert!(!backup.exists());
-
         // Both starts may see the older file. Only the first writer needs
         // to change it; a later lock holder reads the current file again.
         let ready = std::sync::Barrier::new(2);
@@ -589,69 +606,19 @@ mod tests {
         assert_eq!(file.version, KEY_FILE_VERSION);
         assert_eq!(file.identity, hex(&public.identity.bytes));
         assert_eq!(file.kem, hex(&public.kem.bytes));
-        let stored = Keys::load(&paths, None).unwrap();
-        assert_eq!(stored.identity.expose(), &[0x11; 32]);
-        assert_eq!(stored.kem.expose(), &[0x22; 32]);
-        assert_eq!(stored.endpoint, [0x33; 32]);
-        assert_eq!(
-            Keys::public(&paths).unwrap().peer_auth,
-            Some(Hybrid.sig_public(&stored.peer_auth).unwrap())
-        );
-        assert_eq!(fs::read(&backup).unwrap(), LEGACY_KEYS);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-
-            assert_eq!(
-                fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-            assert_eq!(
-                fs::metadata(paths.keys()).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
-        Keys::upgrade(&paths).unwrap();
-        assert_eq!(fs::read(paths.keys()).unwrap(), current);
-        assert_eq!(fs::read(&backup).unwrap(), LEGACY_KEYS);
-    }
-
-    #[test]
-    fn bad_versions_and_corrupt_legacy_keys_are_left_in_place() {
-        let (_temp, paths) = scratch("bad-legacy-keys");
-        write_legacy_keys(&paths);
-        let backup = paths.dir.join("keys.json.v1");
-        for source in [
-            br#"{"version": null, "suite": 1}"#.as_slice(),
-            br#"{"version": 1, "suite": 1}"#,
-            br#"{"suite": 1, "identity": "00", "kem": "00", "endpoint": "00"}"#,
-        ] {
-            fs::write(paths.keys(), source).unwrap();
-            assert!(matches!(Keys::upgrade(&paths), Err(Error::Malformed(_))));
-            assert_eq!(fs::read(paths.keys()).unwrap(), source);
-            assert!(!backup.exists());
-        }
-        let future = br#"{"version": 4, "unknown": {"secret": "future format"}}"#;
-        fs::write(paths.keys(), future).unwrap();
-        assert!(matches!(
-            Keys::upgrade(&paths),
-            Err(Error::NewerVersion {
-                found: 4,
-                supported: KEY_FILE_VERSION,
-                ..
-            })
-        ));
-        assert_eq!(fs::read(paths.keys()).unwrap(), future);
-        assert!(!backup.exists());
+        assert!(fs::read(&backup).unwrap() == LEGACY_KEYS);
     }
 
     /// Credentials by entry name.
     #[derive(Default)]
-    struct Entries(std::cell::RefCell<std::collections::BTreeMap<String, Zeroizing<Vec<u8>>>>);
+    struct Entries {
+        data: std::cell::RefCell<std::collections::BTreeMap<String, Zeroizing<Vec<u8>>>>,
+        refuse: bool,
+    }
 
     impl CredentialStore for Entries {
         fn get(&self, reference: &CredentialRef) -> keyring::Result<Vec<u8>> {
-            self.0
+            self.data
                 .borrow()
                 .get(reference.id())
                 .map(|bytes| bytes.to_vec())
@@ -659,14 +626,17 @@ mod tests {
         }
 
         fn put(&self, reference: &CredentialRef, bytes: &[u8]) -> keyring::Result<()> {
-            self.0
+            if self.refuse {
+                return Err(keyring::Error::NoDefaultStore);
+            }
+            self.data
                 .borrow_mut()
                 .insert(reference.id().to_owned(), Zeroizing::new(bytes.to_vec()));
             Ok(())
         }
 
         fn delete(&self, reference: &CredentialRef) {
-            self.0.borrow_mut().remove(reference.id());
+            self.data.borrow_mut().remove(reference.id());
         }
     }
 
@@ -693,8 +663,10 @@ mod tests {
                     nonce: hex(&[2; 12]),
                     ciphertext: String::new(),
                 };
-                let key = passphrase_key(Classic::ID, passphrase, &sealed, &paths.keys()).unwrap();
-                sealed.ciphertext = hex(&Classic
+                let registry = Registry::default();
+                let suite = registry.get(keys.identity.suite).unwrap();
+                let key = passphrase_key(suite.id(), passphrase, &sealed, &paths.keys()).unwrap();
+                sealed.ciphertext = hex(&suite
                     .seal(&key, &[2; 12], &key_file_aad(&file), &plain)
                     .unwrap());
                 file.sealed = Some(sealed);
@@ -713,384 +685,5 @@ mod tests {
         bytes
     }
 
-    fn assert_upgraded(paths: &Paths, before: &Keys, after: &Keys, original: &[u8]) {
-        assert_eq!(after.identity.expose(), before.identity.expose());
-        assert_eq!(after.kem.expose(), before.kem.expose());
-        assert_eq!(after.endpoint, before.endpoint);
-        let file = Keys::read_file(paths).unwrap();
-        assert_eq!(file.version, KEY_FILE_VERSION);
-        assert_eq!(
-            Keys::public(paths).unwrap().peer_auth,
-            Some(Hybrid.sig_public(&after.peer_auth).unwrap())
-        );
-        assert_eq!(fs::read(paths.dir.join("keys.json.v2")).unwrap(), original);
-    }
-
-    #[test]
-    fn version_2_keys_in_clear_gain_a_peer_authentication_key_on_upgrade() {
-        let (_temp, paths) = scratch("v2-clear");
-        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
-        let original = write_v2(&paths, &keys, None, None);
-        assert_eq!(Keys::public(&paths).unwrap().peer_auth, None);
-        assert_eq!(fs::read(paths.keys()).unwrap(), original);
-
-        Keys::upgrade(&paths).unwrap();
-        let upgraded = Keys::load(&paths, None).unwrap();
-        assert_upgraded(&paths, &keys, &upgraded, &original);
-        assert!(Keys::read_file(&paths).unwrap().secrets.is_some());
-        // The key is kept from then on.
-        let current = fs::read(paths.keys()).unwrap();
-        let again = Keys::load(&paths, None).unwrap();
-        assert_eq!(again.peer_auth.expose(), upgraded.peer_auth.expose());
-        assert_eq!(fs::read(paths.keys()).unwrap(), current);
-    }
-
-    #[test]
-    fn version_2_sealed_keys_upgrade_when_opened_with_their_passphrase() {
-        let (_temp, paths) = scratch("v2-sealed");
-        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
-        let passphrase = SecretString::from("v2 passphrase");
-        let original = write_v2(&paths, &keys, Some(&passphrase), None);
-
-        // Without the passphrase nothing can be sealed, so nothing changes.
-        Keys::upgrade(&paths).unwrap();
-        assert!(matches!(Keys::load(&paths, None), Err(Error::Locked(_))));
-        assert!(matches!(
-            Keys::load(&paths, Some(&"wrong".into())),
-            Err(Error::Passphrase)
-        ));
-        assert_eq!(fs::read(paths.keys()).unwrap(), original);
-
-        let upgraded = Keys::load(&paths, Some(&passphrase)).unwrap();
-        assert_upgraded(&paths, &keys, &upgraded, &original);
-        let file = Keys::read_file(&paths).unwrap();
-        assert!(file.secrets.is_none() && file.sealed.is_some());
-        assert_eq!(file.passphrase_in_store, Some(false));
-        assert!(
-            !fs::read_to_string(paths.keys())
-                .unwrap()
-                .contains(&hex(upgraded.peer_auth.expose()))
-        );
-        let reopened = Keys::load(&paths, Some(&passphrase)).unwrap();
-        assert_eq!(reopened.peer_auth.expose(), upgraded.peer_auth.expose());
-    }
-
-    #[test]
-    fn version_2_keys_in_the_credential_store_upgrade_into_a_new_entry() {
-        let (_temp, paths) = scratch("v2-credentials");
-        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
-        let store = Entries::default();
-        let original = write_v2(&paths, &keys, None, Some(&store));
-        let upgraded = Keys::load_with(&paths, None, &store).unwrap();
-        assert_upgraded(&paths, &keys, &upgraded, &original);
-        let file = Keys::read_file(&paths).unwrap();
-        assert!(file.secrets.is_none() && file.sealed.is_none());
-        // The former entry is gone; the new one holds the key.
-        assert_eq!(store.0.borrow().len(), 1);
-        let reopened = Keys::load_with(&paths, None, &store).unwrap();
-        assert_eq!(reopened.peer_auth.expose(), upgraded.peer_auth.expose());
-    }
-
-    #[test]
-    fn protection_removes_upgrade_backups_that_hold_secrets_in_clear() {
-        // A version 2 file in clear, upgraded, then sealed.
-        let (_temp, paths) = scratch("clear-backup-v2");
-        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
-        write_v2(&paths, &keys, None, None);
-        Keys::upgrade(&paths).unwrap();
-        let backup = paths.dir.join("keys.json.v2");
-        assert!(backup.exists());
-        // Unprotecting keeps the backup: the keys stay in clear.
-        assert!(Keys::protect(&paths, None, None).unwrap().is_empty());
-        assert!(backup.exists());
-        let passphrase = SecretString::from("seal the backup too");
-        assert_eq!(
-            Keys::protect(&paths, None, Some(&passphrase)).unwrap(),
-            std::slice::from_ref(&backup)
-        );
-        assert!(!backup.exists());
-        Keys::load(&paths, Some(&passphrase)).unwrap();
-
-        // An unversioned file sealed directly: its upgrade backup is
-        // written and removed by the same call.
-        let (_temp, paths) = scratch("clear-backup-v1");
-        write_legacy_keys(&paths);
-        let backup = paths.dir.join("keys.json.v1");
-        assert_eq!(
-            Keys::protect(&paths, None, Some(&passphrase)).unwrap(),
-            std::slice::from_ref(&backup)
-        );
-        assert!(!backup.exists());
-
-        // Moving clear keys to the credential store.
-        let (_temp, paths) = scratch("clear-backup-store");
-        write_legacy_keys(&paths);
-        Keys::upgrade(&paths).unwrap();
-        let backup = paths.dir.join("keys.json.v1");
-        assert!(backup.exists());
-        let store = Entries::default();
-        assert_eq!(
-            Keys::move_to_credentials(&paths, None, &store).unwrap(),
-            std::slice::from_ref(&backup)
-        );
-        assert!(!backup.exists());
-
-        // A sealed backup is kept.
-        let (_temp, paths) = scratch("sealed-backup");
-        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
-        let old = SecretString::from("old passphrase");
-        write_v2(&paths, &keys, Some(&old), None);
-        Keys::load(&paths, Some(&old)).unwrap();
-        let backup = paths.dir.join("keys.json.v2");
-        assert!(backup.exists());
-        assert!(
-            Keys::protect(&paths, Some(&old), Some(&passphrase))
-                .unwrap()
-                .is_empty()
-        );
-        assert!(backup.exists());
-    }
-
-    #[test]
-    fn rotation_replaces_only_the_peer_authentication_key() {
-        let (_temp, paths) = scratch("rotate-peer-auth");
-        let passphrase = SecretString::from("rotation passphrase");
-        let created = Keys::create(&paths, None).unwrap();
-        created
-            .write(&paths, Some(&passphrase), Some(false), (64, 1, 1), None)
-            .unwrap();
-        let rotated = Keys::rotate_peer_auth(&paths, Some(&passphrase)).unwrap();
-        assert_ne!(rotated.peer_auth.expose(), created.peer_auth.expose());
-        assert_eq!(rotated.identity.expose(), created.identity.expose());
-        assert_eq!(rotated.endpoint, created.endpoint);
-        let reopened = Keys::load(&paths, Some(&passphrase)).unwrap();
-        assert_eq!(reopened.peer_auth.expose(), rotated.peer_auth.expose());
-        assert!(Keys::read_file(&paths).unwrap().sealed.is_some());
-        assert!(matches!(
-            Keys::rotate_peer_auth(&paths, None),
-            Err(Error::Locked(_))
-        ));
-
-        let store = Entries::default();
-        Keys::move_to_credentials(&paths, Some(&passphrase), &store).unwrap();
-        let moved = Keys::rotate_peer_auth_with(&paths, None, &store).unwrap();
-        assert_ne!(moved.peer_auth.expose(), rotated.peer_auth.expose());
-        assert_eq!(store.0.borrow().len(), 1);
-        assert_eq!(
-            Keys::load_with(&paths, None, &store)
-                .unwrap()
-                .peer_auth
-                .expose(),
-            moved.peer_auth.expose()
-        );
-    }
-
-    #[test]
-    fn protecting_legacy_keys_seals_the_current_file_and_removes_the_clear_original() {
-        let (_temp, paths) = scratch("protect-legacy-keys");
-        write_legacy_keys(&paths);
-        let passphrase = SecretString::from("migration test passphrase");
-        Keys::protect(&paths, None, Some(&passphrase)).unwrap();
-        assert!(!paths.dir.join("keys.json.v1").exists());
-        let file = Keys::read_file(&paths).unwrap();
-        assert!(file.secrets.is_none() && file.sealed.is_some());
-        assert!(matches!(Keys::load(&paths, None), Err(Error::Locked(_))));
-        let opened = Keys::load(&paths, Some(&passphrase)).unwrap();
-        assert_eq!(opened.identity.expose(), &[0x11; 32]);
-        assert_eq!(opened.kem.expose(), &[0x22; 32]);
-        assert_eq!(opened.endpoint, [0x33; 32]);
-    }
-
-    #[test]
-    fn protected_keys_open_only_with_their_passphrase() {
-        let (_paths_temp, paths) = scratch("keys");
-        let created = Keys::create(&paths, None).unwrap();
-        assert!(matches!(
-            Keys::create(&paths, None),
-            Err(Error::Initialized(_))
-        ));
-        let public = Keys::public(&paths).unwrap();
-        assert!(!public.protected);
-
-        // A cheap cost keeps the test fast; the file records it.
-        created
-            .write(
-                &paths,
-                Some(&"correct horse".into()),
-                Some(false),
-                (64, 1, 1),
-                None,
-            )
-            .unwrap();
-        let text = fs::read_to_string(paths.keys()).unwrap();
-        assert!(!text.contains(&hex(created.identity.expose())));
-        let protected = Keys::public(&paths).unwrap();
-        assert!(protected.protected);
-        assert_eq!(
-            (protected.identity, protected.kem),
-            (public.identity, public.kem)
-        );
-        assert!(matches!(Keys::load(&paths, None), Err(Error::Locked(_))));
-        assert!(matches!(
-            Keys::load(&paths, Some(&"wrong".into())),
-            Err(Error::Passphrase)
-        ));
-        let opened = Keys::load(&paths, Some(&"correct horse".into())).unwrap();
-        assert_eq!(opened.identity.expose(), created.identity.expose());
-        assert_eq!(opened.kem.expose(), created.kem.expose());
-        assert_eq!(opened.endpoint, created.endpoint);
-
-        // A file that asks for an absurd derivation cost is refused before
-        // any memory is taken.
-        let hostile = text.replace("\"memory_kib\": 64", "\"memory_kib\": 4294967295");
-        assert_ne!(hostile, text);
-        fs::write(paths.keys(), hostile).unwrap();
-        assert!(matches!(
-            Keys::load(&paths, Some(&"correct horse".into())),
-            Err(Error::Malformed(_))
-        ));
-        fs::write(paths.keys(), &text).unwrap();
-
-        // The public keys beside the ciphertext cannot be swapped.
-        let (_other_temp, other) = scratch("keys-other");
-        Keys::create(&other, None).unwrap();
-        let foreign = Keys::public(&other).unwrap();
-        let swapped = text.replace(
-            &hex(&protected_identity_bytes(&paths)),
-            &hex(&foreign.identity.bytes),
-        );
-        fs::write(paths.keys(), swapped).unwrap();
-        assert!(matches!(
-            Keys::load(&paths, Some(&"correct horse".into())),
-            Err(Error::Passphrase)
-        ));
-        let _ = fs::remove_dir_all(&paths.dir);
-        let _ = fs::remove_dir_all(&other.dir);
-    }
-
-    fn protected_identity_bytes(paths: &Paths) -> Vec<u8> {
-        Keys::public(paths).unwrap().identity.bytes.to_vec()
-    }
-
-    #[test]
-    fn post_quantum_keys_can_be_protected_and_reopened() {
-        let (_paths_temp, paths) = scratch("pq-keys");
-        let keys =
-            Keys::create_with_suite(&paths, airc_crypto::suites::PostQuantum::ID, None).unwrap();
-        let passphrase = SecretString::from("example passphrase");
-        keys.write(&paths, Some(&passphrase), Some(false), (32, 1, 1), None)
-            .unwrap();
-        let reopened = Keys::load(&paths, Some(&passphrase)).unwrap();
-        let public = Keys::public(&paths).unwrap();
-        let registry = Registry::default();
-        let suite = registry.get(public.identity.suite).unwrap();
-        assert_eq!(
-            suite.sig_public(&reopened.identity).unwrap(),
-            public.identity
-        );
-        assert_eq!(suite.kem_public(&reopened.kem).unwrap(), public.kem);
-        fs::remove_dir_all(&paths.dir).unwrap();
-    }
-
-    #[test]
-    fn moving_secrets_changes_storage_only_after_credential_write() {
-        use std::cell::RefCell;
-
-        struct MemoryStore {
-            data: RefCell<Option<Zeroizing<Vec<u8>>>>,
-            refuse_writes: bool,
-        }
-
-        impl CredentialStore for MemoryStore {
-            fn get(&self, _reference: &CredentialRef) -> keyring::Result<Vec<u8>> {
-                self.data
-                    .borrow()
-                    .as_ref()
-                    .map(|bytes| bytes.to_vec())
-                    .ok_or(keyring::Error::NoEntry)
-            }
-
-            fn put(&self, _reference: &CredentialRef, bytes: &[u8]) -> keyring::Result<()> {
-                if self.refuse_writes {
-                    return Err(keyring::Error::NoDefaultStore);
-                }
-                self.data.replace(Some(Zeroizing::new(bytes.to_vec())));
-                Ok(())
-            }
-
-            fn delete(&self, _reference: &CredentialRef) {
-                self.data.replace(None);
-            }
-        }
-
-        let (_paths_temp, paths) = scratch("credential-keys");
-        Keys::create(&paths, None).unwrap();
-        let expected = Keys::public(&paths).unwrap();
-        let mut store = MemoryStore {
-            data: RefCell::new(None),
-            refuse_writes: true,
-        };
-        assert!(matches!(
-            Keys::move_to_credentials(&paths, None, &store),
-            Err(Error::CredentialStore(_))
-        ));
-        assert!(Keys::read_file(&paths).unwrap().secrets.is_some());
-
-        store.refuse_writes = false;
-        Keys::move_to_credentials(&paths, None, &store).unwrap();
-        Keys::move_to_credentials(&paths, None, &store).unwrap();
-        let file = Keys::read_file(&paths).unwrap();
-        assert!(file.secrets.is_none() && file.sealed.is_none());
-        assert!(Keys::public(&paths).unwrap().in_credential_store);
-        let restored = Keys::load_from_file(&paths, &file, None, &store).unwrap();
-        let registry = Registry::default();
-        let suite = registry.get(Classic::ID).unwrap();
-        assert_eq!(
-            suite.sig_public(&restored.identity).unwrap(),
-            expected.identity
-        );
-        assert_eq!(suite.kem_public(&restored.kem).unwrap(), expected.kem);
-        store.delete(file.credential.as_ref().unwrap());
-        assert!(matches!(
-            Keys::load_from_file(&paths, &file, None, &store),
-            Err(Error::CredentialStore(_))
-        ));
-
-        let (_legacy_temp, legacy) = scratch("legacy-credential-keys");
-        write_legacy_keys(&legacy);
-        let backup = legacy.dir.join("keys.json.v1");
-        store.refuse_writes = true;
-        assert!(matches!(
-            Keys::move_to_credentials(&legacy, None, &store),
-            Err(Error::CredentialStore(_))
-        ));
-        assert_eq!(fs::read(legacy.keys()).unwrap(), LEGACY_KEYS);
-        assert!(!backup.exists());
-
-        store.refuse_writes = false;
-        fs::write(&backup, b"a different backup").unwrap();
-        assert!(matches!(
-            Keys::move_to_credentials(&legacy, None, &store),
-            Err(Error::Io { .. })
-        ));
-        assert!(store.data.borrow().is_none());
-        assert_eq!(fs::read(legacy.keys()).unwrap(), LEGACY_KEYS);
-        assert_eq!(fs::read(&backup).unwrap(), b"a different backup");
-        fs::remove_file(&backup).unwrap();
-
-        // The upgrade backup holds the keys in clear and is removed once
-        // they are in the store.
-        assert_eq!(
-            Keys::move_to_credentials(&legacy, None, &store).unwrap(),
-            std::slice::from_ref(&backup)
-        );
-        assert!(!backup.exists());
-        let file = Keys::read_file(&legacy).unwrap();
-        let restored = Keys::load_from_file(&legacy, &file, None, &store).unwrap();
-        assert_eq!(restored.identity.expose(), &[0x11; 32]);
-        assert_eq!(restored.kem.expose(), &[0x22; 32]);
-        assert_eq!(restored.endpoint, [0x33; 32]);
-        assert!(file.secrets.is_none() && file.credential.is_some());
-        fs::remove_dir_all(&paths.dir).unwrap();
-    }
+    mod behaviour;
 }

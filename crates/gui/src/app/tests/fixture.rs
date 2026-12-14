@@ -75,6 +75,7 @@ impl Fixture {
     ) -> FixtureApi<'a> {
         let options = Options {
             paths: paths.clone(),
+            local_registry: Some(self.root.path().join(airc_api::discovery::DIRECTORY)),
             relays: Relays::Disabled,
             direct: true,
             require_hybrid: false,
@@ -85,6 +86,7 @@ impl Fixture {
             passphrase: None,
             loopback: true,
             advertise_name,
+            peer_retry_max_secs: 60,
             restored: false,
             program_check: None,
         };
@@ -150,14 +152,14 @@ impl FixtureApi<'_> {
 
     /// Creates a channel named `name` and returns its token.
     pub(super) fn create(&self, name: &str) -> String {
-        self.call_as::<api::Channel>(&Request::ChannelCreate {
+        self.call_as::<api::Channel>(&Request::ChannelCreate(api::op::ChannelCreate {
             name: name.into(),
             observers: Vec::new(),
             max_hops: None,
             sub_ttl_ms: None,
             max_subs: None,
             idem: None,
-        })
+        }))
         .unwrap()
         .channel
     }
@@ -166,19 +168,19 @@ impl FixtureApi<'_> {
     /// it.
     pub(super) fn share(&self, guest: &FixtureApi<'_>, channel: &str) {
         let invite: Invite = self
-            .call_as(&Request::ChannelInvite {
+            .call_as(&Request::ChannelInvite(api::op::ChannelInvite {
                 channel: channel.to_owned(),
                 role: api::Role::Writer,
                 history: api::History::Full,
                 ttl_ms: 60_000,
                 uses: 1,
                 name: true,
-            })
+            }))
             .unwrap();
         guest
-            .call(&Request::ChannelJoin {
+            .call(&Request::ChannelJoin(api::op::ChannelJoin {
                 channel: super::loopback_ticket(&invite),
-            })
+            }))
             .unwrap();
     }
 
@@ -187,14 +189,14 @@ impl FixtureApi<'_> {
     pub(super) fn send(&self, channel: &str, text: &str, mentions: &[&str]) -> String {
         let deadline = Instant::now() + SYNC;
         loop {
-            match self.call_as::<Written>(&Request::MessageSend {
+            match self.call_as::<Written>(&Request::MessageSend(api::op::MessageSend {
                 channel: channel.to_owned(),
                 sub: None,
                 text: text.to_owned(),
                 mentions: mentions.iter().map(|key| (*key).to_owned()).collect(),
                 reply_to: None,
                 idem: None,
-            }) {
+            })) {
                 Ok(written) => return written.id,
                 Err(error) => assert!(Instant::now() < deadline, "{error}"),
             }
@@ -216,14 +218,14 @@ impl FixtureApi<'_> {
         let deadline = Instant::now() + SYNC;
         loop {
             let page: api::ActivityPage = self
-                .call_as(&Request::ActivityList {
+                .call_as(&Request::ActivityList(api::op::ActivityList {
                     include_mutes: false,
                     kind: Some(api::ActivityKind::Mention),
                     unread_only: true,
                     query: None,
                     before: None,
                     limit: Some(20),
-                })
+                }))
                 .unwrap();
             if let Some(item) = page
                 .items
@@ -249,6 +251,7 @@ pub(super) struct Screen {
     frame: u64,
     pub(super) size: egui::Vec2,
     pub(super) labels: Vec<(String, Pos2)>,
+    pub(super) highlighted: Vec<(String, String)>,
     pub(super) copied_text: Option<String>,
 }
 
@@ -262,6 +265,7 @@ impl Screen {
             frame: 0,
             size: vec2(1180.0, 780.0),
             labels: Vec::new(),
+            highlighted: Vec::new(),
             copied_text: None,
         }
     }
@@ -297,7 +301,8 @@ impl Screen {
         {
             self.copied_text = Some(text);
         }
-        self.labels = labels(out);
+        self.highlighted.clear();
+        self.labels = labels(out, &mut self.highlighted);
     }
 
     pub(super) fn wait_for<T>(
@@ -527,18 +532,33 @@ fn primary_button(pos: Pos2, pressed: bool) -> Event {
     }
 }
 
-fn labels(output: FullOutput) -> Vec<(String, Pos2)> {
-    fn gather(shape: &Shape, clip: Rect, labels: &mut Vec<(String, Pos2)>) {
+fn labels(output: FullOutput, highlighted: &mut Vec<(String, String)>) -> Vec<(String, Pos2)> {
+    fn gather(
+        shape: &Shape,
+        clip: Rect,
+        labels: &mut Vec<(String, Pos2)>,
+        highlighted: &mut Vec<(String, String)>,
+    ) {
         match shape {
             Shape::Text(shape) => {
                 let at = shape.pos + shape.galley.rect.center().to_vec2();
                 if clip.contains(at) {
-                    labels.push((shape.galley.job.text.clone(), pos2(at.x, at.y)));
+                    let job = &shape.galley.job;
+                    for section in &job.sections {
+                        if section.format.background == crate::theme::selected_fill() {
+                            let range = &section.byte_range;
+                            highlighted.push((
+                                job.text.clone(),
+                                job.text[range.start.0..range.end.0].to_owned(),
+                            ));
+                        }
+                    }
+                    labels.push((job.text.clone(), pos2(at.x, at.y)));
                 }
             }
             Shape::Vec(children) => {
                 for shape in children {
-                    gather(shape, clip, labels);
+                    gather(shape, clip, labels, highlighted);
                 }
             }
             _ => {}
@@ -546,7 +566,7 @@ fn labels(output: FullOutput) -> Vec<(String, Pos2)> {
     }
     let mut labels = Vec::new();
     for shape in output.shapes {
-        gather(&shape.shape, shape.clip_rect, &mut labels);
+        gather(&shape.shape, shape.clip_rect, &mut labels, highlighted);
     }
     labels
 }

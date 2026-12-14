@@ -1,0 +1,9 @@
+--- a/crates/proto/src/envelope.rs
++++ b/crates/proto/src/envelope.rs
+@@ -306,5 +306,5 @@
+         );
+         if let Body::Detachable(header) = &self.body
+-            && header.retracts.as_ref() != body.retracts()
++            && header.retracts.is_some() != body.retracts().is_some()
+         {
+             return Err(Error::Invalid(

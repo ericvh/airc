@@ -71,14 +71,14 @@ fn buffered(command: SubCommand, session: &Session) -> Result<Output, Failure> {
             idem,
         } => created(
             "Created",
-            session.call(Request::SubCreate {
+            session.call(Request::SubCreate(api::op::SubCreate {
                 channel,
                 role: Some(role.into()),
                 kind: Some(kind.into()),
                 ttl_ms: ttl.map(|seconds| seconds.saturating_mul(1000)),
                 subscribe,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         SubCommand::Renew {
             channel,
@@ -87,12 +87,12 @@ fn buffered(command: SubCommand, session: &Session) -> Result<Output, Failure> {
             idem,
         } => created(
             "Renewed",
-            session.call(Request::SubRenew {
+            session.call(Request::SubRenew(api::op::SubRenew {
                 channel,
                 identity,
                 ttl_ms: ttl.map(|seconds| seconds.saturating_mul(1000)),
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         SubCommand::Remove {
             channel,
@@ -100,11 +100,11 @@ fn buffered(command: SubCommand, session: &Session) -> Result<Output, Failure> {
             idem,
         } => written(
             "Removed the sub-identity with",
-            session.call(Request::ChannelRevoke {
+            session.call(Request::ChannelRevoke(api::op::ChannelRevoke {
                 channel,
                 identity,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         SubCommand::List => {
             let value = session.call(Request::SubList)?;

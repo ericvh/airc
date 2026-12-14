@@ -1,5 +1,5 @@
-use crate::common::{Party, items, pair, text};
-use airc_api::api::Request;
+use crate::common::{Party, is_chat, items, pair, text};
+use airc_api::api::{Request, op};
 use serde_json::{Value, json};
 
 #[test]
@@ -255,7 +255,7 @@ fn sub_identities_act_in_one_channel_and_survive_a_restart() {
     let seen = alice.json(&["--as", &helper, "message", "read", &channel, "--ack"]);
     let texts: Vec<Value> = items(&seen, "items")
         .iter()
-        .filter(|m| m["kind"] == "chat")
+        .filter(|m| is_chat(m))
         .map(|m| m["text"].clone())
         .collect();
     assert_eq!(texts, [json!("from the helper")]);
@@ -372,9 +372,9 @@ fn a_helper_expires_on_both_daemons_and_its_message_stays_readable() {
     let sent = alice.json(&["--as", &helper, "message", "send", &channel, body]);
     let id = text(&sent, "id");
 
-    let members = Request::ChannelMembers {
+    let members = Request::ChannelMembers(op::ChannelMembers {
         channel: channel.clone(),
-    };
+    });
     bob.until_rpc(&members, |result| {
         result["members"].as_array().unwrap().iter().any(|member| {
             member["identity"] == helper && member["expires_ms"] == grant["expires_ms"]

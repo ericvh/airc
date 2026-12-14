@@ -1,4 +1,4 @@
-use airc_api::api::{Invite, Message, Request, Subchannel};
+use airc_api::api::{Invite, Message, Request, Subchannel, op};
 use egui::{Context, Frame, Id, Modal, RichText, ScrollArea, TextEdit, Ui};
 
 use crate::message::Details;
@@ -260,9 +260,9 @@ impl Dialog {
                         .add_enabled(!pending, egui::Button::new("Withdraw"))
                         .clicked()
                     {
-                        return Some(DialogAction::Submit(Request::ContactWithdraw {
+                        return Some(DialogAction::Submit(Request::ContactWithdraw(op::ContactWithdraw {
                             reference: contact.reference.clone(),
-                        }));
+                        })));
                     }
                     ui.button("Done").clicked().then_some(DialogAction::Close)
                 })
@@ -292,13 +292,15 @@ impl Dialog {
                 multiline(ui, observers, "One contact token per line");
                 (
                     "Create channel",
-                    (!name.trim().is_empty()).then(|| Request::ChannelCreate {
-                        name: name.trim().to_owned(),
-                        observers: observers.split_whitespace().map(str::to_owned).collect(),
-                        max_hops: None,
-                        sub_ttl_ms: None,
-                        max_subs: None,
-                        idem: None,
+                    (!name.trim().is_empty()).then(|| {
+                        Request::ChannelCreate(op::ChannelCreate {
+                            name: name.trim().to_owned(),
+                            observers: observers.split_whitespace().map(str::to_owned).collect(),
+                            max_hops: None,
+                            sub_ttl_ms: None,
+                            max_subs: None,
+                            idem: None,
+                        })
                     }),
                 )
             }
@@ -318,8 +320,10 @@ impl Dialog {
                 }
                 (
                     "Join channel",
-                    (!token.trim().is_empty()).then(|| Request::ChannelJoin {
-                        channel: token.trim().to_owned(),
+                    (!token.trim().is_empty()).then(|| {
+                        Request::ChannelJoin(op::ChannelJoin {
+                            channel: token.trim().to_owned(),
+                        })
                     }),
                 )
             }
@@ -331,13 +335,15 @@ impl Dialog {
                 ui.label(caption("The recipient can resolve this contact while your daemon is online. It expires in one day."));
                 (
                     "Create contact",
-                    Some(Request::ContactIssue { ttl_ms: 86_400_000 }),
+                    Some(Request::ContactIssue(op::ContactIssue {
+                        ttl_ms: 86_400_000,
+                    })),
                 )
             }
             Content::CompactContact(contact) => {
                 ui.label(caption(format!(
                     "Expires {}",
-                    crate::theme::time(contact.expires_ms, "%d %b %H:%M UTC")
+                    crate::time::utc_minute(contact.expires_ms)
                 )));
                 return None;
             }
@@ -352,11 +358,11 @@ impl Dialog {
                 (
                     "Send message",
                     (!contact.trim().is_empty() && !text.trim().is_empty()).then(|| {
-                        Request::MessageDm {
+                        Request::MessageDm(op::MessageDm {
                             contact: contact.trim().to_owned(),
                             text: text.clone(),
                             idem: None,
-                        }
+                        })
                     }),
                 )
             }
@@ -365,11 +371,13 @@ impl Dialog {
                     field(ui, "Name", name, "", focus);
                     (
                         "Rename",
-                        (!name.trim().is_empty()).then(|| Request::SubchannelRename {
-                            channel: channel.clone(),
-                            sub: id.clone(),
-                            name: name.trim().to_owned(),
-                            idem: None,
+                        (!name.trim().is_empty()).then(|| {
+                            Request::SubchannelRename(op::SubchannelRename {
+                                channel: channel.clone(),
+                                sub: id.clone(),
+                                name: name.trim().to_owned(),
+                                idem: None,
+                            })
                         }),
                     )
                 }
@@ -378,12 +386,12 @@ impl Dialog {
                     multiline(ui, description, "Describe this conversation");
                     (
                         "Save",
-                        Some(Request::SubchannelDescribe {
+                        Some(Request::SubchannelDescribe(op::SubchannelDescribe {
                             channel: channel.clone(),
                             sub: id.clone(),
                             description: description.trim().to_owned(),
                             idem: None,
-                        }),
+                        })),
                     )
                 }
                 SubEdit::Archive(archived) => {
@@ -394,25 +402,25 @@ impl Dialog {
                     }
                     (
                         if *archived { "Archive" } else { "Reopen" },
-                        Some(Request::SubchannelArchive {
+                        Some(Request::SubchannelArchive(op::SubchannelArchive {
                             channel: channel.clone(),
                             sub: id.clone(),
                             archived: *archived,
                             idem: None,
-                        }),
+                        })),
                     )
                 }
             },
-            Content::Task(form) => form.show(ui),
+            Content::Task(form) => form.show(ui, focus),
             Content::Vote(form) => form.show(ui),
             Content::Leave { channel, title } => {
                 ui.label(format!("Leave {title}?"));
                 (
                     "Leave channel",
-                    Some(Request::ChannelLeave {
+                    Some(Request::ChannelLeave(op::ChannelLeave {
                         channel: channel.clone(),
                         idem: None,
-                    }),
+                    })),
                 )
             }
             Content::Revoke {
@@ -427,11 +435,11 @@ impl Dialog {
                 ));
                 (
                     "Remove member",
-                    Some(Request::ChannelRevoke {
+                    Some(Request::ChannelRevoke(op::ChannelRevoke {
                         channel: channel.clone(),
                         identity: identity.clone(),
                         idem: None,
-                    }),
+                    })),
                 )
             }
             Content::RevokeMailbox(mailbox) => {
@@ -445,12 +453,12 @@ impl Dialog {
                 ));
                 (
                     "Revoke mailbox authorization",
-                    Some(Request::MailboxSet {
+                    Some(Request::MailboxSet(op::MailboxSet {
                         channel: mailbox.channel.clone(),
                         addr: mailbox.addr.clone(),
                         enabled: false,
                         idem: None,
-                    }),
+                    })),
                 )
             }
             Content::EditMailbox {
@@ -482,10 +490,12 @@ impl Dialog {
                 }
                 (
                     "Save registration",
-                    (endpoint_matches && key_valid).then(|| Request::MailboxRegister {
-                        channel: mailbox.channel.clone(),
-                        addr: address.trim().to_owned(),
-                        key: Some(key.trim().to_owned()),
+                    (endpoint_matches && key_valid).then(|| {
+                        Request::MailboxRegister(op::MailboxRegister {
+                            channel: mailbox.channel.clone(),
+                            addr: address.trim().to_owned(),
+                            key: Some(key.trim().to_owned()),
+                        })
                     }),
                 )
             }
@@ -497,11 +507,11 @@ impl Dialog {
                 ui.monospace(&mailbox.endpoint);
                 (
                     "Withdraw sponsorship",
-                    Some(Request::MailboxRegister {
+                    Some(Request::MailboxRegister(op::MailboxRegister {
                         channel: mailbox.channel.clone(),
                         addr: mailbox.addr.clone(),
                         key: None,
-                    }),
+                    })),
                 )
             }
             Content::MembershipRevocationPlan { identity, plan } => {
@@ -525,9 +535,11 @@ impl Dialog {
                     plan.targets
                         .iter()
                         .any(|target| !target.permanent)
-                        .then(|| Request::ChannelRevokeBatch {
-                            identity: identity.clone(),
-                            targets: plan.targets.clone(),
+                        .then(|| {
+                            Request::ChannelRevokeBatch(op::ChannelRevokeBatch {
+                                identity: identity.clone(),
+                                targets: plan.targets.clone(),
+                            })
                         }),
                 )
             }
@@ -604,32 +616,32 @@ impl<T: PartialEq> Retry<T> {
 impl Retry {
     pub fn prepare(&mut self, request: Request) -> Result<Request, String> {
         let mut sent = request.clone();
-        let (Request::ChannelCreate { idem: key, .. }
-        | Request::ChannelGrant { idem: key, .. }
-        | Request::ChannelChangeMemberRole { idem: key, .. }
-        | Request::ChannelRevoke { idem: key, .. }
-        | Request::MailboxSet { idem: key, .. }
-        | Request::TaskRequest { idem: key, .. }
-        | Request::TaskProgress { idem: key, .. }
-        | Request::TaskResult { idem: key, .. }
-        | Request::TaskCancel { idem: key, .. }
-        | Request::VoteCastInEpoch { idem: key, .. }
-        | Request::ChannelPolicySet { idem: key, .. }
-        | Request::ChannelForge { idem: key, .. }
-        | Request::ChannelGuideSet { idem: key, .. }
-        | Request::SubCreate { idem: key, .. }
-        | Request::SubRenew { idem: key, .. }
-        | Request::LeaseRelease { idem: key, .. }
-        | Request::SubchannelCreate { idem: key, .. }
-        | Request::SubchannelRename { idem: key, .. }
-        | Request::SubchannelDescribe { idem: key, .. }
-        | Request::SubchannelArchive { idem: key, .. }
-        | Request::SubchannelSubscribe { idem: key, .. }
-        | Request::MessageSend { idem: key, .. }
-        | Request::MessageForward { idem: key, .. }
-        | Request::MessageDm { idem: key, .. }
-        | Request::MessageEdit { idem: key, .. }
-        | Request::MessageRetract { idem: key, .. }) = &mut sent
+        let (Request::ChannelCreate(op::ChannelCreate { idem: key, .. })
+        | Request::ChannelGrant(op::ChannelGrant { idem: key, .. })
+        | Request::ChannelChangeMemberRole(op::ChannelChangeMemberRole { idem: key, .. })
+        | Request::ChannelRevoke(op::ChannelRevoke { idem: key, .. })
+        | Request::MailboxSet(op::MailboxSet { idem: key, .. })
+        | Request::TaskRequest(op::TaskRequest { idem: key, .. })
+        | Request::TaskProgress(op::TaskProgress { idem: key, .. })
+        | Request::TaskResult(op::TaskResult { idem: key, .. })
+        | Request::TaskCancel(op::TaskCancel { idem: key, .. })
+        | Request::VoteCastInEpoch(op::VoteCastInEpoch { idem: key, .. })
+        | Request::ChannelPolicySet(op::ChannelPolicySet { idem: key, .. })
+        | Request::ChannelForge(op::ChannelForge { idem: key, .. })
+        | Request::ChannelGuideSet(op::ChannelGuideSet { idem: key, .. })
+        | Request::SubCreate(op::SubCreate { idem: key, .. })
+        | Request::SubRenew(op::SubRenew { idem: key, .. })
+        | Request::LeaseRelease(op::LeaseRelease { idem: key, .. })
+        | Request::SubchannelCreate(op::SubchannelCreate { idem: key, .. })
+        | Request::SubchannelRename(op::SubchannelRename { idem: key, .. })
+        | Request::SubchannelDescribe(op::SubchannelDescribe { idem: key, .. })
+        | Request::SubchannelArchive(op::SubchannelArchive { idem: key, .. })
+        | Request::SubchannelSubscribe(op::SubchannelSubscribe { idem: key, .. })
+        | Request::MessageSend(op::MessageSend { idem: key, .. })
+        | Request::MessageForward(op::MessageForward { idem: key, .. })
+        | Request::MessageDm(op::MessageDm { idem: key, .. })
+        | Request::MessageEdit(op::MessageEdit { idem: key, .. })
+        | Request::MessageRetract(op::MessageRetract { idem: key, .. })) = &mut sent
         else {
             return Ok(sent);
         };

@@ -61,6 +61,9 @@ impl View {
     fn invalidate_addresses(&mut self) {
         self.addressed.dirty = true;
         self.sub_addressed.rebuild = true;
+        // What changes addressing, membership, revisions, forks, retention
+        // or the archive, can change what counts as unread.
+        self.forget_counted();
     }
 }
 
@@ -135,11 +138,12 @@ impl Channel {
         let Some(view) = self.views.get(reader.identity) else {
             return false;
         };
-        let order = view.stream(sub);
+        let order = view.stream(sub, &self.order);
         // Late targets can change the roots or hop counts of earlier entries.
         let (dirty, through) = view.addressed_in(sub).map_or((false, 0), |index| {
             let dirty = index.dirty
-                || order[index.through..]
+                || order
+                    .range(index.through..order.len())
                     .iter()
                     .any(|id| index.references.contains(id));
             (dirty, if dirty { 0 } else { index.through })
@@ -301,7 +305,7 @@ impl Channel {
             return fingerprint;
         }
         let start = usize::try_from(after).unwrap_or(usize::MAX);
-        let order = view.stream(sub);
+        let order = view.stream(sub, &self.order);
         let mut positions = index.positions.range(start..).peekable();
         let fingerprint = positions.peek().is_some().then(|| {
             #[expect(
@@ -310,7 +314,7 @@ impl Channel {
             )]
             let mut hash = DefaultHasher::new();
             for &position in positions {
-                (position as u64 + 1, &order[position]).hash(&mut hash);
+                (position as u64 + 1, order.get(position)).hash(&mut hash);
             }
             hash.finish()
         });

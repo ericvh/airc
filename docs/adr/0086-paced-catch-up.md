@@ -1,0 +1,320 @@
+# ADR 0086: Answer each summary once and queue sends per peer
+
+## Status
+
+Proposed on 2026-12-13, revised the same day after review. Steps 1 to 3
+are implemented and measured in the node simulator, with release daemons
+over loopback, and against an earlier build; the remaining checks are
+listed under [Verification](#verification). Amends the sync schedule in [daemon.md](../daemon.md#running)
+and the response rules in [protocol.md](../protocol.md#sync). Follows the
+catch-up results of
+[ADR 0084](0084-end-to-end-performance.md#catch-up-results). No step
+changes the wire format.
+
+The first revision added a `More` frame so that the receiver could
+request the next response. Review found that design unsound, as listed
+under [Rejected designs](#rejected-designs).
+
+## Context
+
+A replica that lacks entries receives them only in answer to a summary
+page. A response carries at most 256 entries per page. Live pushes carry
+only entries stored while both ends are connected.
+
+### Who sends summaries, and when
+
+- **Timer rounds.** The daemon advances its node every 500 ms
+  ([`TICK`](../../crates/daemon/src/server.rs)). Every fourth tick
+  ([`SYNC_EVERY`](../../crates/daemon/src/server/background.rs)) is a
+  maintenance round. In it the node sends each connected peer at most four
+  summary pages ([`PAGES_PER_SYNC`](../../crates/node/src/node/sync.rs)),
+  across all channels shared with that peer. A per-peer offset rotates
+  through the pages, so with more than four, each page is requested every
+  few rounds. After three quiet rounds, connected peers on a supported
+  sync version receive a round every 6 s. The keyless mailbox runs a
+  round every 2 s, and every 30 s while its storage is full. Both
+  intervals date from the first daemon commit, `5f74b3e6`, and no
+  document records why they were chosen. The same round also drives join
+  requests, profile publication, peer retries, mailbox routes and
+  lifecycle claims.
+- **Counter-summaries.** A node that answers a summary that is not itself
+  a reply sends the requester's missing entries, then its own summary
+  pages marked as a reply. The requester answers those with the entries
+  the node lacks ([`on_sync`](../../crates/node/src/node/sync.rs)). The
+  counter-summary rotates through pages with a separate offset.
+
+### Problems
+
+1. **Each node's missing set is answered twice per round.** While both
+   daemons are active, a returning member receives its missing set once
+   for its own round and once for its counter-summary to the source's
+   round. Neither node knows a previous answer is still in transit.
+2. **Sends are unbounded and unordered by purpose.** The daemon builds
+   its outbox with no limit
+   ([`Outbox::new(usize::MAX)`](../../crates/daemon/src/server.rs)), so
+   every datagram becomes a send task at once. The tasks race to open
+   streams, and a connection accepts 16 open streams from its peer. Each
+   task is dropped if it has not finished 30 s
+   ([`SEND_TIMEOUT`](../../crates/runtime/src/driver.rs)) after it was
+   spawned. Pushes, fork evidence and bulk responses are all
+   [`Wire::Envelopes`](../../crates/proto/src/sync.rs) in one queue.
+   The receiver reads each stream in full before the next. The mailbox
+   limits its sends to 64 in total, shared by all peers
+   ([`MAX_SENDS`](../../crates/mailbox/src/lib.rs)).
+3. **Nothing continues a page between rounds.** A full response does not
+   lead to another until the next round that requests the page. In the
+   8,000-message delivery benchmark, a member with unlimited bandwidth
+   took 17 rounds before ADR 0084 and 19 after it.
+
+On a 128 KiB/s simulated link, 60% of the envelopes delivered in a
+30-second reconnection repeated entries already sent, 54% after ADR 0084.
+About 500 queued datagrams were lost at the cutoff.
+
+### Constraints
+
+- The receiver silently drops entries it already holds, cannot verify,
+  has not subscribed to or refuses over quota, and holds back entries
+  whose membership references are missing
+  ([ingest](../../crates/node/src/node/ingest.rs)). The sender cannot see
+  these outcomes. Any rule that sends again because a response was full
+  can repeat the same entries without progress.
+- A page is a window of the receiver's held ranges combined with a chunk
+  of its subscriptions. Windows are cut every 128 held ranges and move as
+  entries arrive ([`summary_windows`](../../crates/node/src/channel/replication.rs)).
+  A channel and a window therefore do not identify a page across
+  responses.
+- The node owns no clock or socket. It is not told when a datagram it
+  queued has been sent, or when a connection closes
+  ([`take_outbound`](../../crates/node/src/node.rs)). It receives the
+  current time on each call.
+- [ADR 0038](0038-bound-node-wide-ingress-and-verification-work.md) can
+  hold an endpoint unread for up to 8 s and paces reads per connection.
+  Throughput during catch-up is bounded by those limits whatever the
+  sender does.
+
+## Decision
+
+Change the schedule in measured steps. Each step stays within the current
+wire format, so peers of every supported sync version benefit. Take the
+next step only if the [catch-up benchmark](#verification) shows that the
+previous one leaves the link idle or still repeats envelopes.
+
+### Step 1: one answer per summary, and per-peer send queues
+
+**Counter-summaries.** A node sends a counter-summary to a peer only if
+its own last round with that peer that carried a summary page started
+more than 2 s ago. Its own rounds already request what it lacks from that
+peer, over as many rounds as the page rotation needs. First contact is
+unchanged: a round sent before the peer's identities are known carries no
+page, so it does not count. Timer rounds keep their other effects: mailbox reports and
+offers of unopened direct channels still follow from the first non-reply
+page, which timer rounds still send.
+
+**Send classes.** Each queued datagram carries a
+[`SendClass`](../../crates/node/src/send_queues.rs):
+
+- *Control*: summaries, fork evidence, lifecycle, owner, introduction and
+  version frames, joins and history answers. Fork evidence includes the
+  witnesses of a response: held entries at positions where the peer
+  reports a different head.
+- *Live*: envelopes pushed as they are stored.
+- *Bulk*: the other envelopes answering a summary page.
+
+The node sets the class where it queues the datagram. Responses keep the
+order of [ADR 0084](0084-end-to-end-performance.md#catch-up-results)
+within the bulk class.
+
+**Per-peer queues.** The daemon and the mailbox send through a
+[`PeerOutbox`](../../crates/runtime/src/driver.rs) built on
+`SendQueues`. Peers take turns. Each has at most 64 KiB in flight, or one
+larger datagram, so a new push waits for at most the bytes already on
+their streams. A peer's control frames go first, then live pushes, then
+bulk responses. At most 8 MiB waits per peer; over the bound the oldest
+bulk datagrams are dropped first, then live and control datagrams. A
+datagram that waits 30 s is dropped. A send reports its end to the queue
+through a channel before it wakes the driver, so the bytes it held are
+free when the driver next looks. The mailbox keeps its limit of 64 sends in flight in all, now
+shared in turn between peers.
+
+### Step 2: measure
+
+The [catch-up benchmark](#verification) now follows the daemon's rules:
+both timers, counter-summaries, classes and per-peer queues, with sends
+ending as they leave the link. A writer at the source sends one message
+5 s into the window. `AIRC_CATCH_UP_QUEUES=0` sends every datagram at
+once, as before this decision. [Results](#results) lists each step.
+
+Step 1 met its latency criterion but not its repeat criterion: every
+round restarted the page's response from the same first entries, and the
+node produced a 256-entry response every 2 s while the queue needed about
+12 s to send one. The third step below follows.
+
+### Step 3: pass over entries in transit, and answer no faster than responses leave
+
+**Entries in transit.** A node remembers, per peer and channel, the
+entries it sent in responses, and later responses to that peer pass over
+them and fill with others
+([`InTransit`](../../crates/node/src/node/sync.rs)). An entry is offered
+again once the peer's summary reports holding it, or once two of the
+peer's summaries cover its position without reporting it. All of them
+are offered again 30 s after the oldest was sent. Once 4,096 entries are
+remembered for a peer and channel, responses to that peer in that
+channel carry no further entries until some leave; one response can pass
+the bound by at most 256. Entries the receiver refused or dropped are
+therefore sent again after two of its summaries, as they were every
+round before. Fork witnesses are never passed over or remembered.
+
+**Waiting responses.** Before the node handles a datagram from a peer,
+the driver reports whether earlier responses to that peer still wait in
+its queue (`Node::set_bulk_waiting`). While they do, the node answers
+that peer's summaries with fork witnesses only, and those summaries do
+not count towards the loss of entries in transit. The node thus produces
+responses no faster than the connection carries them.
+
+**Continuation.** The node keeps, per peer, the latest summary page of
+each channel whose response was full or held back, at most 16. A new
+summary of a channel replaces the pages kept for it, since windows move
+as entries arrive. When the driver's queue for a peer drains, it calls
+`Node::responses_sent`, and the node answers the kept pages again,
+passing over entries in transit. A connection with spare capacity thus
+stays busy between rounds.
+
+### Diagnostics
+
+With `$AIRC_LOG` set to `airc_node=debug`, the node logs each decision
+of this schedule: rounds started and the pages they carry, each summary
+answered (pacing mode, entries pruned from transit as held, lost or
+expired, witnesses and entries sent, whether the page is kept),
+counter-summaries sent or skipped with the age of the node's own round,
+continued pages, changes of `set_bulk_waiting`, and for each received
+batch what ingest did with each envelope: stored, already held, held
+back, refused, over quota, and the other reasons it is passed over.
+`airc_runtime=debug` adds datagrams dropped from the per-peer queues and
+peers whose responses drained. The node simulator writes the same events
+to stderr under the same variable, with simulated time as `now_ms`.
+
+### Results
+
+Node simulator, catch-up benchmark, 30 s connection, member source unless
+stated:
+
+| Build | Link | Delivered envelopes | Repeats | New entries | Pushed message readable | Lost at cutoff |
+|---|---|---:|---:|---:|---:|---:|
+| ADR 0084 order only | 128 KiB/s | 560 | 54% | 256 | not measured | about 500 |
+| Counter-summary rule, unqueued | 128 KiB/s | 432 | 34% | 287 | not before cutoff | |
+| Step 1 | 128 KiB/s | 377 | 34% | 250 | 203 ms | |
+| Steps 1 and 3 | 128 KiB/s | 449 | 0 | 449 | 203 ms | 10 |
+| Steps 1 and 3, mailbox source | 128 KiB/s | 456 | 0 | 456 | no writer online | 9 |
+| Steps 1 and 3, 12,000 older messages | unlimited | 19,265 | 0 | 9,088 | | |
+
+In the last row 10,177 of the delivered envelopes were refused by the
+receiver's [quota](../protocol.md#quotas-node), and in the rounds after
+the window a further 1,070 were stored and 3,976 refused, again with no
+repeats. Entries in transit peaked at 2,097.
+
+The delivery benchmark with 8,000 messages and unlimited bandwidth:
+catch-up took 19 rounds and 51,913 datagrams before this decision, and 2
+rounds and 50,307 datagrams after it. The second round follows from the
+bound on entries in transit: continuation stops at 4,096 until the peer's
+next summary. Before that bound applied to continuation, alternating runs
+measured 1 round and about 17.0 against 17.3 billion instructions.
+
+Release daemons over loopback, one member returning to a backlog written
+by one owner: 3,000 messages took about 3.2 s with both builds. 15,000
+messages took 343.77 s before this decision and 347.70 s after it, one
+run each. The default quota of the receiving node explains both figures:
+4,096 entries of one owner in one channel at once, then 32 per second.
+(15,000 − 4,096) / 32 is 341 s. Beyond the burst, catch-up of one owner's
+history is bound by the receiver's quota, whatever the sync schedule
+does, and the source spends bandwidth on entries the receiver then
+refuses.
+
+### Invariants
+
+- Read access remains key possession. Classes, queues and entries in
+  transit change when an allowed datagram is sent, never what is
+  allowed.
+- A journal write still precedes the sends it enables.
+- Fork evidence and live pushes never wait behind queued bulk datagrams,
+  only behind the bytes already in flight. Fork witnesses in a response
+  are not passed over and are sent while other responses wait.
+- An entry lost in transit is sent again after two summaries of the peer
+  that cover it, and at most 30 s after the oldest entry in transit was
+  sent.
+- The node stays synchronous and owns no clock.
+- No step changes the wire format or the sync version.
+
+### Rejected designs
+
+- **A `More` frame ending each truncated response, with receiver
+  follow-ups.** The receiver cannot tell which entries of a response it
+  dropped, so a follow-up can repeat the same entries at link rate, and a
+  peer can answer every follow-up with an empty `More`. A page is not
+  identified by its channel and window. Counting envelopes to detect the
+  end mixes pushes and answers to other pages. Streams arrive out of
+  order. It also needs a new sync version, during which first datagrams
+  to older peers are refused.
+- **Inferring "more" from 256 received entries.** It needs no frame, but
+  has the same problems with dropped entries and page identity.
+
+## Consequences
+
+- In the simulator at 128 KiB/s, a returning member stores 1.75 times as
+  many entries in the same 30 s, with no repeated envelope, and a pushed
+  message overtakes the backlog.
+- With unlimited bandwidth, catch-up of 8,000 messages takes two rounds
+  instead of 19.
+- A per-peer queue delays a push by at most the bytes in flight to that
+  peer. Bulk transfer to one peer cannot delay another peer's sends.
+- A node keeps, per peer and channel, up to 4,096 entry IDs in transit,
+  plus one response, each with its author key and position; per peer up
+  to 16 summary pages, the time of its last round, and whether responses
+  wait. These maps are not pruned when a peer leaves.
+- Entries a receiver refuses are sent again after two of its summaries
+  instead of every round.
+- The receiver's quota, not the schedule, bounds catch-up of more than
+  4,096 entries of one owner in one channel. That limit, and the
+  bandwidth spent on refused entries, is outside this decision:
+  [ADR 0088](0088-owner-quotas-from-measured-capacity.md) proposes one.
+- Review this decision if the per-peer limit raises idle wakeups or delays
+  live delivery, or if entries in transit delay recovery after loss.
+
+## Verification
+
+Recorded:
+
+- Node scenarios in
+  [`pacing.feature`](../../crates/node/tests/features/sim/sync/pacing.feature):
+  a lost answer, responses that wait, a recent own round, first contact
+  after the peer's identities expired, and a fork witness while responses
+  wait. Each fails with its rule removed.
+- The catch-up benchmark at 128 KiB/s and unlimited bandwidth, and the
+  8,000-message delivery benchmark, as listed under [Results](#results).
+- Mixed-version sync in both directions with the build before this
+  decision (`scripts/release-upgrade.py --mixed compatible`): passed at
+  low load. Under a load average above 15 both builds failed some runs at
+  the script's fixed 30 s wait.
+- Release daemons over loopback, as listed under [Results](#results).
+- `benchmark_idle`, three alternating 24 s windows per build against
+  `64e37341`, sampled with the `pmu` reader between the markers. Medians
+  (ranges): interrupt wakeups 4.71 (4.71–5.08) and 5.00 (4.71–5.00) per
+  second; CPU 2.19 (2.03–2.31) and 1.98 (1.96–2.14) ms/s; 1.01
+  (0.93–1.02) and 0.95 (0.88–0.97) million instructions per second;
+  footprint 7.9 MB in both. The hub sent 8 sync frames in 24 s before and
+  4 after, since counter-summaries to a peer it had just summarized are
+  no longer sent.
+
+Required before acceptance:
+
+- Node scenarios: windows that move during catch-up; more than four pages
+  and more than 128 subscriptions; entries of 100 KiB or more in a
+  response; revocation during catch-up; a stalled peer, whose drained
+  queue regenerates pages every 30 s.
+- A link with latency on which a send ends only after the round trip, to
+  check that 64 KiB in flight does not cap throughput.
+- Daemon and mailbox checks: push and fork latency during a bulk
+  response, queue memory with a stalled peer, mailbox fairness between two
+  members, and catch-up while ADR 0038 holds the sender's endpoint.
+- Release daemons over a controlled link, an iroh relay and a restarted
+  mailbox, as [ADR 0084](0084-end-to-end-performance.md#verification)
+  requires.

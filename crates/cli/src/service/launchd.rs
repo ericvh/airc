@@ -93,13 +93,20 @@ impl Definition {
         level: Option<String>,
         log: String,
     ) -> Result<Self, Failure> {
+        let mut environment_variables = BTreeMap::new();
+        if let Some(level) = level {
+            environment_variables.insert("AIRC_LOG".to_owned(), level);
+        }
+        // launchd starts a separate process outside the test command's
+        // environment. Keep its registry under the same temporary home.
+        #[cfg(debug_assertions)]
+        if let Ok(home) = std::env::var("AIRC_TEST_SERVICE_HOME") {
+            environment_variables.insert("HOME".to_owned(), home);
+        }
         let definition = Self {
             label,
             program_arguments: arguments,
-            environment_variables: level
-                .map(|level| ("AIRC_LOG".to_owned(), level))
-                .into_iter()
-                .collect(),
+            environment_variables,
             // The daemon is started again after a failure and stays stopped
             // after 'airc daemon stop', which ends it with status 0.
             run_at_load: true,
@@ -308,6 +315,11 @@ impl Service {
         }
         arguments.extend(["daemon".to_owned(), "run".to_owned()]);
         if let Some(args) = args {
+            if args.web_port.is_some() {
+                return Err(crate::output::usage(
+                    "use airc daemon run for the browser listener",
+                ));
+            }
             if args.restored {
                 return Err(crate::output::usage(
                     "use 'airc daemon run --restored' for the first start after a restore",
@@ -519,6 +531,7 @@ impl Service {
             discover_lan,
             dns_discovery,
             advertise_name,
+            peer_retry_max_secs,
         } = settings;
         let relays = match relays {
             airc_net::Relays::Public => json!("public"),
@@ -535,6 +548,7 @@ impl Service {
             "require_peer_auth": options.require_peer_auth,
             "loopback": options.loopback,
             "advertise_name": advertise_name,
+            "peer_retry_max_secs": peer_retry_max_secs,
         }))
     }
 
@@ -628,6 +642,8 @@ fn run_arguments(args: DaemonRunArgs) -> Vec<String> {
         loopback,
         require_peer_auth,
         advertise_name,
+        web_port: _,
+        web_origin: _,
         restored: _,
     } = args;
     let mut arguments = Vec::new();
@@ -790,6 +806,8 @@ mod tests {
             loopback: true,
             require_peer_auth: true,
             advertise_name: true,
+            web_port: None,
+            web_origin: None,
             restored: false,
         };
         assert_eq!(

@@ -8,6 +8,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+airc-web.workspace = true
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", features = ["sink"] }
+url = "2.5"
 airc-api.workspace = true
 airc-keys.workspace = true
 airc-crypto.workspace = true
@@ -29,6 +33,7 @@ airc-store.workspace = true
 zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 airc-crypto = { workspace = true, features = ["test-utils"] }
 airc-node = { workspace = true, features = ["test-utils"] }
 airc-runtime = { workspace = true, features = ["test-utils"] }

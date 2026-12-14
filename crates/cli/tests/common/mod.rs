@@ -30,6 +30,12 @@ const RETRY: Duration = Duration::from_millis(50);
 
 /// Polls `done` until it holds. Fails after [`WAIT`] with `what` and
 /// `report()`, which can describe the last attempt.
+/// Whether a message object is a chat message: API version 2 leaves the
+/// kind of one out.
+pub fn is_chat(message: &Value) -> bool {
+    message.get("kind").is_none_or(|kind| kind == "chat")
+}
+
 pub fn eventually(what: &str, mut done: impl FnMut() -> bool, report: impl Fn() -> String) {
     let deadline = Instant::now() + WAIT;
     while !done() {
@@ -224,7 +230,15 @@ impl Party {
     pub fn start_daemon_command(&mut self, mut command: Command) {
         assert!(self.daemon.is_none(), "fixture daemon already started");
         let log = File::create(self.daemon_log_path()).unwrap();
+        // Discovery uses the platform home even with --state-dir. Keep
+        // registrations inside the fixture, including for older binaries
+        // and crash tests which never run the daemon's destructors.
+        let home = self.temporary.path().join("daemon-home");
+        fs::create_dir_all(&home).unwrap();
         command
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", &home)
+            .env("APPDATA", &home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log);
@@ -251,6 +265,17 @@ impl Party {
             );
             std::thread::sleep(POLL);
         }
+    }
+
+    /// Kill the fixture process without requesting a graceful shutdown.
+    pub fn crash(&mut self) {
+        let mut daemon = self.daemon.take().expect("a daemon was started");
+        daemon.start_kill().unwrap();
+        assert!(
+            !process::wait_for_child(&mut daemon, WAIT)
+                .unwrap()
+                .success()
+        );
     }
 
     /// Restart the loopback daemon with the same state directory.
@@ -353,13 +378,13 @@ impl Party {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["kind"] == "chat")
+            .filter(|item| is_chat(item))
             .map(|item| item["text"].as_str().unwrap().to_owned())
             .collect()
     }
 
     pub fn sees(&self, channel: &str, expected: &[&str]) {
-        let request = Request::MessageRead {
+        let request = Request::MessageRead(api::op::MessageRead {
             include_ignored: false,
             channel: channel.to_owned(),
             sub: None,
@@ -368,12 +393,12 @@ impl Party {
             wait_ms: 0,
             ack: false,
             max_bytes: None,
-        };
+        });
         self.until_rpc(&request, |value| {
             value["items"].as_array().is_some_and(|items| {
                 items
                     .iter()
-                    .filter(|item| item["kind"] == "chat")
+                    .filter(|item| is_chat(item))
                     .filter_map(|item| item["text"].as_str())
                     .eq(expected.iter().copied())
             })
@@ -448,31 +473,31 @@ pub fn pair(names: (&str, &str)) -> (Party, Party, String) {
     let mut bob = Party::new(names.1);
     alice.start();
     bob.start();
-    let channel: api::Channel = alice.call(&Request::ChannelCreate {
+    let channel: api::Channel = alice.call(&Request::ChannelCreate(api::op::ChannelCreate {
         name: "work".to_owned(),
         observers: Vec::new(),
         max_hops: None,
         sub_ttl_ms: None,
         max_subs: None,
         idem: None,
-    });
+    }));
     let channel = channel.channel;
     invite_writer(&alice, &bob, &channel);
     (alice, bob, channel)
 }
 
 pub fn invite_writer(owner: &Party, guest: &Party, channel: &str) {
-    let invite: api::Invite = owner.call(&Request::ChannelInvite {
+    let invite: api::Invite = owner.call(&Request::ChannelInvite(api::op::ChannelInvite {
         channel: channel.to_owned(),
         role: api::Role::Writer,
         history: api::History::Full,
         ttl_ms: 86_400_000,
         uses: 1,
         name: true,
-    });
-    let _: Value = guest.call(&Request::ChannelJoin {
+    }));
+    let _: Value = guest.call(&Request::ChannelJoin(api::op::ChannelJoin {
         channel: invite.invite,
-    });
+    }));
     guest.until_rpc(&Request::ChannelList, |r| {
         r["channels"].as_array().is_some_and(|channels| {
             channels
@@ -480,4 +505,52 @@ pub fn invite_writer(owner: &Party, guest: &Party, channel: &str) {
                 .any(|row| row["channel"] == channel && row["member"] == true)
         })
     });
+}
+
+/// Approve a deletion offline, restart the specified daemon and return the selected proof digest.
+pub fn delete_group_using(
+    owner: &mut Party,
+    group: &str,
+    owner_build: &Path,
+    options: &[&str],
+) -> String {
+    let proof = approve_deletion(owner, group);
+    owner.start_daemon_using(owner_build, options);
+    submit_deletion(owner, group, &proof)
+}
+
+/// Prepare a deletion and leave the owner stopped with the approved proof.
+pub fn approve_deletion(owner: &mut Party, group: &str) -> PathBuf {
+    let draft = owner.dir.join("delete.json");
+    let proof = owner.dir.join("delete.proof");
+    let draft = draft.to_str().unwrap();
+    owner.json(&["channel", "delete", group, "--out", draft]);
+    owner.stop();
+    owner.json(&[
+        "channel",
+        "lifecycle-approve",
+        "delete",
+        "--draft",
+        draft,
+        "--confirm",
+        group,
+        "--complete",
+        "--to",
+        proof.to_str().unwrap(),
+    ]);
+    proof
+}
+
+/// Submit the offline approval and return the selected proof digest.
+pub fn submit_deletion(owner: &Party, group: &str, proof: &Path) -> String {
+    let applied = owner.json(&[
+        "channel",
+        "delete",
+        group,
+        "--proof",
+        proof.to_str().unwrap(),
+        "--confirm",
+        group,
+    ]);
+    text(&applied["status"], "proof")
 }

@@ -210,7 +210,8 @@ fn diverging_entry(s: &mut Scenario, recipient: String, message: String, sender:
     let mut envelope = Envelope::open(&entry, &c.world.registry).unwrap().envelope;
     assert_eq!(envelope.author, c.participants[&sender].1);
     envelope.timestamp_ms += 1;
-    let other = envelope.seal(&key(&sender).0, &c.world.registry).unwrap();
+    let secret = Identity::named(&c.world.registry, c.world.suite, &sender).secret;
+    let other = envelope.seal(&secret, &c.world.registry).unwrap();
     c.world.inject(&from, &to, &Wire::Envelopes(vec![other]));
 }
 

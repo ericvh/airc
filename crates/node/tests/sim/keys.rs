@@ -73,7 +73,17 @@ fn a_key_update_that_omits_a_member_is_refused() {
         };
         let mut wraps: Vec<Wrap> = recipients
             .iter()
-            .map(|(who, kem)| Wrap::seal(slot, who, kem, &bundle, &registry, entropy).unwrap())
+            .map(|(who, kem)| {
+                Wrap::seal(
+                    slot,
+                    Recipient::Key((*who).clone()),
+                    kem,
+                    &bundle,
+                    &registry,
+                    entropy,
+                )
+                .unwrap()
+            })
             .collect();
         wraps.sort_by(|x, y| x.recipient.cmp(&y.recipient));
         Envelope {
@@ -241,7 +251,7 @@ fn a_member_whose_wrap_does_not_open_is_given_its_keys_again() {
     let mut wraps = vec![
         Wrap::seal(
             slot,
-            &alice,
+            Recipient::Key(alice.clone()),
             &kem("alice").1,
             &bundle,
             &registry,
@@ -250,7 +260,7 @@ fn a_member_whose_wrap_does_not_open_is_given_its_keys_again() {
         .unwrap(),
         Wrap::seal(
             slot,
-            &bob,
+            Recipient::Key(bob.clone()),
             &kem("someone else").1,
             &bundle,
             &registry,

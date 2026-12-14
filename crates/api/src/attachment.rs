@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-use crate::api::Request;
+use crate::api::{Request, op};
 use crate::{limits, text};
 
 /// Why a file could not be read to send.
@@ -63,7 +63,7 @@ pub struct Attachment {
 impl Attachment {
     /// The `message_attach` request that sends `bytes` with this message.
     pub fn request(self, bytes: &[u8]) -> Request {
-        Request::MessageAttach {
+        Request::MessageAttach(op::MessageAttach {
             channel: self.channel,
             sub: self.sub,
             text: self.text,
@@ -72,7 +72,7 @@ impl Attachment {
             media_type: self.media_type,
             name: self.name,
             idem: self.idem,
-        }
+        })
     }
 }
 
@@ -97,13 +97,29 @@ mod tests {
     }
 
     #[test]
+    fn a_file_one_byte_over_the_attachment_limit_is_rejected() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file()
+            .set_len(limits::MAX_BLOB_BYTES as u64 + 1)
+            .unwrap();
+        assert!(matches!(
+            read(file.path()),
+            Err(ReadError::TooLarge {
+                limit: limits::MAX_BLOB_BYTES
+            })
+        ));
+    }
+
+    #[test]
     fn the_request_carries_the_bytes_in_hexadecimal() {
         let attachment = Attachment {
             channel: "ch:00".into(),
             name: Some("a.txt".into()),
             ..Attachment::default()
         };
-        let Request::MessageAttach { data, name, .. } = attachment.request(&[0x0f, 0xa0]) else {
+        let Request::MessageAttach(op::MessageAttach { data, name, .. }) =
+            attachment.request(&[0x0f, 0xa0])
+        else {
             panic!("not an attachment request");
         };
         assert_eq!((data.as_str(), name.as_deref()), ("0fa0", Some("a.txt")));

@@ -12,8 +12,51 @@ pub struct ServedSource {
     pub holder: Node,
     pub creator_key: airc_crypto::PublicKey,
     pub observer_key: airc_crypto::PublicKey,
+    observer_secret: airc_crypto::SecretKey,
     pub source: airc_proto::ChannelId,
     pub policy: airc_proto::migration::MigrationPolicy,
+}
+
+impl ServedSource {
+    /// Deletion approved by the recovered owner and the original observer.
+    pub fn deletion_proof(&self) -> Vec<u8> {
+        use airc_proto::lifecycle::{
+            LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence, LifecycleProof,
+            LifecycleStatement,
+        };
+
+        let registry = &self.f.registry;
+        let records = self.f.recovered(&self.next);
+        let history = self.f.verify(&records[1..]).unwrap();
+        let statement = LifecycleStatement::delete(self.source.clone(), registry).unwrap();
+        let owner = statement
+            .endorse(
+                LifecycleApprover::CreatingOwner,
+                LifecycleAuthorityHead::OwnerHistory(history.records().last().unwrap().clone()),
+                &self.next.secret,
+                registry,
+            )
+            .unwrap();
+        let observer = statement
+            .endorse(
+                LifecycleApprover::Observer(self.observer_key.clone()),
+                LifecycleAuthorityHead::Genesis,
+                &self.observer_secret,
+                registry,
+            )
+            .unwrap();
+        let evidence = LifecycleEvidence {
+            genesis: self.holder.lifecycle_genesis(&self.source).unwrap(),
+            boundary: None,
+            approvals: vec![owner, observer],
+            seat_transfers: Vec::new(),
+            owner_history: records.into(),
+        };
+        LifecycleProof::new(statement, evidence, registry)
+            .unwrap()
+            .to_bytes(registry)
+            .unwrap()
+    }
 }
 
 /// A source whose creator belongs to an owner that then recovers to a new
@@ -183,6 +226,7 @@ pub fn served_source() -> ServedSource {
         holder,
         creator_key,
         observer_key,
+        observer_secret: observer.secret,
         source,
         policy,
     }

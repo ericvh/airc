@@ -511,6 +511,7 @@ impl Icon {
                 pen.path_r(&[(9., 19.6), (15., 12.), (19.6, 15.6)], 1.5);
             }
             Self::Formatting(kind) => pen.format(kind),
+            Self::NewTask => self.paint(painter, center, size, color),
             Self::Send => {
                 // A paper plane flying up and to the right.
                 pen.shape_r(&[(21., 3.), (2.5, 10.5), (9., 14.5), (13.5, 21.)], 1.5);

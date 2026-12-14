@@ -1,7 +1,7 @@
 --- a/crates/node/src/node/lifecycle/receipt.rs
 +++ b/crates/node/src/node/lifecycle/receipt.rs
-@@ -124,5 +124,5 @@
-             .approvals()
+@@ -198,5 +198,5 @@
+         if approvals
              .iter()
 -            .any(|approval| !signers.accepts(approval.signer()))
 +            .any(|approval| matches!(approval.approver(), LifecycleApprover::CreatingOwner) && !signers.accepts(approval.signer()))

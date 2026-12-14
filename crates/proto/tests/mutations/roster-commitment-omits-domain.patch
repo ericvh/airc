@@ -1,0 +1,8 @@
+--- a/crates/proto/src/quorum.rs
++++ b/crates/proto/src/quorum.rs
+@@ -26,4 +26,4 @@
+     let suite = registry.get(channel.suite())?;
+     let bytes = encode(voters)?;
+-    Ok(MsgId(suite.hash(&[ROSTER_DOMAIN, &bytes])))
++    Ok(MsgId(suite.hash(&[&bytes])))
+ }

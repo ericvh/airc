@@ -42,7 +42,7 @@ struct Transport {
 
 impl Transport {
     fn send(&mut self, datagram: Datagram) -> impl Future<Output = ()> + use<> {
-        let [id] = datagram.bytes.as_slice() else {
+        let [id] = datagram.bytes.as_ref() else {
             panic!("expected a one-byte datagram");
         };
         assert_eq!(datagram.to, PeerId(vec![*id]));
@@ -95,7 +95,7 @@ fn datagram(id: u8) -> Datagram {
     Datagram {
         from: PeerId(Vec::new()),
         to: PeerId(vec![id]),
-        bytes: vec![id],
+        bytes: vec![id].into(),
     }
 }
 

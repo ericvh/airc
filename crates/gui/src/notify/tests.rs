@@ -274,6 +274,47 @@ fn a_click_opens_the_row_of_its_notification() {
 }
 
 #[test]
+fn notification_previews_keep_readable_markdown_content() {
+    let world = World::new();
+    let scene = world.scene(None, false);
+    let mut row = item(1, ActivityKind::Thread, "ch:a", None);
+    for (markdown, expected) in [
+        (
+            "# **Review**\n\nSee [*this* change](https://example.org) and ![diagram](file.png).",
+            "Review See this change and diagram.",
+        ),
+        (
+            "> ++Next++ ~~steps~~\n\n- [x] plan\n- [~] test\n- [ ] ship",
+            "Next steps ☑ plan ◐ test ☐ ship",
+        ),
+        (
+            "\\*literal\\* `a_b **b**`\n\n```rust\n++value++\n```\nDone&#x202e;",
+            "*literal* a_b **b** ++value++ Done\u{fffd}",
+        ),
+        ("a | b\n---|---\none | two", "a b one two"),
+        ("---", "New message"),
+    ] {
+        row.target.preview = markdown.to_owned();
+        assert_eq!(super::notice(&row, &scene).body, expected, "{markdown}");
+    }
+}
+
+#[test]
+fn countdown_previews_respect_the_content_setting() {
+    let world = World::new();
+    let mut scene = world.scene(None, false);
+    let shown = Shown::default();
+    let mut alerts = Alerts::new(Box::new(shown.clone()));
+    alerts.countdown_ended("**Tea** time", None, &scene);
+    assert_eq!(shown.take()[0].body, "Tea time");
+    alerts.countdown_ended("---", None, &scene);
+    assert_eq!(shown.take()[0].body, "Countdown ended");
+    scene.content = NotificationContent::Generic;
+    alerts.countdown_ended("**Tea** time", None, &scene);
+    assert_eq!(shown.take()[0].body, "Countdown ended");
+}
+
+#[test]
 fn peer_text_is_escaped_flattened_and_cut() {
     let world = World::new();
     let shown = Shown::default();

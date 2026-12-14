@@ -19,6 +19,7 @@ serde_json.workspace = true
 zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+cucumber = { package = "airc-testing", path = "../testing" }
 tempfile = "3"
 
 [lints]

@@ -203,8 +203,7 @@ impl Alerts {
                     location(scene.channels, scene.dms, &target.channel, None)
                 )
             });
-            let body = if text.trim().is_empty() { ENDED } else { text };
-            (format!("{ENDED}{place}"), body.to_owned())
+            (format!("{ENDED}{place}"), preview(text, ENDED))
         };
         if self.ended.len() == REMEMBERED {
             self.ended.pop_front();
@@ -213,7 +212,7 @@ impl Alerts {
         self.notifier.show(Notice {
             id,
             title: cut(&literal(&title, false), TITLE_CHARS),
-            body: cut(&literal(&body, false), BODY_CHARS),
+            body,
         });
     }
 
@@ -414,7 +413,17 @@ fn notice(item: &ActivityItem, scene: &Scene<'_>) -> Notice {
     Notice {
         id: item.cursor.event.clone(),
         title: cut(&literal(&title, false), TITLE_CHARS),
-        body: cut(&literal(&item.target.preview, false), BODY_CHARS),
+        body: preview(&item.target.preview, GENERIC_BODY),
+    }
+}
+
+fn preview(markdown: &str, fallback: &str) -> String {
+    let text = crate::markdown::plain_text(markdown);
+    let body = cut(&literal(&text, false), BODY_CHARS);
+    if body.is_empty() {
+        fallback.to_owned()
+    } else {
+        body
     }
 }
 

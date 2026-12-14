@@ -31,11 +31,9 @@ impl Chat {
         self.alerts.receive(page, &scene);
     }
 
-    /// Applies local deletion state to notifications already in memory.
+    /// Apply tombstones learned by another window, even while disconnected.
     pub(super) fn refresh_deleted_countdowns(&mut self) {
-        if self.remote.is_none()
-            && let Ok(settings) = Settings::load(&self.paths)
-        {
+        if let Ok(settings) = Settings::load(&self.paths) {
             self.apply_desktop_deletions(&settings);
         }
     }
@@ -47,19 +45,36 @@ impl Chat {
     pub(super) fn remember_deleted_channel(&mut self, channel: String) {
         let channel = airc_api::text::parse_channel(&channel)
             .map_or(channel, |id| airc_api::text::channel(&id));
-        self.deleted_channels.insert(channel);
+        if self.remote.is_some() {
+            self.remote_deletion(channel);
+            return;
+        }
+        if self.deleted_channels.insert(channel) {
+            self.forget_deleted_forwards();
+        }
         self.forget_deleted_countdowns();
     }
 
-    fn forget_deleted_countdowns(&mut self) {
+    pub(super) fn forget_deleted_countdowns(&mut self) {
         self.countdowns
             .forget_channels(|channel| includes_deleted_channel(&self.deleted_channels, channel));
+        if let Some(crate::dialog::Content::Countdowns(list)) =
+            self.app.modal.as_mut().map(|dialog| &mut dialog.content)
+        {
+            list.forget_channels(|channel| {
+                includes_deleted_channel(&self.deleted_channels, channel)
+            });
+        }
     }
 
     fn apply_desktop_deletions(&mut self, settings: &Settings) {
-        if !settings.deleted_local_channels.is_empty() {
-            self.deleted_channels
-                .extend(settings.deleted_local_channels.iter().cloned());
+        let remote = self.remote.as_ref().map(|tunnel| &tunnel.profile);
+        if let Some(deleted) = settings.deletions_for(remote) {
+            let before = self.deleted_channels.len();
+            self.deleted_channels.extend(deleted.iter().cloned());
+            if self.deleted_channels.len() != before {
+                self.forget_deleted_forwards();
+            }
             self.forget_deleted_countdowns();
             self.reload_legacy_mutes(settings);
         }
@@ -91,11 +106,10 @@ impl Chat {
         self.forget_deleted_countdowns();
         let kept = self.countdowns.to_keep();
         let remote = self.remote.as_ref().map(|tunnel| &tunnel.profile);
-        let local = remote.is_none();
         let mut updated = None;
         Settings::update(&self.paths, |settings| {
             settings.set_countdowns(remote, kept);
-            if local && !settings.deleted_local_channels.is_empty() {
+            if settings.deletions_for(remote).is_some() {
                 updated = Some(settings.clone());
             }
         })?;

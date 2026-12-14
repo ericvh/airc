@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use ::iroh::EndpointId;
 use ::iroh::endpoint::Connection;
 use airc_crypto::{KeyFingerprint, PublicKey};
+use noq::rustls::NamedGroup;
 
-use super::{Shared, Verdict};
+use super::{Shared, Verdict, tls};
 use crate::Limits;
 
 /// A connection admitted by [`Shared::adopt`], with its peer and verdict.
@@ -20,9 +21,24 @@ pub(super) struct Admitted {
     pub(super) verdict: Arc<Mutex<Verdict>>,
     serving: AtomicBool,
     fingerprint: OnceLock<KeyFingerprint>,
+    key_exchange: OnceLock<Option<NamedGroup>>,
 }
 
 impl Admitted {
+    /// The TLS group is fixed for this connection. Reading the handshake
+    /// data allocates, so inspect it only on the first status request.
+    pub(super) fn key_exchange(&self) -> Option<String> {
+        let group = self
+            .key_exchange
+            .get_or_init(|| tls::group(&self.connection))
+            .as_ref()?;
+        Some(
+            group
+                .as_str()
+                .map_or_else(|| format!("{group:?}"), str::to_owned),
+        )
+    }
+
     /// Peer authentication on the connection, as far as it went.
     pub(super) fn verdict(&self) -> Verdict {
         self.verdict.lock().expect("lock").clone()
@@ -107,6 +123,7 @@ impl Shared {
             verdict: Arc::new(Mutex::new(verdict)),
             serving: AtomicBool::new(false),
             fingerprint: OnceLock::new(),
+            key_exchange: OnceLock::new(),
         });
         self.admitted
             .lock()
@@ -210,6 +227,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn frames_require_fin_and_enforce_the_limit_across_chunks() {
+        use crate::{Datagram, DatagramPermit, MAX_DATAGRAM_BYTES};
+
+        timeout(Duration::from_secs(30), async {
+            let (sender, receiver) = tokio::join!(endpoint(), endpoint());
+            sender.add_peer(&receiver.addr()).unwrap();
+            let mut frame = Datagram {
+                from: sender.peer_id(),
+                to: receiver.peer_id(),
+                bytes: Default::default(),
+            };
+            let permit = DatagramPermit::default();
+            sender.send_datagram(&frame, None, &permit).await.unwrap();
+            assert_eq!(receiver.recv().await.unwrap(), frame);
+
+            let held = sender.shared.selected(&frame.to).unwrap();
+            let mut partial = held.connection.open_uni().await.unwrap();
+            partial.write_all(b"partial").await.unwrap();
+            assert!(
+                timeout(Duration::from_millis(50), receiver.recv())
+                    .await
+                    .is_err()
+            );
+            partial.reset(0u32.into()).unwrap();
+
+            let mut oversized = held.connection.open_uni().await.unwrap();
+            oversized
+                .write_all(&vec![8; MAX_DATAGRAM_BYTES + 1])
+                .await
+                .unwrap();
+            let _ = oversized.finish();
+            frame.bytes = vec![9; MAX_DATAGRAM_BYTES].into();
+            sender.send_datagram(&frame, None, &permit).await.unwrap();
+            assert_eq!(receiver.recv().await.unwrap(), frame);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
     async fn protected_sends_use_a_matching_serving_connection_and_respect_pins() {
         timeout(Duration::from_secs(10), async {
             let (holder, peer) = tokio::join!(endpoint(), endpoint());
@@ -217,7 +274,10 @@ mod tests {
             let old_key = peer.peer_auth_key();
             holder.add_peer(&peer.addr()).unwrap();
             holder.send(&endpoint, b"first connection").await.unwrap();
-            assert_eq!(peer.recv().await.unwrap().bytes, b"first connection");
+            assert_eq!(
+                peer.recv().await.unwrap().bytes.as_ref(),
+                b"first connection"
+            );
             while holder.proven_peer_key(&endpoint).as_ref() != Some(&old_key) {
                 sleep(Duration::from_millis(5)).await;
             }
@@ -263,23 +323,19 @@ mod tests {
             holder.set_pins([(endpoint.clone(), new_key)]);
             let revoked = crate::DatagramPermit::default();
             revoked.revoke();
+            let mut frame = crate::Datagram {
+                from: holder.peer_id(),
+                to: endpoint,
+                bytes: crate::Bytes::from_static(b"revoked frame"),
+            };
             holder
-                .send_with_peer_proof_if(
-                    &endpoint,
-                    b"revoked frame",
-                    Some(fingerprint),
-                    Some(&revoked),
-                )
+                .send_datagram(&frame, Some(fingerprint), &revoked)
                 .await
                 .unwrap();
             let valid = crate::DatagramPermit::default();
+            frame.bytes = crate::Bytes::from_static(b"alternate connection");
             holder
-                .send_with_peer_proof_if(
-                    &endpoint,
-                    b"alternate connection",
-                    Some(fingerprint),
-                    Some(&valid),
-                )
+                .send_datagram(&frame, Some(fingerprint), &valid)
                 .await
                 .unwrap();
             let bytes = alternate

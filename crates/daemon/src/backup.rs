@@ -103,7 +103,11 @@ pub fn backup(paths: &Paths, to: &Path) -> Result<Backup, BackupError> {
     check_purge(
         paths,
         closures.history_purge_pending
-            || crate::server::stopped_compact_reclamation_pending(paths, &closures.closed)?,
+            || crate::server::stopped_invitation_reclamation_pending(
+                paths,
+                &closures.closed,
+                &closures.deleted,
+            )?,
         &closures.deleted,
         &closures.closed,
     )?;
@@ -132,7 +136,8 @@ pub(crate) fn check_purge(
     }
     let mut reclaimed = saved.clone();
     reclaimed.forget_channels(deleted);
-    if reclaimed != saved
+    if paths.has_daemon_stages()?
+        || reclaimed != saved
         || SubStore::has_channels(paths, deleted)?
         || state::signing::has_channels(paths, deleted)?
         || crate::history_files::has_deleted(&paths.history_archives(), deleted)?

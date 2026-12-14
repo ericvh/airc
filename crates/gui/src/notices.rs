@@ -327,6 +327,30 @@ mod tests {
     }
 
     #[test]
+    fn repeated_observations_leave_the_workspace_asleep_until_a_warning_changes() {
+        use crate::daemon::workspace_status;
+
+        let mut status = status_with(vec![version("aa", 8, 10)]);
+        status.suite_notices.push(api::SuiteNotice {
+            peer: "bb".into(),
+            channel: "old".into(),
+            successor: "new".into(),
+            suite: "0003".into(),
+            count: 1,
+        });
+        let before = workspace_status(status.clone());
+        status.version_notices[0].count += 1;
+        status.suite_notices[0].count += 1;
+        status.local_connections = Some(api::LocalConnections { open: 3, limit: 10 });
+        assert_eq!(workspace_status(status.clone()), before);
+        assert_eq!(current(Some(&before), None), current(Some(&status), None));
+        status.version_notices[0].version = 11;
+        assert_ne!(workspace_status(status.clone()), before);
+        status.version_notices.clear();
+        assert_ne!(workspace_status(status), before);
+    }
+
+    #[test]
     fn peers_with_one_recommended_action_share_a_notice() {
         let notices = of(vec![
             version("aa", 1, 9),

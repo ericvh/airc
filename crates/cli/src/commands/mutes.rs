@@ -1,6 +1,6 @@
 //! Read and change the acting identity's private notification mutes.
 
-use airc_api::api::{Mute, Mutes, Request};
+use airc_api::api::{Mute, Mutes, Request, op};
 
 use super::Session;
 use crate::args::MuteCommand;
@@ -9,19 +9,19 @@ use crate::output::{Failure, Output, typed};
 pub(super) fn execute(command: MuteCommand, session: &Session) -> Result<Output, Failure> {
     let (request, status) = match command {
         MuteCommand::Add(args) => (
-            Request::MuteSet {
+            Request::MuteSet(op::MuteSet {
                 channel: args.channel,
                 sub: args.sub,
                 active: true,
-            },
+            }),
             Some("Mute saved"),
         ),
         MuteCommand::Remove(args) => (
-            Request::MuteSet {
+            Request::MuteSet(op::MuteSet {
                 channel: args.channel,
                 sub: args.sub,
                 active: false,
-            },
+            }),
             Some("Mute cleared"),
         ),
         MuteCommand::List => (Request::MuteList, None),

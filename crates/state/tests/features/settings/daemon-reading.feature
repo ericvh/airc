@@ -18,7 +18,7 @@ Feature: Reading daemon settings
     Scenario: The current document specifies only its version
       Given the daemon settings file contains:
         """
-        version: 2
+        version: 3
         """
       When the operator reads the daemon settings
       Then the daemon settings have their default values
@@ -26,7 +26,7 @@ Feature: Reading daemon settings
     Scenario Outline: A current file sets <option> to <written>
       Given the daemon settings file contains:
         """
-        version: 2
+        version: 3
         <option>: <written>
         """
       When the operator reads the daemon settings
@@ -49,7 +49,7 @@ Feature: Reading daemon settings
       Given the daemon settings file contains:
         """
         # use only local paths
-        version: 2
+        version: 3
         relays: none
         share_known_peers: true
         discover_lan: true
@@ -66,7 +66,7 @@ Feature: Reading daemon settings
     Scenario: A relay-only file lists two relays on separate lines
       Given the daemon settings file contains:
         """
-        version: 2
+        version: 3
         relays:
           - https://a.example
           - https://b.example
@@ -81,7 +81,7 @@ Feature: Reading daemon settings
     Scenario: An earlier build saved an unusual relay
       Given the daemon settings file contains:
         """
-        version: 2
+        version: 3
         relays: ["https://a.example", "relay.example:443"]
         """
       When the operator reads the daemon settings
@@ -104,15 +104,17 @@ Feature: Reading daemon settings
 
       Examples:
         | problem                       | document                                                | match       | reason                                                      |
-        | no content                    |                                                         | is          | 'version: 2' is missing                                     |
-        | no version                    | relays: none                                            | is          | 'version: 2' is missing                                     |
-        | an unsupported old version    | version: 0                                              | is          | version 0 is not supported; this build reads versions 1 to 2 |
-        | an unknown key                | version: 2\nrelay: none                                  | contains    | unknown field `relay`                                   |
-        | an unknown relay mode         | version: 2\nrelays: private                              | contains    | public, none, or a list                                     |
-        | a non-Boolean direct option   | version: 2\ndirect: 3                                    | contains    | direct                                                      |
-        | a non-Boolean name option     | version: 2\nadvertise_name: 1                            | contains    | advertise_name                                             |
+        | no content                    |                                                         | is          | 'version: 3' is missing                                     |
+        | no version                    | relays: none                                            | is          | 'version: 3' is missing                                     |
+        | an unsupported old version    | version: 0                                              | is          | version 0 is not supported; this build reads versions 1 to 3 |
+        | an unknown key                | version: 3\nrelay: none                                  | contains    | unknown field `relay`                                   |
+        | an unknown relay mode         | version: 3\nrelays: private                              | contains    | public, none, or a list                                     |
+        | a non-Boolean direct option   | version: 3\ndirect: 3                                    | contains    | direct                                                      |
+        | a non-Boolean name option     | version: 3\nadvertise_name: 1                            | contains    | advertise_name                                             |
         | a version 2 key in version 1  | version: 1\nadvertise_name: true                         | contains    | advertise_name requires version 2                          |
+        | a retry ceiling below 2 s     | version: 3\npeer_retry_max_secs: 1                       | contains    | peer_retry_max_secs must be at least 2                      |
+        | a version 3 key in version 2  | version: 2\npeer_retry_max_secs: 30                      | contains    | peer_retry_max_secs requires version 3                      |
         | invalid YAML                  | version: [                                              | contains    | line                                                        |
-        | an empty relay list           | version: 2\nrelays: []                                   | starts with | relays is an empty list                                    |
-        | no routes to peers            | version: 2\nrelays: none\ndirect: false                   | starts with | no relay                                                    |
-        | LAN discovery without IP paths | version: 2\ndiscover_lan: true\ndirect: false              | starts with | local-network                                               |
+        | an empty relay list           | version: 3\nrelays: []                                   | starts with | relays is an empty list                                    |
+        | no routes to peers            | version: 3\nrelays: none\ndirect: false                   | starts with | no relay                                                    |
+        | LAN discovery without IP paths | version: 3\ndiscover_lan: true\ndirect: false              | starts with | local-network                                               |

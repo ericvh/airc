@@ -127,6 +127,13 @@ fn files_dropped_on_a_composer_stage_as_its_attachment() {
     );
     screen.paint(Vec::new());
     assert!(screen.ctx.read_response(main_id).unwrap().enabled());
+    assert!(
+        !screen
+            .ctx
+            .read_response(main_id.with("new-task"))
+            .unwrap()
+            .enabled()
+    );
 
     // The staged image shows a thumbnail, and hovering shows it larger.
     let preview = screen

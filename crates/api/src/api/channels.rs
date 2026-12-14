@@ -88,7 +88,7 @@ pub struct ApprovedJoin {
     pub join_stage: Option<JoinStage>,
 }
 
-/// Public keys verified against a compact contact token.
+/// Verified public keys from a compact contact or completed introduction.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CompactContactResolved {
     /// The full contact token for membership and direct messaging.
@@ -376,7 +376,7 @@ pub struct Member {
     pub owner: String,
     /// `human` or `agent` as asserted by the owner; absent for a member
     /// that is its own owner.
-    pub kind: Option<String>,
+    pub kind: Option<super::AssertedKind>,
     /// Role.
     pub role: Role,
     /// History access.
@@ -508,4 +508,142 @@ pub struct ChannelPolicy {
     /// Whether operators may retract the messages of readers, writers, and
     /// their helpers.
     pub operator_retraction: bool,
+}
+
+/// One local request awaiting a choice or still open to withdrawal.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct IntroductionRequest {
+    /// The recipient approved this request and can still withdraw.
+    pub approved: bool,
+    /// Stable local reference to this exact signed request.
+    pub request: String,
+    /// Verified signing identity of the introducer.
+    pub introducer: String,
+    /// Exclusive deadline in Unix milliseconds.
+    pub expires_ms: u64,
+}
+
+/// A bounded scan of the primary identity's introduction requests.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct IntroductionPage {
+    /// Pending requests and withdrawable approvals. A page can be empty before the scan ends.
+    pub requests: Vec<IntroductionRequest>,
+    /// Local continuation for the next scan, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// One exchange visible to the local introducer.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct OutgoingIntroduction {
+    /// The pair in request order.
+    pub participants: [String; 2],
+    /// Current phase or terminal reason.
+    pub status: IntroductionStatus,
+    /// End of the delivery window.
+    pub expires_ms: u64,
+}
+
+/// The phase of an introduction exchange, or why it ended. A client reads a
+/// status a newer daemon adds as [`IntroductionStatus::Unknown`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub enum IntroductionStatus {
+    /// Neither participant has answered.
+    #[serde(rename = "Waiting for first participant")]
+    WaitingForFirst,
+    /// One participant has accepted.
+    #[serde(rename = "Waiting for second participant")]
+    WaitingForSecond,
+    /// Both accepted; the contacts are being exchanged.
+    Exchanging,
+    /// Both participants received the other's contact.
+    Delivered,
+    /// A participant declined before accepting.
+    Declined,
+    /// A participant withdrew consent before the second approval committed.
+    Withdrawn,
+    /// The delivery deadline passed before both participants agreed.
+    Expired,
+    /// Both approvals committed; a deadline or signed withdrawal ended
+    /// delivery.
+    DeliveryExpired,
+    /// A status this build does not know. The daemon never sends it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+impl IntroductionStatus {
+    /// The status as the daemon writes it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::WaitingForFirst => "Waiting for first participant",
+            Self::WaitingForSecond => "Waiting for second participant",
+            Self::Exchanging => "Exchanging",
+            Self::Delivered => "Delivered",
+            Self::Declined => "Declined",
+            Self::Withdrawn => "Withdrawn",
+            Self::Expired => "Expired",
+            Self::DeliveryExpired => "DeliveryExpired",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+
+/// A completed handoff. Private contacts can only be read in the new directory.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct IntroductionHandoff {
+    /// Request selector for private installation.
+    pub request: String,
+    /// Full contact for opening a DM as the primary identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
+    /// Verified endpoint for that contact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+}
+
+/// A bounded page of local exchange activity.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema, Default)]
+pub struct IntroductionActivity {
+    /// Most recent confirmed DM reference, when eligible. Never forwarded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<[String; 2]>,
+    /// Request selectors and local outcomes for settled or in-flight decisions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<(String, String)>,
+    /// Pending decisions on this page for the primary desktop.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<IntroductionRequest>,
+    /// Exchanges started locally.
+    pub outgoing: Vec<OutgoingIntroduction>,
+    /// Contacts received locally.
+    pub handoffs: Vec<IntroductionHandoff>,
+    /// Continuation when the local scan has more rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// Separate key reservation, consent and installation.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivateIntroduction {
+    /// Reserve a private identity without answering.
+    Prepare,
+    /// Approve this introduction with the reserved identity.
+    Accept {
+        /// Verified introducer trusted only for this exchange.
+        trust_introducer: String,
+        /// Signed owner permission for an agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission: Option<String>,
+    },
+    /// Install the peer's contact in the chosen private directory.
+    Install,
+}
+/// Result of an explicit local introduction operation.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IntroductionValue {
+    /// Signed evidence, permission, private identity or installed directory.
+    pub value: String,
 }

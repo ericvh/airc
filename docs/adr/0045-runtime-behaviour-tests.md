@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed. The outbox family has migrated. Recording, journal upgrades,
-and rehearsal remain open.
+Proposed. The outbox, recording, journal upgrades and rehearsal run through
+[Runtime features](../../crates/runtime/tests/features). The overlapping
+rehearsal, benchmarks and subsequent lifecycle tests remain in Rust.
 
 ## Context
 
@@ -99,6 +100,44 @@ observation or to the retained overlap test. An out-of-order expected
 datagram must fail at the queue observation. Run each feature by tag,
 then the runtime crate tests. Review each binding against its step text.
 
+
+## Journal evidence
+
+The [journal runner](../../crates/runtime/tests/behaviour/journal.rs)
+drives `record` for ordinary appends, empty events, a retraction and a
+retention change. It compares restored state and reads in three rounds.
+Two more [recording scenarios](../../crates/runtime/tests/features/journal/recording/record.feature)
+exercise mixed batches. SQLite aborts the second insert after an earlier
+event committed. The driver reports that fault and reopening recovers
+only the earlier renewal. A retention change between chats checkpoints
+the entire event. The cutoff and both messages in order survive with an
+empty tail. These checks cover statement failure and ordinary reopening.
+Power loss during a write needs separate verification.
+The interval cases observe the tail immediately before and after the
+minimum and proportional boundaries. A SQLite reader pins the WAL during
+background compaction. A failed synchronous attempt joins the worker.
+After release the recorded evidence is truncation by a background retry.
+
+[History](../../crates/runtime/tests/features/journal/upgrade/history.feature)
+uses synthetic checkpoint layouts and a later message for journal versions
+17–36. Version 17 uses an inline checkpoint without a row table. Versions
+before 32 omit private state. The earlier rows exercise reading older
+checkpoint formats with a tail encoded by this build. They are not files
+captured from historical binaries. The version 20 case checks owner
+recovery and the version 21 case checks envelope versions. Vote locks
+round-trip from 23 onward. Separate cases check rejection, backup naming,
+unmodified rehearsals, lock handling, moderation notices and retraction.
+
+[Introduction scenarios](0078-private-references-and-introductions.md#verification)
+exercise coordinator and recipient rows through conditional updates,
+restart, compaction and contact handoff. Both roles can rediscover
+their rows after losing their local handles. A copied ciphertext
+under another key authenticates for neither role. Select `introduction` for both
+roles or `recipient` for the recipient and contact exchange cases.
+
+Run `cargo xtask scenario runtime-journal` or select `record`, `restart`,
+`removal`, `history`, `refusal` or `rehearsal`. An incorrect prediction
+failed at `rehearsal.feature:10` with the actual `journal.db.v18` name.
 
 ## Outbox evidence
 

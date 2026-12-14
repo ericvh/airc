@@ -1,0 +1,6 @@
+--- a/crates/node/src/node/lifecycle/purge.rs
++++ b/crates/node/src/node/lifecycle/purge.rs
+@@ -100,3 +100,2 @@
+         for (channel, mut replica) in std::mem::take(&mut self.retired_channels) {
+-            self.removed_rows.extend(replica.entry_ids().cloned());
+             self.purged_groups

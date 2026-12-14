@@ -113,7 +113,9 @@ pub(super) async fn dial(
     let mut bytes = vec![STREAM_TYPE];
     bytes.extend(sign(connection, local, true, secret, registry)?);
     let failed = |error: &dyn std::fmt::Display| format!("stream failed: {error}");
-    send.write_all(&bytes).await.map_err(|e| failed(&e))?;
+    send.write_chunk(bytes.into())
+        .await
+        .map_err(|e| failed(&e))?;
     send.finish().map_err(|e| failed(&e))?;
     let reply = recv
         .read_to_end(MAX_PEER_AUTH_PROOF_BYTES)
@@ -149,7 +151,9 @@ pub(super) async fn accept(
         return verdict;
     }
     let mine = sign(connection, local, false, secret, registry)?;
-    send.write_all(&mine).await.map_err(|e| failed(&e))?;
+    send.write_chunk(mine.into())
+        .await
+        .map_err(|e| failed(&e))?;
     send.finish().map_err(|e| failed(&e))?;
     verdict
 }

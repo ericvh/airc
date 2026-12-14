@@ -401,8 +401,10 @@ def handle_tasks(config, state, airc, forge):
                 continue
             if (
                 request["author"] not in config.authors
-                or not request["addressed"]
-                or config.identity not in request["mentions"]
+                # API version 2 leaves out `addressed` when false and
+                # `mentions` when empty.
+                or not request.get("addressed", False)
+                or config.identity not in request.get("mentions", [])
             ):
                 continue
             try:

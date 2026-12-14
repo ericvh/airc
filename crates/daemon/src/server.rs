@@ -11,9 +11,9 @@ use airc_net::{Config, Relays};
 use airc_node::{Item, Node, OutboundDatagram, ReadableStream};
 use airc_proto::{Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind};
 use serde_json::Value;
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, watch};
 
-use crate::driver::{self, Outbox};
+use crate::driver::{self, PeerOutbox};
 
 use crate::api::{self, Request};
 use crate::identity::Identity;
@@ -34,6 +34,8 @@ mod history;
 mod identity;
 mod ignores;
 mod inbox;
+mod inspection;
+mod introductions;
 mod join;
 mod later;
 mod leases;
@@ -61,32 +63,44 @@ mod subchannels;
 mod subs;
 mod tasks;
 mod waiting;
+mod web;
 
-pub(crate) fn stopped_compact_reclamation_pending(
+pub(crate) fn stopped_invitation_reclamation_pending(
     paths: &Paths,
     closed: &BTreeSet<ChannelId>,
+    deleted: &BTreeSet<ChannelId>,
 ) -> Result<bool, state::Error> {
-    compact::stopped_reclamation_pending(paths, closed)
+    Ok(compact::stopped_reclamation_pending(paths, closed)?
+        || join::State::stopped_reclamation_pending(paths, deleted)?)
 }
 
-/// How often the node is advanced.
+/// How often the node is advanced while active.
 const TICK: Duration = Duration::from_millis(500);
 /// Longest wait of one `message_read`.
 const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
-/// Entries returned by `message_read` when no limit is given.
-const DEFAULT_LIMIT: usize = 100;
 /// Longest time the daemon's loop lets local requests being dispatched go
 /// first before it handles the next datagram.
 const YIELD_TO_REQUESTS: Duration = Duration::from_millis(20);
 
-/// The number of items a page request asks for: [`DEFAULT_LIMIT`] when it
+/// The number of items a page request asks for: [`api::MAX_PAGE`] when it
 /// names none, refused when it names zero or more than that.
 fn page_limit(limit: Option<usize>) -> Result<usize, api::Error> {
-    let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if (1..=DEFAULT_LIMIT).contains(&limit) {
-        Ok(limit)
-    } else {
-        Err(api::Error::argument("limit"))
+    read_limit(limit).and_then(|limit| {
+        if limit <= api::MAX_PAGE {
+            Ok(limit)
+        } else {
+            Err(api::Error::argument("limit"))
+        }
+    })
+}
+
+/// The number of entries `message_read` or `message_wait` asks for:
+/// [`api::MAX_PAGE`] when it names none, refused when it names zero. A
+/// helper connection also refuses more than [`api::MAX_PAGE`].
+fn read_limit(limit: Option<usize>) -> Result<usize, api::Error> {
+    match limit.unwrap_or(api::MAX_PAGE) {
+        0 => Err(api::Error::argument("limit")),
+        limit => Ok(limit),
     }
 }
 
@@ -95,6 +109,9 @@ fn page_limit(limit: Option<usize>) -> Result<usize, api::Error> {
 pub struct Options {
     /// The state directory. Must hold keys.
     pub paths: Paths,
+    /// Directory for local daemon registrations. Defaults to the user's
+    /// registry when not embedding the daemon in an isolated environment.
+    pub local_registry: Option<std::path::PathBuf>,
     /// Relays to be reachable through.
     pub relays: Relays,
     /// Whether to use IP paths.
@@ -118,6 +135,8 @@ pub struct Options {
     /// name to each connected endpoint: `advertise_name` in `daemon.yaml`
     /// or `--advertise-name`.
     pub advertise_name: bool,
+    /// Ceiling in seconds for automatic retries of disconnected peers.
+    pub peer_retry_max_secs: u32,
     /// Treat this startup as a restore when invalidating compact capabilities.
     pub restored: bool,
     /// Follow the program file and restart when it is replaced. `None`
@@ -209,9 +228,15 @@ struct Core {
     profile: Profile,
     /// The profile name as last signed for tokens.
     token_name: Option<airc_proto::SignedName>,
+    // Private transactions can drain the node before the next notification pass.
+    owner_changes: inbox::OwnerChanges,
+    arrivals: inbox::Arrivals,
     journal: Journal,
     lifecycle_uploads: lifecycle::Uploads,
     join_observations: join::State,
+    introductions: introductions::State,
+    suggestion: Option<[PublicKey; 2]>,
+    web: web::State,
     compact: compact::State,
     contact_references: compact::ContactReferences,
     invitation_approvals: approval::Invitations,
@@ -237,13 +262,20 @@ struct Core {
 }
 
 impl Core {
-    /// Retries filesystem reclamation for tombstones after they are journaled.
-    fn reclaim_history(&mut self, paths: &Paths) -> bool {
+    fn take_stored(&mut self) -> (Vec<airc_node::Stored>, Vec<(ChannelId, airc_proto::MsgId)>) {
+        let (stored, ids) = self.node.take_stored_with_ids();
+        self.owner_changes.record(&stored);
+        (stored, ids)
+    }
+
+    /// Removes journaled join progress and retries file cleanup after deletion.
+    /// Journal errors stop the daemon. File errors leave reclamation pending.
+    fn reclaim_history(&mut self, paths: &Paths) -> Result<bool, state::Error> {
         if self
             .history_cleanup_retry
             .is_some_and(|when| Instant::now() < when)
         {
-            return false;
+            return Ok(false);
         }
         let deleted: BTreeSet<_> = self
             .node
@@ -257,12 +289,12 @@ impl Core {
             && !self.saved.has_raw_invitation_in(&closed)
             && !self.saved.closed_invitation_expired(at)
         {
-            return false;
+            return Ok(false);
         }
         let mut saved = self.saved.clone();
         saved.retire_invitations(&closed, at);
         if deleted.is_empty() {
-            return match self.replace_saved(paths, saved) {
+            return Ok(match self.replace_saved(paths, saved) {
                 Ok(()) => {
                     self.history_cleanup_retry = None;
                     true
@@ -272,9 +304,13 @@ impl Core {
                     self.history_cleanup_retry = Some(Instant::now() + Duration::from_secs(5));
                     false
                 }
-            };
+            });
         }
-        let files = crate::history_files::remove_deleted(&paths.history_archives(), &deleted);
+        self.join_observations
+            .reclaim_deleted(&deleted, &mut self.journal, paths)?;
+        let files = paths.discard_daemon_stages().and_then(|()| {
+            crate::history_files::remove_deleted(&paths.history_archives(), &deleted)
+        });
         saved.scope_legacy_activity_reads(&mut self.node);
         saved.forget_channels(&deleted);
         let saved = self.replace_saved(paths, saved);
@@ -284,11 +320,11 @@ impl Core {
         if let Err(error) = files.and(saved).and(helpers).and(signing).and(desktop) {
             tracing::warn!(%error, "deleted channel files are pending reclamation");
             self.history_cleanup_retry = Some(Instant::now() + Duration::from_secs(5));
-            false
+            Ok(false)
         } else {
             self.reclaimed_history.extend(deleted);
             self.history_cleanup_retry = None;
-            true
+            Ok(true)
         }
     }
 
@@ -358,6 +394,8 @@ struct Inner {
     main: PublicKey,
     /// Whether to send the name advertisement frame to connected endpoints.
     advertise_name: bool,
+    peer_retry_max_secs: u32,
+    sync_ready: mpsc::Sender<PeerId>,
     /// Counts changes of what clients read: stored entries and local state
     /// such as read cursors. Reported by `changes`.
     changed: watch::Sender<u64>,
@@ -365,8 +403,9 @@ struct Inner {
     address_watches: Mutex<waiting::Watches<PublicKey>>,
     inbox_watches: Mutex<waiting::Watches<PublicKey>>,
     inbox_revisions: std::hash::RandomState,
-    /// Datagrams on their way out. The daemon starts every send at once.
-    outbox: Mutex<Outbox<OutboundDatagram>>,
+    /// Datagrams on their way out, queued per peer (ADR 0086).
+    outbox: Mutex<PeerOutbox>,
+    inspection: Arc<inspection::Inspection>,
     stop: Notify,
     /// The requests in progress that do not wait for an entry, which a
     /// restart lets finish, and whether a restart stopped taking new ones.
@@ -447,15 +486,15 @@ fn node_error(error: airc_node::Error) -> api::Error {
         | E::NoLease
         | E::UnknownSubchannel
         | E::UnknownAttachment
-        | E::UnknownMessage => ("not_found", false),
+        | E::UnknownMessage => (api::code::NOT_FOUND, false),
         E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
         E::Proto(_) => ("invalid_argument", false),
         E::UnknownIdentity | E::Crypto(_) => ("internal", false),
-        E::NotEditable(_) => ("not_editable", false),
-        E::NotRetractable(_) => ("not_retractable", false),
+        E::NotEditable(_) => (api::code::NOT_EDITABLE, false),
+        E::NotRetractable(_) => (api::code::NOT_RETRACTABLE, false),
         E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
-        E::ArchivedChannel => ("archived_channel", false),
-        E::DeletedChannel => ("deleted_channel", false),
+        E::ArchivedChannel => (api::code::ARCHIVED_CHANNEL, false),
+        E::DeletedChannel => (api::code::DELETED_CHANNEL, false),
         // Clears once a peer shows the identity's latest entry, or after
         // `daemon release-signing`.
         E::SigningHeld => ("signing_held", true),
@@ -491,8 +530,8 @@ fn channel(text: &str) -> Result<ChannelId, api::Error> {
 }
 
 /// A participant kind as its API name, `human` or `agent`.
-fn kind_out(kind: Option<ParticipantKind>) -> Option<String> {
-    kind.map(|kind| api::name(&api::Kind::from(kind)))
+fn kind_out(kind: Option<ParticipantKind>) -> Option<api::AssertedKind> {
+    kind.map(api::AssertedKind::from)
 }
 
 fn contact(text: &str) -> Result<text::Contact, api::Error> {
@@ -506,8 +545,10 @@ fn result<T: serde::Serialize>(value: T) -> Result<Value, api::Error> {
 /// The result of a request, as a value or as the JSON text of one.
 pub(super) enum Answer {
     Value(Value),
-    /// JSON text with the bytes the value would serialize to.
-    Text(Vec<u8>),
+    /// JSON text with the bytes the value would serialize to, except that
+    /// long identities may be named by their index in the table that
+    /// follows, as [`api::Response::identities`] states.
+    Text(Vec<u8>, Option<Vec<String>>),
 }
 
 impl From<Value> for Answer {
@@ -521,8 +562,8 @@ impl From<Value> for Answer {
 /// this path: building the value and serializing it took about 9% of a
 /// page request each.
 fn encoded<T: serde::Serialize>(value: &T) -> Result<Answer, api::Error> {
-    sorted_json::to_vec(value)
-        .map(Answer::Text)
+    sorted_json::to_interned(value)
+        .map(|encoded| Answer::Text(encoded.text, encoded.identities))
         .map_err(api::Error::internal)
 }
 
@@ -661,18 +702,22 @@ impl Shared {
     fn flush(self: &Arc<Self>) -> bool {
         let outbox = {
             let mut core = self.core();
-            let stored = core.node.take_stored();
+            let (stored, ids) = core.take_stored();
             if core.journal_failed {
                 // Nothing leaves a node that cannot record what it wrote.
                 core.node.take_outbound();
                 return false;
             }
             let Core { node, journal, .. } = &mut *core;
-            if let Err(error) = driver::record(journal, node, &stored) {
+            if let Err(error) = driver::record_with_ids(journal, node, &stored, &ids) {
                 // An entry sent and not recorded would be written again
                 // at the same log position after a restart: a fork.
                 tracing::error!(%error, "the journal cannot be written; stopping");
                 self.fail_journal(&mut core);
+                return false;
+            }
+            self.recorded(&mut core, &stored, ids);
+            if self.sweep_web(&mut core).is_err() {
                 return false;
             }
             if self.reclaim_compact(&mut core).is_err() {
@@ -685,14 +730,7 @@ impl Shared {
             if !stored.is_empty() || !invalidated.is_empty() {
                 self.touch();
             }
-            self.invalidate_inboxes(
-                &core,
-                &stored,
-                &streams,
-                &invalidated,
-                &addresses,
-                sub_addresses,
-            );
+            self.invalidate_inboxes(&mut core, &streams, &invalidated, &addresses, sub_addresses);
             // Only what the journal now holds is recorded outside it.
             self.record_signing(&mut core);
             if !streams.is_empty() {
@@ -716,30 +754,71 @@ impl Shared {
             {
                 core.history_export = None;
             }
-            if core.reclaim_history(&self.paths) {
-                self.touch();
+            match core.reclaim_history(&self.paths) {
+                Ok(true) => self.touch(),
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::error!(%error, "join progress could not be reclaimed; stopping");
+                    self.fail_journal(&mut core);
+                    return false;
+                }
             }
             core.node.take_outbound()
         };
         self.outbox
             .lock()
             .expect("outbox")
-            .send(outbox, |outbound| {
-                let shared = Arc::clone(self);
-                async move {
-                    let datagram = &outbound.datagram;
-                    let _ = shared
-                        .transport
-                        .send_with_peer_proof_if(
-                            &datagram.to,
-                            &datagram.bytes,
-                            outbound.required_proof,
-                            Some(outbound.permit()),
-                        )
-                        .await;
-                }
-            });
+            .send(outbox, |outbound| self.sending(outbound));
         true
+    }
+
+    /// Starts the sends that waited for a peer's earlier sends to end.
+    fn pump_outbox(self: &Arc<Self>) {
+        self.outbox
+            .lock()
+            .expect("outbox")
+            .pump(|outbound| self.sending(outbound));
+    }
+
+    fn outbox_busy(&self) -> bool {
+        self.outbox.lock().expect("outbox").is_busy()
+    }
+
+    /// Tells the node which peers' responses have all left the outbox, so
+    /// it continues them. True if any had.
+    fn continue_responses(&self) -> bool {
+        let drained = self.outbox.lock().expect("outbox").take_drained();
+        if drained.is_empty() {
+            return false;
+        }
+        let mut core = self.core();
+        let at = now();
+        for peer in &drained {
+            core.node.responses_sent(peer, at);
+        }
+        true
+    }
+
+    /// The send of one queued datagram, recorded for activity inspection.
+    fn sending(
+        self: &Arc<Self>,
+        outbound: OutboundDatagram,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let attempt = self
+            .inspection
+            .sending(&outbound.datagram.to, &outbound.datagram.bytes);
+        let shared = Arc::clone(self);
+        async move {
+            let sent = shared
+                .transport
+                .send_datagram(
+                    &outbound.datagram,
+                    outbound.required_proof,
+                    outbound.permit(),
+                )
+                .await;
+            attempt.finish(sent.is_ok() && outbound.permit().is_valid());
+        }
     }
 
     fn fail_journal(&self, core: &mut Core) {
@@ -786,7 +865,7 @@ impl Shared {
             && self.find_task(&mut core, id, task)?.is_none()
         {
             return Err(api::Error::new(
-                "not_found",
+                api::code::NOT_FOUND,
                 "no task with that token in the channel",
             ));
         }
@@ -817,6 +896,15 @@ pub enum Ended {
 /// waits as `stop` does. With [`Options::advertise_name`] it sends the
 /// name advertisement frame of ADR 0036 to each connected endpoint.
 pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error> {
+    run_with_browser(options, None, ready).await
+}
+
+/// Runs with an optional loopback WebSocket port and exact HTTPS origin.
+pub async fn run_with_browser(
+    options: Options,
+    browser: Option<(u16, String)>,
+    ready: impl FnOnce(),
+) -> Result<Ended, Error> {
     let program = options.program_check;
     let advertise_name = options.advertise_name;
     let paths = options.paths;
@@ -874,6 +962,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     core.advertise_name(&me, advertise_name);
     let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
     let (accepted, mut restart_needed) = watch::channel(None);
+    let sync_capacity = airc_net::Limits::default().max_connections;
+    let (sync_ready, mut admitted) = mpsc::channel(sync_capacity);
     let shared = Arc::new(Shared {
         me: me.clone(),
         inner: Arc::new(Inner {
@@ -887,12 +977,15 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
             passphrase,
             main: me,
             advertise_name,
+            peer_retry_max_secs: options.peer_retry_max_secs,
+            sync_ready,
             changed: watch::Sender::new(1),
             stream_watches: Mutex::new(waiting::Watches::default()),
             address_watches: Mutex::new(waiting::Watches::default()),
             inbox_watches: Mutex::new(waiting::Watches::default()),
             inbox_revisions: std::hash::RandomState::new(),
-            outbox: Mutex::new(Outbox::new(usize::MAX)),
+            outbox: Mutex::new(PeerOutbox::new(usize::MAX, driver::BYTES_PER_PEER)),
+            inspection: Arc::new(inspection::Inspection::new()),
             stop: Notify::new(),
             requests: watch::Sender::new(Requests::default()),
             restart_needed: restart_needed.clone(),
@@ -912,13 +1005,21 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
             accepted,
         ))
     });
-    let _registration = crate::discovery::register(&shared.paths, &text::identity(&shared.me))
-        .inspect_err(|error| tracing::debug!(%error, "local daemon registration unavailable"))
-        .ok();
+    let identity = text::identity(&shared.me);
+    let _registration = match options.local_registry {
+        Some(dir) => crate::discovery::register_in(&dir, &shared.paths, &identity),
+        None => crate::discovery::register(&shared.paths, &identity),
+    }
+    .inspect_err(|error| tracing::debug!(%error, "local daemon registration unavailable"))
+    .ok();
+    let browser = web::start(browser, &shared).await.map_err(Error::Socket)?;
     ready();
 
-    let mut timer = tokio::time::interval(TICK);
-    let mut ticks = 0u32;
+    let mut connected = Vec::new();
+    let mut schedule = background::Schedule::new();
+    let mut changes = shared.changed.subscribe();
+    let timer = tokio::time::sleep_until(schedule.deadline());
+    tokio::pin!(timer);
     let shutdown = crate::shutdown_signal().map_err(Error::Socket)?;
     // Local connections are accepted apart from the loop, so that a busy
     // loop delays no connection, and within the budget of ADR 0003.
@@ -933,9 +1034,16 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     let mut draining: Option<(tokio::time::Instant, api::RestartNeeded)> = None;
     let mut ended = Ended::Stopped;
     tokio::pin!(shutdown);
+    let completions = shared.outbox.lock().expect("outbox").completions();
     loop {
         let mut sweep_helpers = false;
         tokio::select! {
+            () = completions.notified(), if shared.outbox_busy() => {
+                shared.pump_outbox();
+                if !shared.continue_responses() {
+                    continue;
+                }
+            }
             datagram = shared.transport.recv_with_peer_key() => match datagram {
                 Some((datagram, peer_key)) => {
                     shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
@@ -943,14 +1051,24 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
                 }
                 None => break,
             },
+            _ = admitted.recv_many(&mut connected, sync_capacity) => {
+                shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
+                shared.sync_admitted(&mut connected);
+            }
             Some(exchange) = compact_requests.recv() => {
                 shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
                 shared.receive_compact(exchange);
             },
-            _ = timer.tick() => {
-                ticks += 1;
-                sweep_helpers = shared.tick(ticks);
-                if ticks.is_multiple_of(4) {
+            _ = changes.changed(), if schedule.quiet() => {
+                schedule.wake(tokio::time::Instant::now());
+                timer.as_mut().reset(schedule.deadline());
+                continue;
+            }
+            _ = &mut timer => {
+                let changed = changes.borrow_and_update().has_changed();
+                sweep_helpers = shared.tick(&mut schedule, changed);
+                timer.as_mut().reset(schedule.deadline());
+                if sweep_helpers {
                     shared.retry_compact();
                 }
             }
@@ -996,6 +1114,10 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         if shared.flush() && sweep_helpers {
             shared.forget_removed_subs(&mut shared.core(), |_| true);
         }
+    }
+    if let Some(task) = browser {
+        task.abort();
+        let _ = task.await;
     }
     if let Some(follower) = follower {
         follower.abort();

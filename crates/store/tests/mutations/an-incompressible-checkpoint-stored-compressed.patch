@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -931,7 +931,7 @@
+         compressor
+             .compress_to_buffer(bytes, &mut self.compressed)
+             .map_err(io_at(&self.path))?;
+-        if self.compressed.len() <= bytes.len() - bytes.len() / 8 {
++        if !self.compressed.is_empty() {
+             return Ok(true);
+         }
+         self.compressor = None;

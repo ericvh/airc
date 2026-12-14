@@ -140,7 +140,7 @@ fn a_restart_writes_no_new_key_requests() {
     let mut wraps = vec![
         Wrap::seal(
             slot,
-            &alice,
+            Recipient::Key(alice.clone()),
             &kem("alice").1,
             &bundle,
             &registry,
@@ -149,7 +149,7 @@ fn a_restart_writes_no_new_key_requests() {
         .unwrap(),
         Wrap::seal(
             slot,
-            &bob,
+            Recipient::Key(bob.clone()),
             &kem("someone else").1,
             &bundle,
             &registry,
@@ -166,7 +166,7 @@ fn a_restart_writes_no_new_key_requests() {
             slot.seq,
             Some(head.id.clone()),
             Body::Acl(AclOp::Grant(Grant {
-                subject: bob.clone(),
+                subject: bob,
                 chain: Vec::new(),
                 role: Role::Writer,
                 history: HistoryAccess::Full,

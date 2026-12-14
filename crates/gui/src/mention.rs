@@ -15,10 +15,15 @@ fn stands_as_word(text: &str, range: Range<usize>) -> bool {
 }
 
 /// Identities whose display name the text addresses as `@Name`.
-pub(crate) fn mentioned(text: &str, people: &People) -> Vec<String> {
+pub(crate) fn mentioned(text: &str, people: &People, channel: &str) -> Vec<String> {
+    let direct = airc_api::text::parse_channel(channel).is_some_and(|id| id.is_direct());
     let mut found = Vec::new();
     for (at, _) in text.match_indices('@') {
-        if let Some((identity, _)) = addressed(text, at, people)
+        if let Some((identity, name)) = addressed(text, at, people)
+            && (!direct
+                || !people
+                    .iter()
+                    .any(|(other, label)| label == name && other != identity))
             && !found.contains(identity)
         {
             found.push(identity.clone());
@@ -74,13 +79,13 @@ mod tests {
     fn a_message_addresses_the_members_named_after_an_at_sign() {
         let people = people();
         assert_eq!(
-            mentioned("Hey @Bo, ask @Ann Lee. @Bo again", &people),
+            mentioned("Hey @Bo, ask @Ann Lee. @Bo again", &people, "group"),
             ["id:c", "id:b"]
         );
-        assert_eq!(mentioned("@Ann: yes", &people), ["id:a"]);
+        assert_eq!(mentioned("@Ann: yes", &people, "group"), ["id:a"]);
         // An address inside a word, a longer word, and an unknown name
         // address nobody.
-        assert!(mentioned("mail a@Bo, @Bob, @Cy, @ Bo", &people).is_empty());
+        assert!(mentioned("mail a@Bo, @Bob, @Cy, @ Bo", &people, "group").is_empty());
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use airc_api::api::{
-    Channel, ChannelKind, MailboxRegistration, MailboxRegistrations, Request, Role, Status,
+    Channel, ChannelKind, MailboxRegistration, MailboxRegistrations, Request, Role, Status, op,
 };
 use airc_api::client::{self, Client};
 use airc_api::connection::Target;
@@ -170,11 +170,11 @@ fn setup(
     let ready = start(&status.addr)?;
     let mut report = Report::default();
     for channel in channels {
-        let request = Request::MailboxRegister {
+        let request = Request::MailboxRegister(op::MailboxRegister {
             channel: channel.channel.clone(),
             addr: ready.addr.clone(),
             key: Some(ready.peer_auth_key.clone()),
-        };
+        });
         match client.call(&request) {
             Ok(_) => report.registered += 1,
             Err(error) => report.failures.push((channel, error.to_string())),

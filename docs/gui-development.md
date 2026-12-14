@@ -6,7 +6,7 @@
 |---|---|
 | Check the appearance of a change | [Visual studies](#visual-studies), [window inspectors](#window-inspectors), [accent colour](#accent-colour), [glyphs](#glyphs) |
 | Trace a repaint or layout change | [Rendering](#rendering), [frame diagnostics](#frame-diagnostics), [daemon watches](#daemon-watches) |
-| Compare performance | [Timeline](#timeline-profile), [Metal pacing](#metal-pacing), [author changes](#native-scroll-profile-with-author-changes), [image previews](#image-preview-profile) |
+| Compare performance | [Pointer movement](#pointer-movement), [Settings panes](#settings-panes), [Channel settings panes](#channel-settings-panes), [timeline](#timeline-profile), [Metal pacing](#metal-pacing), [author changes](#native-scroll-profile-with-author-changes), [image previews](#image-preview-profile) |
 | Build the app and disk image | [macOS packaging](#macos-application-and-disk-image), [release procedure](release.md) |
 
 ## Visual studies
@@ -201,6 +201,16 @@ is that sheet at half size, reduced to 256 colours.
 AIRC_SETTINGS="$PWD/docs/images/settings.png" cargo test -p airc-gui --lib settings_inspector -- --ignored --nocapture
 ```
 
+Set `AIRC_SETTINGS_ACTIVITY` to `messages`, `journal`, `queue` or
+`exchange` to render the corresponding [activity view](gui-connections.md#inspect-activity)
+on its own. Use `busy` to check the compact grid with 10,000 messages
+or `paused` to see the same grid with playback paused.
+Choose a separate output file for these single-window captures.
+
+```sh
+AIRC_SETTINGS_ACTIVITY=busy AIRC_SETTINGS=/tmp/airc-busy.png cargo test -p airc-gui --lib settings_inspector -- --ignored --nocapture
+```
+
 ## Accent colour
 
 [Appearance](gui.md#accent-colour) sets `preferences.accent` in `gui.yaml`.
@@ -365,14 +375,18 @@ for entries whose content or grouping changed, and for entries that disappeared.
 A saved mark, activity footer, or forwarded preview refreshes only the
 affected part of its row. Card name changes refresh the headers, mention
 formatting, membership lines, and activity labels that use the changed name.
-An author's first card in a channel (`first_card`) has the row **Joined the
-channel**, and a card that changes the display name (`renamed_from`) a row
-that names both. A card that keeps the name has no row.
+The first readable card in a channel (`first_card`) shows **Set display
+name to …**. Participants can publish their first card long after joining.
+A rename (`renamed_from`) shows both names. A card that keeps the name has no row.
 When syntax highlighting is ready, the affected body layout is rebuilt.
 The existing image textures and preview measurements remain available as rows
 move through the viewport.
 Egui's eased scroll animation drives jumps and its smoothed scroll input
-drives wheel scrolling.
+drives wheel scrolling. Trackpad overscroll and momentum retain their
+bounce. When the timeline sets an explicit offset to open a page, follow
+the end or correct a row's position, it suppresses bounce for that frame.
+Otherwise egui can spring back towards the previous page's bounds and
+keep requesting frames after the new page is in place.
 
 A view at the end of a stream stays at the end when entries arrive. Before it
 draws a new page, the client measures the rows the end shows and places the
@@ -433,6 +447,10 @@ polling.
 
 - Without a change, workers refresh the workspace every 15 seconds and
   other views every 30 seconds to pick up time-dependent changes.
+- The workspace ignores the local API connection count and the number
+  of times each version or suite warning has been observed. Repeating a
+  warning leaves the timeline alone. A change to the warning or affected
+  peers still refreshes the window. The daemon reports the full counts.
 - When the window is minimized or occluded, only unread Activity stays
   active for [notifications](gui.md#notifications). Other watches resume
   and refresh when the window becomes visible.
@@ -442,6 +460,164 @@ polling.
 The measurements below describe the builds and workloads listed in each
 section. The timeline benchmark measures CPU work. The native probes
 measure application frame intervals. Neither measures GPU presentation.
+
+### Pointer movement
+
+Moving the pointer redraws the workspace. In a seven-second macOS sample
+of the original build, 1,806 of 3,855 main-thread samples included shape
+tessellation, 122 included tooltip code and 29 included hit testing.
+These are inclusive stack counts. The [control mesh cache](../crates/gui/src/icons/mesh.rs)
+reuses triangles across consecutive frames while the glyph, position,
+size, colours, display scale and edge feathering match. egui evicts an
+unused entry after a frame. Inline marks that scroll with text still draw
+their paths directly.
+
+Control and sidebar tooltips skip setup away from the pointer. Open
+tooltips still receive updates and buttons keep their accessible labels.
+The message toolbar first checks the bounds of the row and its strip,
+then checks which row owns the overlap.
+
+| Pointer path | Median frame before / after | p95 before / after | Instructions per frame before / after |
+|---|---:|---:|---:|
+| Timeline | 194 / 149 µs | 246 / 194 µs | 2.68 / 1.96 million |
+| Navigation rail | 182 / 143 µs | 227 / 182 µs | 2.51 / 1.90 million |
+| Channel list | 182 / 144 µs | 219 / 189 µs | 2.51 / 1.91 million |
+| Composer | 180 / 142 µs | 217 / 176 µs | 2.50 / 1.89 million |
+
+The release comparison used an Apple M1 Pro, macOS 27.2.1, Rust 1.100.1,
+default features and a headless egui window of 1,352 × 848 points at 2×.
+A temporary probe ran the GUI at `cae858ae` and with these changes,
+in before / after / after / before order. Both read a 46-entry conversation
+through a read-only relay to the running local daemon. Each process ran
+five sweeps per path, feeding pointer positions at a simulated 120 Hz.
+The table gives medians across ten sweeps per build. Frame times cover
+the UI pass and CPU tessellation for the last 400 of 500 frames per sweep.
+The process instruction counter covers all 500. Timeline sweep medians
+ranged from 192–209 µs before and 147–154 µs after. The probe excludes
+native event delivery, GPU rendering and presentation.
+
+### Settings panes
+
+Settings and channel navigation reuse the [control mesh cache](../crates/gui/src/icons/mesh.rs).
+Identity reuses the result of the compact contact check while the full
+token stays the same. A change to the signed name triggers a new check.
+The Keyboard shortcuts pane reserves the measured space of offscreen
+menu groups. It lays them out again when they return, when the layout
+changes or when building the accessibility tree.
+
+Measure the first visit separately from pointer movement. Opening
+**Other daemons** starts local registry discovery in the background.
+Other panes can open without a registry scan. A scan reuses one bounded
+read buffer and still checks each candidate against the live daemon.
+
+On an Apple M1 Pro with macOS 27.2.1 and Rust 1.100.1, a temporary
+release probe compared the same source snapshot (base `b156befe` plus
+the concurrent peer and inspector changes) with and without the Settings
+optimisations. Both used the running daemon through a read-only relay.
+It returned ten channels, six peer rows and four timeline entries.
+There were no ignored chats or mailbox registrations.
+
+| Pane | Million retired instructions per frame | Thousand cycles per frame | Instructions per cycle |
+|---|---:|---:|---:|
+| Profile | 2.18 → 1.85 | 612 → 555 | 3.57 → 3.33 |
+| Status | 2.28 → 1.94 | 617 → 534 | 3.70 → 3.64 |
+| Identity | 2.57 → 1.79 | 720 → 500 | 3.58 → 3.58 |
+| Ignored chat | 2.01 → 1.68 | 573 → 471 | 3.51 → 3.58 |
+| Appearance | 2.19 → 1.87 | 587 → 546 | 3.74 → 3.43 |
+| Messages | 2.19 → 1.86 | 610 → 504 | 3.59 → 3.70 |
+| Notifications | 2.03 → 1.71 | 552 → 470 | 3.69 → 3.62 |
+| Privacy | 2.24 → 1.92 | 595 → 534 | 3.77 → 3.58 |
+| Keyboard shortcuts | 3.96 → 3.06 | 1,039 → 822 | 3.81 → 3.72 |
+| Daemon | 2.63 → 2.30 | 705 → 630 | 3.73 → 3.66 |
+| Peers | 2.62 → 2.30 | 707 → 634 | 3.71 → 3.62 |
+| Mailboxes | 2.03 → 1.71 | 532 → 473 | 3.83 → 3.61 |
+| Network | 2.46 → 2.14 | 648 → 584 | 3.80 → 3.66 |
+| Other daemons | 2.24 → 1.97 | 573 → 552 | 3.87 → 3.58 |
+
+The probe used the same headless window and process order as the
+[pointer measurement](#pointer-movement). After 30 warmup frames it
+moved the pointer across navigation and content. Each column gives the
+median of ten sweeps per build. Each sweep measured the GUI process's
+hardware counters (`ri_instructions` and `ri_cycles` from
+`proc_pid_rusage`) across 300 frames, including CPU tessellation.
+Summing pane medians gives 16.5% fewer instructions and 13.9% fewer
+cycles for equal use of the panes. Cycle savings varied between 11%
+and 19% across the two pairs of processes.
+
+With about 22,000 local registry records, opening Profile through
+background work settling fell from 9.55 billion to 99 million retired
+instructions. The first visit to Other daemons rose from 90 million
+to 9.33 billion. These totals include warmup and discovery on a worker
+thread. They measure CPU work across two visits per build, independent
+of how soon the window accepts input.
+
+In a separate measurement with 47 timeline entries, removing 22,451
+orphaned test registrations reduced the first Other daemons visit from
+9.57 billion to 98 million instructions and from 3.88 billion to 56
+million cycles. The same GUI executable ran twice on either side of the
+cleanup. With [automatic collection](daemon.md#local-daemon-discovery)
+enabled, the first scan collected 232 further orphans and cost 261 million
+instructions and 123 million cycles. The next two visits in fresh
+processes averaged 105 million instructions and 73 million cycles.
+
+### Channel settings panes
+
+The [channel window](../crates/gui/src/channel_window.rs) keeps the
+workspace live. Once the window is opaque it skips tessellation of
+background text entirely inside its rounded border. When either settings
+window is open, hidden message actions skip hit testing. The targets return
+on the first frame after closing. Focused actions, open menus and the
+accessibility tree keep their controls.
+
+The palette retains the fill used by controls and navigation icons.
+**Following** checks the list of sub-channels when shown. **Invitations** checks
+compact invitation support once per window. **Grant access** verifies
+the signed name when the contact changes and looks up the current local
+name on each frame. Saving clears the check along with the field.
+
+A temporary release probe compared `3fff90c0` with these changes on an
+Apple M1 Pro running macOS 27.2.1 and Rust 1.100.1. A read-only relay to
+the local daemon at `3fff90c0` supplied ten channels. The selected group
+had six members, three sub-channels, 57 timeline entries and a
+configured forge. The local admin could open all eleven panes. There was no
+published guide and the daemon held no renewable helpers. A separate
+Grant access pass used the daemon's signed contact without submitting it.
+
+The probe moved the pointer across navigation and content in a headless
+1,352 × 848 point window at 2× after 30 warmup frames per pane. Each sweep
+covered 300 frames including CPU tessellation. The parent read the GUI
+process's PMU counters (`ri_instructions` and `ri_cycles` from
+`proc_pid_rusage`) at both ends of each sweep. Four pairs of processes
+ran six sweeps per build per pane, reversing order between sweeps and
+between pairs. Each column gives the median of 24 sweeps per build.
+The counts exclude the daemon, native event delivery, GPU and presentation.
+
+| Pane | Million retired instructions per frame | Thousand cycles per frame | Instructions per cycle |
+|---|---:|---:|---:|
+| Notifications | 2.577 → 2.388 | 736 → 673 | 3.50 → 3.55 |
+| Following | 2.851 → 2.661 | 789 → 733 | 3.62 → 3.62 |
+| Keys | 2.574 → 2.381 | 721 → 656 | 3.56 → 3.63 |
+| Invitations | 2.831 → 2.633 | 789 → 731 | 3.59 → 3.61 |
+| Grant access | 2.721 → 2.531 | 764 → 705 | 3.56 → 3.59 |
+| Helpers | 2.751 → 2.560 | 791 → 720 | 3.48 → 3.56 |
+| Guide | 2.586 → 2.397 | 782 → 687 | 3.31 → 3.49 |
+| Policy | 2.642 → 2.455 | 771 → 682 | 3.44 → 3.61 |
+| Sub-channels | 2.745 → 2.555 | 800 → 724 | 3.44 → 3.53 |
+| Forge | 2.708 → 2.523 | 787 → 708 | 3.45 → 3.57 |
+| Archive & delete | 2.653 → 2.467 | 727 → 660 | 3.65 → 3.74 |
+| Grant access with signed contact | 3.672 → 2.584 | 1072 → 685 | 3.43 → 3.77 |
+
+Across the 264 matched pairs of sweeps for the eleven default panes,
+the median reduction was 7.0% in instructions and 8.0% in cycles.
+Instructions fell in every pair and cycles fell in 226 pairs. Summing
+the per-pane medians in the table gives reductions of 7.0% and 9.2%
+respectively. With a signed contact, the median paired reductions were
+29.6% and 36.4%.
+
+Most of the savings on the default panes came from the workspace behind
+the dialog. Drawing the dialog alone over twelve sweeps per build cut
+the sum of the default panes' median instruction counts by 1.4%.
+With a signed contact the dialog alone used 55.7% fewer instructions.
 
 ### Timeline profile
 
@@ -649,3 +825,7 @@ a collision between `AiRC` and `airc` on case-insensitive volumes.
   Dock use `airc-512.png`. Run `python3 scripts/render-icon.py` on macOS
   to regenerate both. Cargo renders each size with the [folded Ai painter](#folded-ai)
   and the default Lavender palette. `iconutil` packages the ten images.
+- macOS supplies the notification icon from the app bundle. If a banner
+  still shows an older icon, check which copies of `AiRC.app` Launch
+  Services has registered for `com.github.hugoferreira.airc`. Local
+  development builds share that identifier with the packaged app.

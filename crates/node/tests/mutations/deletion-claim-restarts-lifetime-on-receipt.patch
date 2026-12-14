@@ -1,0 +1,8 @@
+--- a/crates/node/src/node/lifecycle_exchange.rs
++++ b/crates/node/src/node/lifecycle_exchange.rs
+@@ -274,4 +274,5 @@
+             &mut self.lifecycle_transfers.deletions
+         };
++        let expires = if ARCHIVE { expires } else { now_ms.saturating_add(PULL_TIMEOUT_MS) };
+         let key = (peer.clone(), claim.proof.channel);
+         if reports

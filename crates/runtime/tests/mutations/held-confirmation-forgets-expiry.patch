@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/introduction.rs
++++ b/crates/node/src/node/introduction.rs
+@@ -351,7 +351,7 @@
+         now_ms: u64,
+     ) -> crate::Result<PreparedIntroduction<'_>> {
+         let held = self.signing_hold().is_some();
+-        if held && previous.is_none() {
++        if held && (previous.is_none() || matches!(action, Action::Confirm { .. })) {
+             return Err(Error::SigningHeld);
+         }
+         let local = self.locals.get(actor).ok_or(Error::UnknownIdentity)?;

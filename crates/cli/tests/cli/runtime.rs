@@ -1,7 +1,68 @@
 use std::fs;
 
+use super::journal;
 use crate::common::{Party, command_output, daemon_tempdir, pair, text};
 use serde_json::json;
+
+#[test]
+fn daemon_activity_links_commits_to_loopback_receipts_without_copying_chat() {
+    let mut local = Party::new("trace-empty");
+    local.start();
+    let activity = ["daemon", "activity"];
+    assert_eq!(local.json(&activity)["events"], json!([]));
+    assert_eq!(
+        local.plain(&activity, None),
+        ("No recent activity.\n".into(), String::new(), 0)
+    );
+    let (alice, bob, channel) = pair(("trace-a", "trace-b"));
+    let sent = bob.json(&[
+        "message",
+        "send",
+        &channel,
+        "only the reader should see this",
+    ]);
+    let page = alice.until(&activity, |page| {
+        page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["event"]["message"] == sent["id"])
+    });
+    assert!(!page.to_string().contains("only the reader"));
+    let events = page["events"].as_array().unwrap();
+    let entry = events
+        .iter()
+        .find(|e| e["event"]["message"] == sent["id"])
+        .unwrap();
+    assert_eq!(entry["event"]["kind"], "chat");
+    let received = entry["event"]["received"].as_u64().unwrap();
+    let packet = events.iter().find(|e| e["sequence"] == received).unwrap();
+    assert_eq!(packet["event"]["type"], "received");
+    assert_eq!(packet["event"]["frame"], "envelopes");
+    let after = entry["sequence"].as_u64().unwrap();
+    let tail = alice.json(&["daemon", "activity", "--after", &after.to_string()]);
+    assert_eq!(tail["run"], page["run"]);
+    assert!(
+        tail["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["sequence"].as_u64().unwrap() > after)
+    );
+    let (out, err, code) = alice.plain(&["--plain", "daemon", "activity"], None);
+    assert_eq!((err, code), (String::new(), 0));
+    assert!(out.contains(&format!(
+        "recorded envelope {}",
+        sent["id"].as_str().unwrap()
+    )));
+    assert!(
+        bob.json(&activity)["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["event"]["success"] == true)
+    );
+}
 
 #[test]
 fn the_change_counter_moves_with_entries_and_read_cursors() {
@@ -83,12 +144,53 @@ fn a_stream_wait_wakes_when_the_stream_is_marked_unread() {
 }
 
 #[test]
+fn daemon_check_flags_unattributed_temporary_files_without_reading_or_copying_them() {
+    let party = Party::new("check-temporary");
+    let names = [".tmpA2bc00", ".tmpz9ZY12"];
+    for name in names.into_iter().rev().chain([
+        ".tmpab123",
+        ".tmpab12345",
+        ".tmpab_123",
+        ".airc-daemon-abc123",
+    ]) {
+        fs::write(party.dir.join(name), b"private data").unwrap();
+    }
+    fs::create_dir(party.dir.join(".tmpdir123")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(party.dir.join(names[0]), party.dir.join(".tmplnk123")).unwrap();
+
+    assert_eq!(
+        party.json(&["daemon", "check"]),
+        json!({"journal_version": null, "reads_version": airc_store::VERSION, "upgrade": false, "backup": null,
+            "temporary_files": {"state": names}})
+    );
+    assert_eq!(
+        party.plain(&["daemon", "check"], None),
+        (
+            "Local file formats checked\nJournal: none yet\nTemporary files in the state directory: .tmpA2bc00, .tmpz9ZY12\nThese files may still be in use. Stop writers and verify ownership before cleanup.\n".to_owned(),
+            String::new(),
+            0
+        )
+    );
+    assert_eq!(
+        party.plain(&["--plain", "daemon", "check"], None),
+        ("ok\n".to_owned(), String::new(), 0)
+    );
+    let copy = tempfile::tempdir().unwrap();
+    party.json(&["daemon", "backup", "--to", copy.path().to_str().unwrap()]);
+    for name in names {
+        assert_eq!(fs::read(party.dir.join(name)).unwrap(), b"private data");
+        assert!(!copy.path().join(name).exists());
+    }
+}
+
+#[test]
 fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     let mut party = Party::new("check");
     // Before a first start there is no journal.
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 34, "upgrade": false, "backup": null})
+        json!({"journal_version": null, "reads_version": airc_store::VERSION, "upgrade": false, "backup": null})
     );
     assert_eq!(
         party.plain(&["daemon", "check"], None),
@@ -102,7 +204,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // While a daemon serves the directory, and after it stopped.
     party.start();
     let current = json!({
-        "journal_version": 34, "reads_version": 34, "upgrade": false, "backup": null
+        "journal_version": airc_store::VERSION, "reads_version": airc_store::VERSION, "upgrade": false, "backup": null
     });
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
@@ -113,7 +215,10 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
         party.plain(&["daemon", "check"], None).0,
-        "Local file formats checked\nJournal: format version 34\n"
+        format!(
+            "Local file formats checked\nJournal: format version {}\n",
+            airc_store::VERSION
+        )
     );
     let files = |party: &Party| {
         let mut names: Vec<_> = std::fs::read_dir(&party.dir)
@@ -362,7 +467,7 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
     let to_text = to.to_str().unwrap().to_owned();
     let made = carol.json(&["daemon", "backup", "--to", &to_text]);
     assert_eq!(made["dir"], to_text.as_str());
-    assert_eq!(made["journal_version"], 34);
+    assert_eq!(made["journal_version"], airc_store::VERSION);
     let files: Vec<String> = made["files"]
         .as_array()
         .unwrap()
@@ -402,9 +507,10 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
         carol.plain(&["daemon", "backup", "--to", &second], None),
         (
             format!(
-                "Backed up {} to {second}\nFiles:   {}\nJournal: format version 34\n",
+                "Backed up {} to {second}\nFiles:   {}\nJournal: format version {}\n",
                 carol.dir.display(),
-                files.len()
+                files.len(),
+                airc_store::VERSION
             ),
             String::new(),
             0
@@ -446,4 +552,261 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
         (&last.into(), &remind_ms.into())
     );
     assert_eq!(restored.chats(&channel), ["Kept in the archive"]);
+}
+
+struct Deletion {
+    owner: Party,
+    group: String,
+    live: String,
+    message: String,
+    proof: std::path::PathBuf,
+}
+
+fn prepared_deletion() -> Deletion {
+    let mut owner = Party::new("delete");
+    owner.start();
+    let group = text(&owner.json(&["channel", "create", "Retiring"]), "channel");
+    let live = text(&owner.json(&["channel", "create", "Keeping"]), "channel");
+    let save = |channel: &str, body: &str| {
+        let id = text(&owner.json(&["message", "send", channel, body]), "id");
+        owner.json(&["message", "save", channel, &id]);
+        id
+    };
+    let message = save(&group, "Before deletion");
+    save(&live, "Unrelated");
+    let proof = crate::common::approve_deletion(&mut owner, &group);
+    let desktop = json!({
+        "version": airc_state::settings::desktop::VERSION,
+        "countdowns": [
+            {"at_ms": 60000, "channel": group, "text": "Retiring countdown"},
+            {"at_ms": 60001, "channel": live, "text": "Keeping countdown"}
+        ]
+    });
+    fs::write(owner.dir.join("gui.yaml"), desktop.to_string()).unwrap();
+    Deletion {
+        owner,
+        group,
+        live,
+        message,
+        proof,
+    }
+}
+
+#[test]
+fn backup_racing_deletion_cannot_copy_a_partly_purged_group() {
+    use crate::common::{submit_deletion, succeeded};
+    use std::sync::Barrier;
+
+    let Deletion {
+        mut owner,
+        group,
+        live,
+        proof,
+        ..
+    } = prepared_deletion();
+    owner.start();
+    let lock = airc_state::upgrade::lock(&owner.dir.join("gui.yaml.lock")).unwrap();
+
+    // A desktop writer alone permits backup. After deletion the same
+    // writer holds purge pending until both commands have returned.
+    let before = Party::uninitialized("backup-before");
+    owner.json(&["daemon", "backup", "--to", before.dir.to_str().unwrap()]);
+    assert_snapshot(&before, &group, &live, false);
+
+    let mut racing = Party::uninitialized("backup-racing");
+    let backup = ["daemon", "backup", "--to", racing.dir.to_str().unwrap()];
+    let start = Barrier::new(2);
+    let (answer, digest) = std::thread::scope(|scope| {
+        let copy = scope.spawn(|| {
+            start.wait();
+            owner.raw(&backup)
+        });
+        start.wait();
+        let digest = submit_deletion(&owner, &group, &proof);
+        (copy.join().unwrap(), digest)
+    });
+    let lifecycle = ["channel", "lifecycle", &group];
+    assert_eq!(owner.json(&lifecycle)["purge"], "pending");
+    let mut restored = Party::uninitialized("backup-retry");
+    let retry = ["daemon", "backup", "--to", restored.dir.to_str().unwrap()];
+    assert_purge_refusal(owner.raw(&retry), &restored);
+    owner.stop();
+    assert_purge_refusal(owner.raw(&retry), &restored);
+
+    if answer.1 == 0 {
+        assert_eq!(
+            succeeded(answer, backup)["dir"],
+            racing.dir.to_str().unwrap()
+        );
+        assert_snapshot(&racing, &group, &live, false);
+        racing.start();
+        assert_eq!(racing.json(&lifecycle)["state"], "open");
+        assert_eq!(racing.chats(&group), ["Before deletion"]);
+        assert_eq!(racing.chats(&live), ["Unrelated"]);
+        racing.stop();
+    } else {
+        assert_purge_refusal(answer, &racing);
+    }
+
+    drop(lock);
+    owner.start();
+    owner.until(&lifecycle, |s| s["purge"] == "complete");
+    owner.json(&retry);
+    owner.stop();
+    assert_snapshot(&restored, &group, &live, true);
+    restored.start();
+    let status = restored.json(&lifecycle);
+    assert_eq!(status["state"], "deleted");
+    assert_eq!(status["proof"], digest);
+    assert_eq!(status["purge"], "complete");
+    assert_eq!(
+        restored.error(&["message", "read", &group]),
+        ("deleted_channel".into(), 1)
+    );
+    assert_eq!(restored.chats(&live), ["Unrelated"]);
+}
+
+fn assert_purge_refusal((value, exit): (serde_json::Value, i32), destination: &Party) {
+    assert_eq!(exit, 1, "{value}");
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["error"]["code"], "history_purge_pending");
+    assert_eq!(value["error"]["retryable"], true);
+    assert!(!destination.dir.try_exists().unwrap());
+}
+
+// Check the journal, saved messages and desktop settings before startup
+// can repair an inconsistent copy.
+fn assert_snapshot(copy: &Party, group: &str, live: &str, deleted: bool) {
+    let paths = airc_state::Paths::at(&copy.dir);
+    let (tombstones, pending) = airc_daemon::state::Journal::inspect_history_purge(&paths).unwrap();
+    assert!(!pending);
+    assert_eq!(
+        tombstones.contains(&airc_api::text::parse_channel(group).unwrap()),
+        deleted
+    );
+    assert_managed_files(&paths, group, live, deleted);
+}
+
+fn assert_managed_files(paths: &airc_state::Paths, group: &str, live: &str, deleted: bool) {
+    let saved = airc_daemon::state::Saved::load(paths).unwrap();
+    assert_eq!(saved.later.len(), 1);
+    let messages = saved.later.values().next().unwrap();
+    assert_eq!(
+        messages.get(group).map(|items| items.len()),
+        (!deleted).then_some(1)
+    );
+    assert_eq!(messages[live].len(), 1);
+    let desktop = fs::read_to_string(paths.gui_settings()).unwrap();
+    assert_eq!(desktop.contains("Retiring countdown"), !deleted);
+    assert!(desktop.contains("Keeping countdown"));
+}
+
+#[test]
+fn deletion_interrupted_before_receipt_commit_keeps_the_group_open() {
+    interrupt_deletion("lifecycle_receipt_committing", false);
+}
+
+#[test]
+fn deletion_interrupted_after_receipt_commit_resumes_without_a_marker() {
+    interrupt_deletion("lifecycle_receipt_committed", true);
+}
+
+#[test]
+fn deletion_interrupted_after_checkpoint_resumes_before_compaction() {
+    interrupt_deletion("history_purge_checkpointed", true);
+}
+
+fn interrupt_deletion(event: &str, committed: bool) {
+    use crate::cases::crash;
+    use airc_api::text::{hex, parse_channel};
+    use airc_crypto::Registry;
+    use airc_daemon::state::Journal;
+    use airc_proto::lifecycle::LifecycleProofRef;
+
+    let Deletion {
+        mut owner,
+        group,
+        live,
+        message,
+        proof,
+    } = prepared_deletion();
+    let paths = airc_state::Paths::at(&owner.dir);
+    let id = parse_channel(&group).unwrap();
+    let reference =
+        LifecycleProofRef::new(id.clone(), &fs::read(&proof).unwrap(), &Registry::default())
+            .unwrap();
+    let digest = hex(&reference.digest.bytes);
+    let ciphertext = journal::chat_ciphertext(&paths, &message);
+    assert_snapshot(&owner, &group, &live, false);
+    crash::start(&mut owner, event, None);
+    assert_eq!(
+        owner.error(&[
+            "channel",
+            "delete",
+            &group,
+            "--proof",
+            proof.to_str().unwrap(),
+            "--confirm",
+            &group
+        ]),
+        ("connection_failed".into(), 1)
+    );
+    assert_eq!(owner.daemon_exit().code(), Some(crash::STOPPED));
+
+    // Inspect the stopped journal before daemon startup can finish the sweep.
+    assert!(contains_chat(&paths, &ciphertext));
+    let (deleted, pending) = Journal::inspect_history_purge(&paths).unwrap();
+    assert_eq!(deleted.contains(&id), committed);
+    assert_eq!(pending, committed);
+    if committed {
+        let copy = Party::uninitialized("interrupted-backup");
+        let backup = ["daemon", "backup", "--to", copy.dir.to_str().unwrap()];
+        assert_purge_refusal(owner.raw(&backup), &copy);
+    }
+
+    let lifecycle = ["channel", "lifecycle", &group];
+    let read = ["message", "read", &group];
+    let lock = airc_state::upgrade::lock(&owner.dir.join("gui.yaml.lock")).unwrap();
+    owner.start();
+    if committed {
+        let status = owner.json(&lifecycle);
+        assert_eq!(status["state"], "deleted");
+        assert_eq!(status["proof"], digest);
+        assert_eq!(status["purge"], "pending");
+        assert_eq!(owner.error(&read), ("deleted_channel".into(), 1));
+    } else {
+        assert_eq!(owner.json(&lifecycle)["state"], "open");
+        assert_eq!(owner.chats(&group), ["Before deletion"]);
+        assert_managed_files(&paths, &group, &live, false);
+    }
+    assert_eq!(owner.chats(&live), ["Unrelated"]);
+    drop(lock);
+    if !committed {
+        assert_eq!(
+            crate::common::submit_deletion(&owner, &group, &proof),
+            digest
+        );
+    }
+    let status = owner.until(&lifecycle, |s| s["purge"] == "complete");
+    assert_eq!(status["proof"], digest);
+    assert_managed_files(&paths, &group, &live, true);
+    assert!(!contains_chat(&paths, &ciphertext));
+    assert_eq!(owner.error(&read), ("deleted_channel".into(), 1));
+    owner.stop();
+    assert_snapshot(&owner, &group, &live, true);
+    owner.start();
+    let reopened = owner.json(&lifecycle);
+    assert_eq!(reopened["proof"], digest);
+    assert_eq!(reopened["purge"], "complete");
+    assert_eq!(owner.error(&read), ("deleted_channel".into(), 1));
+    assert_eq!(owner.chats(&live), ["Unrelated"]);
+}
+
+fn contains_chat(paths: &airc_state::Paths, ciphertext: &[u8]) -> bool {
+    assert!(ciphertext.len() >= 16);
+    journal::any_file(paths, |file| {
+        ciphertext
+            .windows(16)
+            .any(|part| file.windows(16).any(|window| window == part))
+    })
 }

@@ -34,12 +34,12 @@ fn desktop_guide_requires_reload_after_a_conflicting_first_publication() {
     screen.input("A draft from the desktop.");
 
     let first: Written = daemon
-        .call_as(&Request::ChannelGuideSet {
+        .call_as(&Request::ChannelGuideSet(api::op::ChannelGuideSet {
             channel: channel.clone(),
             markdown: Some("Check the test logs.".into()),
             expected_revision: None,
             idem: None,
-        })
+        }))
         .unwrap();
     screen.click("Publish guide");
     screen.until("the channel guide changed");
@@ -55,10 +55,10 @@ fn desktop_guide_requires_reload_after_a_conflicting_first_publication() {
     screen.click("Publish guide");
     screen.until("Channel guide published.");
 
-    let read = Request::ChannelGuide {
+    let read = Request::ChannelGuide(api::op::ChannelGuide {
         channel,
         known_revision: None,
-    };
+    });
     let published: api::ChannelGuide = daemon.call_as(&read).unwrap();
     assert_eq!(published.markdown.as_deref(), Some("Use the review queue."));
     screen.until("Use the review queue.");
@@ -68,6 +68,38 @@ fn desktop_guide_requires_reload_after_a_conflicting_first_publication() {
     let cleared: api::ChannelGuide = daemon.call_as(&read).unwrap();
     assert!(cleared.markdown.is_none());
     assert_ne!(cleared.revision, published.revision);
+}
+
+#[test]
+fn desktop_grant_rechecks_the_contact_after_edits_and_clears_it_after_saving() {
+    let fixture = Fixture::new(1);
+    let owner = fixture.state("owner");
+    let guest = fixture.state("guest");
+    let contact = identity::load(&guest, 0).unwrap().contact();
+    let daemon = fixture.start(&owner);
+    daemon.create("Check contacts");
+    let mut screen = Screen::new(&owner);
+    screen.until("Message #Check contacts");
+    screen.open_channel_window();
+    screen.click_top("Grant access");
+    screen.click("contact:…");
+    screen.input(&contact);
+    screen.until("Contact of ");
+    screen.key(Key::A, Modifiers::COMMAND);
+    screen.input("invalid");
+    screen.until("Paste a valid contact token.");
+    screen.key(Key::A, Modifiers::COMMAND);
+    screen.input(&contact);
+    screen.until("Contact of ");
+    screen.click_bottom("Grant access");
+    screen.until("Access granted.");
+    screen.until("contact:…");
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(s, _)| s.starts_with("Contact of "))
+    );
 }
 
 #[test]
@@ -97,17 +129,19 @@ fn desktop_grant_reports_a_withdrawn_compact_contact() {
     let issuer = fixture.start(&paths);
     let channel = daemon.create("Compact contact");
     let contact: airc_api::api::CompactContactIssued = issuer
-        .call_as(&Request::ContactIssue { ttl_ms: 120_000 })
+        .call_as(&Request::ContactIssue(api::op::ContactIssue {
+            ttl_ms: 120_000,
+        }))
         .unwrap();
     let verified: api::CompactContactResolved = daemon
-        .call_as(&Request::ContactResolve {
+        .call_as(&Request::ContactResolve(api::op::ContactResolve {
             token: contact.contact.clone(),
-        })
+        }))
         .unwrap();
     issuer
-        .call(&Request::ContactWithdraw {
+        .call(&Request::ContactWithdraw(api::op::ContactWithdraw {
             reference: contact.reference,
-        })
+        }))
         .unwrap();
 
     let mut screen = Screen::new(&owner);
@@ -118,7 +152,11 @@ fn desktop_grant_reports_a_withdrawn_compact_contact() {
     screen.input(&contact.contact);
     screen.click_bottom("Grant access");
     screen.until("the compact capability was refused");
-    let roster = daemon.call(&Request::ChannelMembers { channel }).unwrap();
+    let roster = daemon
+        .call(&Request::ChannelMembers(api::op::ChannelMembers {
+            channel,
+        }))
+        .unwrap();
     assert!(
         roster["members"]
             .as_array()
@@ -202,7 +240,7 @@ fn desktop_changes_the_selected_members_role_without_a_contact_token() {
         .find(|held| held.identity == identity)
         .unwrap();
     assert_eq!(held.owner, member.owner.to_string());
-    assert_eq!(held.kind.as_deref(), Some("agent"));
+    assert_eq!(held.kind, Some(airc_api::api::AssertedKind::Agent));
 }
 
 #[test]
@@ -216,30 +254,30 @@ fn a_desktop_operator_can_request_keys_and_release_another_members_lease() {
     let operator_status: Status = operator_api.call_as(&Request::Status).unwrap();
     let channel = owner_api.create("Channel administration");
     let invite: Invite = owner_api
-        .call_as(&Request::ChannelInvite {
+        .call_as(&Request::ChannelInvite(api::op::ChannelInvite {
             channel: channel.clone(),
             role: Role::Writer,
             history: api::History::New,
             ttl_ms: 60_000,
             uses: 1,
             name: true,
-        })
+        }))
         .unwrap();
     operator_api
-        .call(&Request::ChannelJoin {
+        .call(&Request::ChannelJoin(api::op::ChannelJoin {
             channel: loopback_ticket(&invite),
-        })
+        }))
         .unwrap();
     let mut screen = Screen::new(&operator);
     wait_for_role(&mut screen, &operator_status.identity, Some(Role::Writer));
     owner_api
-        .call(&Request::ChannelGrant {
+        .call(&Request::ChannelGrant(api::op::ChannelGrant {
             channel: channel.clone(),
             contact: operator_status.contact,
             role: Role::Operator,
             history: api::History::New,
             idem: None,
-        })
+        }))
         .unwrap();
     wait_for_role(&mut screen, &operator_status.identity, Some(Role::Operator));
 
@@ -251,7 +289,7 @@ fn a_desktop_operator_can_request_keys_and_release_another_members_lease() {
     screen.close_channel_window();
 
     let contract: Written = owner_api
-        .call_as(&Request::ContractDeclare {
+        .call_as(&Request::ContractDeclare(api::op::ContractDeclare {
             channel: channel.clone(),
             name: "Release gate".into(),
             arbiter: owner_status.identity,
@@ -259,20 +297,20 @@ fn a_desktop_operator_can_request_keys_and_release_another_members_lease() {
             slots: 1,
             margin_ms: 0,
             idem: None,
-        })
+        }))
         .unwrap();
-    let list = Request::ContractList {
+    let list = Request::ContractList(api::op::ContractList {
         channel: channel.clone(),
-    };
+    });
     wait_api(&operator_api, list.clone(), "contracts");
     let lease: Written = owner_api
-        .call_as(&Request::LeaseRequest {
+        .call_as(&Request::LeaseRequest(api::op::LeaseRequest {
             channel,
             contract: contract.id,
             token: "release-slot".into(),
             auto_renew: false,
             idem: None,
-        })
+        }))
         .unwrap();
     screen.click_control(Id::unique("conversation-details"));
     screen.click("Leases");
@@ -363,9 +401,9 @@ fn desktop_sets_channel_policy_and_forge_and_manages_its_helpers() {
     screen.click("Remove member");
     screen.wait_for("the helper was removed", |_| {
         let members = api
-            .call(&Request::ChannelMembers {
+            .call(&Request::ChannelMembers(api::op::ChannelMembers {
                 channel: channel.clone(),
-            })
+            }))
             .unwrap();
         members["members"]
             .as_array()?
@@ -383,13 +421,13 @@ fn showing_a_task_reveals_it_beyond_the_visible_inspector_rows() {
     let channel = daemon.create("Task history");
     let request = |text: String| {
         daemon
-            .call_as::<Written>(&Request::TaskRequest {
+            .call_as::<Written>(&Request::TaskRequest(api::op::TaskRequest {
                 channel: channel.clone(),
                 text,
                 mentions: Vec::new(),
                 deadline_ms: None,
                 idem: None,
-            })
+            }))
             .unwrap()
     };
     let target = request("Earlier task to reveal".into());
@@ -427,17 +465,17 @@ fn a_ballot_review_cannot_write_into_a_new_electorate() {
     let joining = fixture.start(&guest);
     let channel = daemon.create("Electorate change");
     let vote: Written = daemon
-        .call_as(&Request::VoteDeclare {
+        .call_as(&Request::VoteDeclare(api::op::VoteDeclare {
             channel: channel.clone(),
             name: "Review before membership changes".into(),
             deadline_ms: airc_api::text::now_ms() + 90_000,
             options: api::QuorumOptions::default(),
             idem: None,
-        })
+        }))
         .unwrap();
-    let list = Request::VoteList {
+    let list = Request::VoteList(api::op::VoteList {
         channel: channel.clone(),
-    };
+    });
 
     let mut screen = Screen::new(&owner);
     screen.until("Message #Electorate change");

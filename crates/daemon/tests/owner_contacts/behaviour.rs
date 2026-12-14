@@ -3,7 +3,10 @@
 use std::fmt;
 use std::time::Duration;
 
-use airc_api::{api::Request, client, text};
+use airc_api::{
+    api::{Request, op},
+    client, text,
+};
 use airc_daemon::{
     run,
     state::{Journal, Keys, Saved},
@@ -424,7 +427,10 @@ async fn observed_contact_sync(s: &History) -> Option<u8> {
         .observed_sync
 }
 
-#[then("the contact receives a channel sync reply from the watcher")]
+/// An ordinary peer is served channel sync: the watcher's own round, or its
+/// answer to the peer's request when it has run no round with it recently
+/// (ADR 0086).
+#[then("the contact receives channel sync from the watcher")]
 async fn regular_sync_reply(s: &mut History) {
     let watcher = text::parse_peer_addr(s.watcher.address()).unwrap();
     let contact = &s.private_route.as_ref().unwrap().contact;
@@ -432,17 +438,15 @@ async fn regular_sync_reply(s: &mut History) {
         loop {
             let incoming = contact.recv().await.unwrap();
             if incoming.from == watcher.peer
-                && matches!(
-                    airc_proto::Wire::from_bytes(&incoming.bytes),
-                    Ok(airc_proto::Wire::Sync { reply: true, .. })
-                )
+                && airc_proto::Wire::from_bytes(&incoming.bytes)
+                    .is_ok_and(|wire| wire.sync_parts().is_some())
             {
                 break;
             }
         }
     })
     .await
-    .expect("ordinary peer did not receive a channel sync reply");
+    .expect("ordinary peer did not receive channel sync");
 }
 
 #[then(regex = r"^the watcher has observed (no )?channel sync from the contact$")]
@@ -461,7 +465,7 @@ async fn add_regular_peer(s: &mut History, peer: String) {
         "contact" => text::peer_addr(&s.private_route.as_ref().unwrap().contact.addr()),
         _ => unreachable!("the peer matches the step"),
     };
-    client::call(&s.watcher.paths, &Request::PeerAdd { addr })
+    client::call(&s.watcher.paths, &Request::PeerAdd(op::PeerAdd { addr }))
         .await
         .unwrap();
 }

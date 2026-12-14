@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/introduction.rs
++++ b/crates/node/src/node/introduction.rs
+@@ -352,5 +352,5 @@
+     ) -> crate::Result<PreparedIntroduction<'_>> {
+         let held = self.signing_hold().is_some();
+-        if held && previous.is_none() {
++        if held && (previous.is_none() || matches!(action, Action::Resume)) {
+             return Err(Error::SigningHeld);
+         }

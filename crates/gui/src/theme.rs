@@ -20,6 +20,10 @@ pub(crate) const MESSAGE_HOVER: Color = Color::from_rgb(26, 26, 30);
 pub(crate) const MESSAGE_TARGET: Color = Color::from_rgb(31, 31, 36);
 pub(crate) const BORDER: Color = Color::from_rgb(58, 58, 66);
 pub(crate) const TEXT: Color = Color::from_rgb(237, 237, 241);
+/// Running text in messages, a little dimmer than the author and headings.
+pub(crate) const PROSE: Color = Color::from_rgb(222, 222, 229);
+/// A faint wash that also shows on task cards and highlighted rows.
+pub(crate) const INLINE_CODE: Color = Color::from_rgba_premultiplied(12, 12, 12, 12);
 pub(crate) const MUTED: Color = Color::from_rgb(174, 174, 185);
 /// Text that stands in for content, such as the hint of an empty field.
 pub(crate) const PLACEHOLDER: Color = Color::from_rgb(122, 122, 134);
@@ -49,6 +53,8 @@ pub(crate) struct Palette {
     pub source: Color,
     /// The accent, at [`Tone::Mark`]: selection marks, links, count badges.
     pub accent: Color,
+    /// Shared by every control and two-tone icon in this palette.
+    surface: Color,
     /// Text and marks drawn on the accent.
     pub on_accent: Color,
     /// The fill of a selected row, at [`Tone::Wash`].
@@ -69,18 +75,23 @@ const SATURATION_GAIN: f32 = 1.6;
 
 impl Default for Palette {
     fn default() -> Self {
-        let [r, g, b] = crate::preferences::Accent::default()
-            .colour()
-            .expect("the default accent has a fixed colour");
-        Self::from_accent(Color::from_rgb(r, g, b))
+        Self::from_accent(Self::default_source())
     }
 }
 
 impl Palette {
+    pub(crate) fn default_source() -> Color {
+        let [r, g, b] = crate::preferences::Accent::default()
+            .colour()
+            .expect("the default accent has a fixed colour");
+        Color::from_rgb(r, g, b)
+    }
+
     /// The original mint palette, also the basis for retinting.
     pub(crate) const MINT: Self = Self {
         source: Color::from_rgb(151, 219, 195),
         accent: Color::from_rgb(151, 219, 195),
+        surface: Color::from_rgb(85, 125, 111),
         on_accent: Color::from_rgb(18, 36, 31),
         selected: Color::from_rgb(39, 61, 56),
         on_selected: Color::from_rgb(151, 219, 195),
@@ -104,6 +115,7 @@ impl Palette {
         Self {
             source,
             accent: mark,
+            surface: Tone::Surface.of(source),
             on_accent: retint(mint.on_accent, source),
             selected: Tone::Wash.of(source),
             on_selected: mark,
@@ -114,13 +126,14 @@ impl Palette {
     }
 
     /// The accent at `tone`.
+    #[cfg(test)]
     pub(crate) fn tone(self, tone: Tone) -> Color {
         tone.of(self.source)
     }
 
     /// The fill of a control that is on or chosen: [`Tone::Surface`].
     pub(crate) fn surface(self) -> Color {
-        self.tone(Tone::Surface)
+        self.surface
     }
 }
 
@@ -521,6 +534,42 @@ fn escape(text: &str, multiline: bool, tabs: bool) -> Cow<'_, str> {
 
 pub(crate) use airc_api::text::short;
 
+/// A key or token with its middle left out, for a pane wide enough for more
+/// than [`short`]: its first 16 and last 8 bytes.
+pub(crate) fn abbreviate(value: &str) -> String {
+    if value.len() > 26
+        && let (Some(start), Some(end)) = (value.get(..16), value.get(value.len() - 8..))
+    {
+        format!("{start}…{end}")
+    } else {
+        value.to_owned()
+    }
+}
+
+/// `show` of the first `chars` characters of `text`, with an ellipsis when
+/// that cuts `text`.
+pub(crate) fn cut_chars(text: &str, chars: usize, show: impl FnOnce(&str) -> String) -> String {
+    let end = text
+        .char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(at, _)| at);
+    ellipsis(text, end, show)
+}
+
+/// `show` of the longest prefix of `text` within `bytes` bytes, with an
+/// ellipsis when that cuts `text`.
+pub(crate) fn cut_bytes(text: &str, bytes: usize, show: impl FnOnce(&str) -> String) -> String {
+    ellipsis(text, text.floor_char_boundary(bytes.min(text.len())), show)
+}
+
+fn ellipsis(text: &str, end: usize, show: impl FnOnce(&str) -> String) -> String {
+    let mut shown = show(&text[..end]);
+    if end < text.len() {
+        shown.push('…');
+    }
+    shown
+}
+
 /// A participant's escaped name, else the short form of its key.
 pub(crate) fn display_name(name: Option<&str>, key: &str) -> String {
     name.map_or_else(|| short(key).to_owned(), |name| literal(name, false))
@@ -536,10 +585,6 @@ pub(crate) fn channel_label(name: Option<&str>, key: &str) -> String {
 
 pub(crate) fn timestamp(ms: u64) -> Option<jiff::Timestamp> {
     jiff::Timestamp::from_millisecond(i64::try_from(ms).ok()?).ok()
-}
-
-pub(crate) fn time(ms: u64, format: &str) -> String {
-    timestamp(ms).map_or_else(|| format!("{ms} ms"), |at| at.strftime(format).to_string())
 }
 
 /// `text` laid out on one line of at most `width` points, cut with an
@@ -583,7 +628,16 @@ pub(crate) fn pointer(ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cow, code_text, literal, literal_text, pointer};
+    use super::{Cow, abbreviate, code_text, literal, literal_text, pointer};
+
+    #[test]
+    fn an_abbreviation_keeps_the_prefix_and_suffix() {
+        assert_eq!(
+            abbreviate("0001:8df7bd84a30b767c724b786afc6cb807178cf4c3bce18729348dec563c53e9c4"),
+            "0001:8df7bd84a30…3c53e9c4"
+        );
+        assert_eq!(abbreviate("msg:1234"), "msg:1234");
+    }
 
     #[test]
     fn the_pointing_hand_shows_over_clickable_areas_without_a_cursor_of_their_own() {

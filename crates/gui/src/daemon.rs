@@ -14,6 +14,7 @@ use airc_api::{
 
 use crate::{activity::Filter, attachment, participant, people, previews};
 
+use crate::reference::local;
 mod mutes;
 pub(crate) use mutes::MuteChanges;
 
@@ -73,6 +74,7 @@ pub(crate) enum Detail {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Workspace {
+    pub introductions: Option<api::IntroductionActivity>,
     pub identity: api::Status,
     pub channels: Vec<api::Channel>,
     pub profile: api::ProfileState,
@@ -117,8 +119,10 @@ pub(crate) struct ThreadKey {
 /// What a worker re-reads on its own while the window shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Watch {
-    Workspace,
+    Sources(u64, local::Keys),
+    Workspace(Option<String>),
     Group(String),
+    References(Arc<References>),
     Page(PageKey),
     Thread(ThreadKey),
     Detail(String, Detail),
@@ -136,8 +140,10 @@ pub(crate) enum Watch {
 /// One watched view: a worker holds at most one watch per slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Slot {
+    Sources,
     Workspace,
     Group,
+    References,
     Page,
     Thread,
     Detail,
@@ -156,6 +162,7 @@ pub(crate) struct AvatarRequest {
 }
 
 pub(crate) enum Query {
+    LoadSource(u64, local::Key),
     /// The window detached from this daemon.
     Stop,
     /// Starts, replaces, or (with `None`) ends the watch in a slot. A new
@@ -183,7 +190,8 @@ pub(crate) enum Query {
     LoadAttachment(attachment::Destination, PathBuf, attachment::Mode),
     SaveAttachment(String, String, api::AttachmentRef, PathBuf),
     Upload(attachment::Upload),
-    Ack(Stream, u64),
+    /// Only an explicit Mark as Read on the latest page uses the stream end.
+    Ack(Stream, Option<u64>),
     Search(u64, String, bool),
     /// Reads a guide for the identity shown in channel settings.
     ChannelGuide(u64, String, String),
@@ -195,7 +203,8 @@ pub(crate) enum Query {
     Patch(u64, String, String, api::AttachmentRef),
     ActivityRead(String),
     /// Reads the message a forward names from local history.
-    Original(crate::forward::Key),
+    Original(u64, crate::forward::Key),
+    CheckDeletions(crate::settings::MuteTarget, BTreeSet<String>),
     /// Reads the message of a countdown that ended: channel and message.
     Countdown(String, String),
     /// Reads the revisions of a chat message: channel and message.
@@ -218,12 +227,16 @@ pub(crate) enum WriteResult {
     Profile(api::ProfileState),
     Ignores(api::Ignores),
     MembershipRevocations(api::MembershipRevocations),
+    Introduction(String),
     Updated,
 }
 
 pub(crate) enum Event {
+    Sources(u64, local::Keys, Result<local::Answers, Error>),
+    LoadedSource(u64, local::Key, bool),
     DaemonConnectionChanged,
     Workspace(Box<Result<Workspace, Error>>),
+    References(Arc<References>, Result<BTreeMap<String, String>, Error>),
     Group(String, Result<Group, Error>),
     Page(PageKey, Result<Page, Error>),
     Thread(ThreadKey, Result<Box<api::ThreadPage>, Error>),
@@ -231,7 +244,7 @@ pub(crate) enum Event {
     Write(Result<WriteResult, Error>),
     AttachmentLoaded(attachment::Destination, Result<attachment::Staged, String>),
     AttachmentSaved(Result<PathBuf, String>),
-    Ack(Stream, u64, Result<(), Error>),
+    Ack(Stream, Result<u64, Error>),
     Search(u64, Result<api::SearchResults, Error>),
     ChannelGuide(u64, Result<api::ChannelGuide, Error>),
     ChannelLifecycle(u64, Result<crate::channel_window::lifecycle::Reply, String>),
@@ -253,11 +266,12 @@ pub(crate) enum Event {
     Participant(String, Result<Box<participant::Participant>, Error>),
     MembershipRevocationPlan(String, Result<api::MembershipRevocationPlan, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
-    Original(crate::forward::Key, Result<Box<api::Message>, Error>),
+    Original(u64, crate::forward::Key, Result<Box<api::Message>, Error>),
     /// The current local view of a countdown's message, if readable.
     Countdown(String, String, Option<Box<api::Message>>),
     /// The daemon has retired the countdown's channel.
     CountdownDeleted(String),
+    Deletions(crate::settings::MuteTarget, BTreeSet<String>),
     Revisions(PageKey, Result<api::Revisions, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
     DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
@@ -361,10 +375,11 @@ fn watch_changes(
             .take()
             .map_or_else(|| daemon.connect(CHANGES_WAIT * 2), Ok)
             .and_then(|mut connected| {
-                let changes: api::Changes = connected.call_as(&Request::Changes {
-                    after: generation,
-                    wait_ms: CHANGES_WAIT.as_millis() as u64,
-                })?;
+                let changes: api::Changes =
+                    connected.call_as(&Request::Changes(api::op::Changes {
+                        after: generation,
+                        wait_ms: CHANGES_WAIT.as_millis() as u64,
+                    }))?;
                 client = Some(connected);
                 Ok(changes.generation)
             });
@@ -404,8 +419,10 @@ fn watch_changes(
 /// The last answer of a watch, kept to tell whether the next one changed.
 #[derive(Clone, PartialEq)]
 enum Answer {
+    Sources(local::Answers),
     Workspace(Box<Workspace>),
     Group(Group),
+    References(BTreeMap<String, String>),
     Page(Page),
     Thread(Box<api::ThreadPage>),
     Detail(Details),
@@ -420,30 +437,35 @@ impl Watch {
     fn read(&self, connection: &mut Connection) -> Result<Answer, Error> {
         connection.call(|client| {
             Ok(match self {
-                Self::Workspace => Answer::Workspace(Box::new(workspace(client)?)),
+                Self::Workspace(after) => {
+                    Answer::Workspace(Box::new(workspace(client, after.clone())?))
+                }
+                Self::Sources(_, keys) => Answer::Sources(local::read(client, keys)),
+                Self::References(keys) => Answer::References(keys.names(client)?),
                 Self::Group(channel) => Answer::Group(group(client, channel)?),
                 Self::Page(key) => Answer::Page(page(client, key)?),
-                Self::Thread(key) => {
-                    Answer::Thread(Box::new(client.call_as(&Request::MessageThread {
+                Self::Thread(key) => Answer::Thread(Box::new(client.call_as(
+                    &Request::MessageThread(api::op::MessageThread {
                         include_ignored: key.include_ignored,
                         channel: key.stream.channel.clone(),
                         message: key.message.clone(),
                         before: key.before,
                         after: key.after,
                         limit: Some(PAGE_SIZE - 1),
-                    })?))
-                }
+                    }),
+                )?)),
                 Self::Detail(channel, detail) => Answer::Detail(details(client, channel, *detail)?),
                 Self::Activity(filter) => Answer::Activity(client.call_as(&filter.request())?),
                 Self::Alerts(identity) => {
-                    let activity: api::ActivityPage = client.call_as(&Request::ActivityList {
-                        include_mutes: true,
-                        kind: None,
-                        unread_only: true,
-                        query: None,
-                        before: None,
-                        limit: Some(crate::notify::PAGE),
-                    })?;
+                    let activity: api::ActivityPage =
+                        client.call_as(&Request::ActivityList(api::op::ActivityList {
+                            include_mutes: true,
+                            kind: None,
+                            unread_only: true,
+                            query: None,
+                            before: None,
+                            limit: Some(crate::notify::PAGE),
+                        }))?;
                     let same_identity = if let Some(mutes) = &activity.notification_mutes {
                         mutes.identity == *identity
                     } else {
@@ -452,16 +474,16 @@ impl Watch {
                     };
                     if !same_identity {
                         return Err(api::Error::new(
-                            "unknown_identity",
+                            airc_api::api::code::UNKNOWN_IDENTITY,
                             "the daemon changed identities while reading notifications",
                         )
                         .into());
                     }
                     Answer::Alerts(activity)
                 }
-                Self::Later => {
-                    Answer::Later(client.call_as(&Request::MessageLater { limit: Some(100) })?)
-                }
+                Self::Later => Answer::Later(client.call_as(&Request::MessageLater(
+                    api::op::MessageLater { limit: Some(100) },
+                ))?),
                 Self::Ignores => Answer::Ignores(client.call_as(&Request::IgnoreList)?),
                 Self::Participant(identity) => {
                     Answer::Participant(Box::new(participant::read(client, identity)?))
@@ -481,7 +503,11 @@ impl Watch {
             };
         }
         match self {
-            Self::Workspace => Event::Workspace(Box::new(take!(Workspace).map(|w| *w))),
+            Self::Workspace(_) => Event::Workspace(Box::new(take!(Workspace).map(|w| *w))),
+            Self::Sources(generation, keys) => {
+                Event::Sources(*generation, keys.clone(), take!(Sources))
+            }
+            Self::References(keys) => Event::References(keys.clone(), take!(References)),
             Self::Group(channel) => Event::Group(channel.clone(), take!(Group)),
             Self::Page(key) => Event::Page(key.clone(), take!(Page)),
             Self::Thread(key) => Event::Thread(key.clone(), take!(Thread)),
@@ -514,11 +540,16 @@ impl Watched {
     }
 }
 
-/// Makes every watch due now.
+/// Refresh on change. A reference scan reads every shared group's cards,
+/// so coalesce successive changes for up to five seconds.
 fn mark_due(watches: &mut BTreeMap<Slot, Watched>) {
     let now = Instant::now();
     for watched in watches.values_mut() {
-        watched.due = now;
+        watched.due = if matches!(watched.watch, Watch::References(_)) {
+            watched.due.min(now + Duration::from_secs(5))
+        } else {
+            now
+        };
     }
 }
 
@@ -548,6 +579,7 @@ fn read_due(
     if changed {
         for (slot, watched) in watches.iter_mut() {
             if !due.contains(slot)
+                && *slot != Slot::References
                 && watched.read_while(visible)
                 && read_one(watched, connection, results).is_none()
             {
@@ -651,7 +683,7 @@ fn serve(
                 let event = answer(ctx, &mut connection, query);
                 // A cursor that moved needs no frame of its own: the
                 // watches it changes wake the window below.
-                let quiet = matches!(event, Event::Ack(_, _, Ok(())));
+                let quiet = matches!(event, Event::Ack(_, Ok(_)));
                 if results.send(event).is_err() {
                     return;
                 }
@@ -682,10 +714,10 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         Query::Stop | Query::Watch(..) | Query::Refresh(_) | Query::Changed | Query::Visible(_) => {
             unreachable!("watches are kept by the caller")
         }
-        Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
+        Query::Write(request) => Event::Write(connection.call(|c| write(c, request))),
         Query::WriteChannelGuide(request, identity) => Event::Write(connection.call(|client| {
             check_primary_identity(client, &identity)?;
-            write(client, &request)
+            write(client, request)
         })),
         Query::ChannelLifecycle(target, job) => {
             let result = job.run(&target, connection);
@@ -694,10 +726,10 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         Query::ChannelGuide(serial, channel, identity) => {
             let result = connection.call(|client| {
                 check_primary_identity(client, &identity)?;
-                client.call_as(&Request::ChannelGuide {
+                client.call_as(&Request::ChannelGuide(api::op::ChannelGuide {
                     channel,
                     known_revision: None,
-                })
+                }))
             });
             Event::ChannelGuide(serial, result)
         }
@@ -740,45 +772,94 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                     .map_err(|error| format!("Could not save the attachment: {error}"))
             }))
         }
-        Query::Upload(upload) => Event::Write(connection.call(|c| write(c, &upload.request()))),
+        Query::Upload(upload) => Event::Write(connection.call(|c| write(c, upload.request()))),
         Query::Ack(stream, position) => {
             let result = connection.call(|c| {
-                c.call(&Request::MessageAck {
+                let position = match position {
+                    Some(position) => position,
+                    None => {
+                        // History includes replies after the last top-level message.
+                        let page: api::HistoryPage =
+                            c.call_as(&Request::MessageHistory(api::op::MessageHistory {
+                                channel: stream.channel.clone(),
+                                sub: stream.sub.clone(),
+                                include_ignored: true,
+                                before: None,
+                                limit: Some(1),
+                            }))?;
+                        let Some(last) = page.items.last() else {
+                            return Ok(page.cursor);
+                        };
+                        last.position
+                    }
+                };
+                c.call(&Request::MessageAck(api::op::MessageAck {
                     channel: stream.channel.clone(),
                     sub: stream.sub.clone(),
                     position,
-                })
-                .map(drop)
+                }))
+                .map(|_| position)
             });
-            Event::Ack(stream, position, result)
+            Event::Ack(stream, result)
         }
         Query::Search(serial, query, include_ignored) => Event::Search(
             serial,
             connection.call(|c| {
-                c.call_as(&Request::MessageSearch {
+                c.call_as(&Request::MessageSearch(api::op::MessageSearch {
                     include_ignored,
                     query,
                     limit: Some(60),
-                })
+                }))
             }),
         ),
         Query::IgnoreOwners => Event::IgnoreOwners(connection.call(lists::owners)),
-        Query::Original(key) => {
+        Query::LoadSource(generation, key) => {
+            let success = connection.call(|c| key.fetch(c)).is_ok();
+            Event::LoadedSource(generation, key, success)
+        }
+        Query::Original(serial, key) => {
             let result = connection.call(|c| {
-                c.call_as(&Request::MessageFetch {
+                c.call_as(&Request::MessageFetch(api::op::MessageFetch {
                     include_ignored: false,
                     channel: key.0.clone(),
                     message: key.1.clone(),
                     wait_ms: Some(0),
-                })
+                }))
             });
-            Event::Original(key, result.map(Box::new))
+            Event::Original(serial, key, result.map(Box::new))
+        }
+        Query::CheckDeletions(target, channels) => {
+            let mut deleted = BTreeSet::new();
+            // A missing channel can also mean we left it. Require a matching
+            // positive answer from the pinned primary on this connection.
+            let _ = connection.call(|client| {
+                check_primary_identity(client, &target.identity)?;
+                for channel in channels {
+                    let request =
+                        Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus {
+                            channel: channel.clone(),
+                        });
+                    match client.call_as::<api::ChannelLifecycle>(&request) {
+                        Ok(status)
+                            if status.channel == channel
+                                && status.state == api::ChannelLifecycleState::Deleted =>
+                        {
+                            deleted.insert(channel);
+                        }
+                        Ok(_) | Err(Error::Api(_)) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(())
+            });
+            Event::Deletions(target, deleted)
         }
         Query::Countdown(channel, message) => {
             // A stream read projects effective edits and retracted placeholders.
             let result =
                 connection.call(|client| context(client, &channel, &message, Some(0), true));
-            if matches!(&result, Err(Error::Api(error)) if error.code == "deleted_channel") {
+            if matches!(&result, Err(Error::Api(error)) if error.code == airc_api::api::code::DELETED_CHANNEL)
+            {
                 return Event::CountdownDeleted(channel);
             }
             let read = result
@@ -795,35 +876,35 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         }
         Query::MembershipRevocationPlan(identity) => {
             let result = connection.call(|c| {
-                c.call_as(&Request::ChannelRevokePlan {
+                c.call_as(&Request::ChannelRevokePlan(api::op::ChannelRevokePlan {
                     identity: identity.clone(),
-                })
+                }))
             });
             Event::MembershipRevocationPlan(identity, result)
         }
         Query::Revisions(key, message) => {
-            let request = Request::MessageRevisions {
+            let request = Request::MessageRevisions(api::op::MessageRevisions {
                 channel: key.stream.channel.clone(),
                 message,
-            };
+            });
             Event::Revisions(key, connection.call(|client| client.call_as(&request)))
         }
         Query::ActivityRead(event) => {
             let result = connection.call(|c| {
-                c.call_as(&Request::ActivityRead {
+                c.call_as(&Request::ActivityRead(api::op::ActivityRead {
                     event: Some(event.clone()),
                     through: None,
-                })
+                }))
             });
             Event::ActivityRead(event, result)
         }
         Query::Avatar(request) => {
             let face = connection
                 .call(|client| {
-                    client.call_as::<api::AvatarData>(&Request::AvatarGet {
+                    client.call_as::<api::AvatarData>(&Request::AvatarGet(api::op::AvatarGet {
                         channel: request.channel.clone(),
                         identity: request.identity.clone(),
-                    })
+                    }))
                 })
                 .ok()
                 .filter(|avatar| avatar.info.token == request.token)
@@ -858,11 +939,12 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         }
         Query::JumpDate(serial, stream, at_ms) => {
             let result = connection.call(|client| {
-                let found: api::MessageAt = client.call_as(&Request::MessageAt {
-                    channel: stream.channel.clone(),
-                    sub: stream.sub.clone(),
-                    at_ms,
-                })?;
+                let found: api::MessageAt =
+                    client.call_as(&Request::MessageAt(api::op::MessageAt {
+                        channel: stream.channel.clone(),
+                        sub: stream.sub.clone(),
+                        at_ms,
+                    }))?;
                 Ok(found.anchor.map(|anchor| anchor.message))
             });
             Event::TimelineAnchor(
@@ -887,7 +969,7 @@ pub(crate) fn check_primary_identity(client: &mut Client, identity: &str) -> Res
     let status = client.check_version()?;
     if status.identity != identity || status.sub.is_some() {
         return Err(api::Error::new(
-            "unknown_identity",
+            airc_api::api::code::UNKNOWN_IDENTITY,
             "The daemon changed identities. Reconnect before continuing.",
         )
         .into());
@@ -901,14 +983,14 @@ fn first_unread(
     include_ignored: bool,
 ) -> Result<Option<String>, Error> {
     let mut timeline = |after, limit| {
-        client.call_as::<api::TimelinePage>(&Request::MessageTimeline {
+        client.call_as::<api::TimelinePage>(&Request::MessageTimeline(api::op::MessageTimeline {
             include_ignored: true,
             channel: stream.channel.clone(),
             sub: stream.sub.clone(),
             before: None,
             after,
             limit: Some(limit),
-        })
+        }))
     };
     let start = timeline(None, 1)?;
     let mut after = start.page.cursor;
@@ -939,19 +1021,30 @@ fn first_unread(
     }
 }
 
-fn context(
+pub(crate) fn context(
     client: &mut Client,
     channel: &str,
     message: &str,
     radius: Option<usize>,
     include_ignored: bool,
 ) -> Result<api::MessageContext, Error> {
-    client.call_as(&Request::MessageContext {
-        include_ignored,
-        channel: channel.to_owned(),
-        message: message.to_owned(),
-        radius,
-    })
+    let mut context: api::MessageContext =
+        client.call_as(&Request::MessageContext(api::op::MessageContext {
+            include_ignored,
+            channel: channel.to_owned(),
+            message: message.to_owned(),
+            radius,
+        }))?;
+    // Measure the same rows on the first jump and on every refresh.
+    // Keep a targeted reply so the caller can open its thread.
+    context.page.items.retain(|item| {
+        item.id == message
+            || !context
+                .activity
+                .iter()
+                .any(|activity| activity.message == item.id && activity.root.is_some())
+    });
+    Ok(context)
 }
 
 fn jump(
@@ -966,15 +1059,17 @@ fn jump(
         None,
         include_ignored,
     );
-    if !target.fetch || !matches!(&local, Err(Error::Api(error)) if error.code == "not_found") {
+    if !target.fetch
+        || !matches!(&local, Err(Error::Api(error)) if error.code == airc_api::api::code::NOT_FOUND)
+    {
         return local;
     }
-    let message: api::Message = client.call_as(&Request::MessageFetch {
+    let message: api::Message = client.call_as(&Request::MessageFetch(api::op::MessageFetch {
         include_ignored,
         channel: target.channel.clone(),
         message: target.message.clone(),
         wait_ms: Some(2500),
-    })?;
+    }))?;
     // Sync may have filled the stream during the explicit fetch.
     if let Ok(context) = context(
         client,
@@ -1006,17 +1101,10 @@ fn jump(
 fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
     let Stream { channel, sub } = &key.stream;
     if let Anchor::Around(message) | Anchor::Detached(message) = &key.anchor {
-        let mut context = context(client, channel, message, None, key.include_ignored)?;
+        let context = context(client, channel, message, None, key.include_ignored)?;
         if &context.sub != sub {
             return Err(Error::Protocol);
         }
-        context.page.items.retain(|item| {
-            &item.id == message
-                || !context
-                    .activity
-                    .iter()
-                    .any(|activity| activity.message == item.id && activity.root.is_some())
-        });
         return Ok(Page {
             history: context.page,
             newer: context.newer,
@@ -1033,14 +1121,15 @@ fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
     } else {
         None
     };
-    let timeline: api::TimelinePage = client.call_as(&Request::MessageTimeline {
-        include_ignored: key.include_ignored,
-        channel: channel.clone(),
-        sub: sub.clone(),
-        before,
-        after,
-        limit: Some(PAGE_SIZE),
-    })?;
+    let timeline: api::TimelinePage =
+        client.call_as(&Request::MessageTimeline(api::op::MessageTimeline {
+            include_ignored: key.include_ignored,
+            channel: channel.clone(),
+            sub: sub.clone(),
+            before,
+            after,
+            limit: Some(PAGE_SIZE),
+        }))?;
     Ok(Page {
         history: timeline.page,
         newer: timeline.newer,
@@ -1048,16 +1137,128 @@ fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
     })
 }
 
-fn workspace(client: &mut Client) -> Result<Workspace, Error> {
-    let identity: api::Status = client.call_as(&Request::Status)?;
-    airc_api::client::check_version(&identity)?;
+/// Keep only the status data used by the desktop. A change to a workspace
+/// also refreshes the conversation, even when only a counter advanced.
+pub(crate) fn workspace_status(mut status: api::Status) -> api::Status {
+    status.local_connections = None;
+    for notice in &mut status.version_notices {
+        notice.count = 0;
+    }
+    for notice in &mut status.suite_notices {
+        notice.count = 0;
+    }
+    status
+}
+
+// Each daemon page counts *all* private rows, including unrelated records.
+// Follow short or empty pages without giving a large journal unbounded
+// work on the workspace thread. The selected range stays under watch.
+fn introductions(
+    after: Option<String>,
+    mut fetch: impl FnMut(Option<String>) -> Result<api::IntroductionActivity, Error>,
+) -> Result<api::IntroductionActivity, Error> {
+    let mut activity = fetch(after)?;
+    for _ in 1..4 {
+        let Some(next) = activity.next.take() else {
+            break;
+        };
+        let page = fetch(Some(next))?;
+        activity.requests.extend(page.requests);
+        activity.outgoing.extend(page.outgoing);
+        activity.handoffs.extend(page.handoffs);
+        activity.outcomes.extend(page.outcomes);
+        activity.next = page.next;
+    }
+    Ok(activity)
+}
+
+#[test]
+fn introductions_follow_empty_pages_and_refresh_the_selected_range() {
+    let read = |start, pending| {
+        introductions(start, |after| {
+            let index = after.map_or(0, |s| s.parse::<u32>().unwrap());
+            let mut page = api::IntroductionActivity {
+                next: (index < 5).then(|| (index + 1).to_string()),
+                ..Default::default()
+            };
+            if pending && matches!(index, 1 | 5) {
+                page.requests.push(api::IntroductionRequest {
+                    request: index.to_string(),
+                    introducer: "Alice".into(),
+                    approved: false,
+                    expires_ms: 42,
+                });
+            }
+            Ok(page)
+        })
+        .unwrap()
+    };
+    let first = read(None, true);
+    assert_eq!(first.requests[0].request, "1");
+    assert_eq!(first.next.as_deref(), Some("4"));
+    let next = read(first.next.clone(), true);
+    assert_eq!(next.requests[0].request, "5");
+    assert!(next.next.is_none());
+    assert!(read(first.next, false).requests.is_empty());
+}
+
+fn workspace(client: &mut Client, after: Option<String>) -> Result<Workspace, Error> {
+    let identity = workspace_status(client.check_version()?);
     let channels = lists::channels(client)?;
     let profile = client.call_as(&Request::ProfileGet)?;
+    // Optional on older daemons.
+    let introductions = if identity.private_dm_references {
+        introductions(after, |after| {
+            client.call_as(&Request::IntroductionActivity(
+                api::op::IntroductionActivity { after },
+            ))
+        })
+        .ok()
+    } else {
+        None
+    };
     Ok(Workspace {
+        introductions,
         identity,
         channels,
         profile,
     })
+}
+
+/// Signed third-party targets on screen in one identity's direct conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct References {
+    pub identity: String,
+    pub channel: String,
+    pub targets: BTreeSet<String>,
+}
+
+impl References {
+    /// One local card list per shared group, regardless of how many keys
+    /// appear in a message. Follow the participant view's timestamp rule.
+    fn names(&self, client: &mut Client) -> Result<BTreeMap<String, String>, Error> {
+        check_primary_identity(client, &self.identity)?;
+        let mut latest = BTreeMap::new();
+        for channel in lists::channels(client)?
+            .iter()
+            .filter(|channel| airc_api::participant::shared(channel))
+        {
+            for card in lists::cards(client, &channel.channel)? {
+                if self.targets.contains(&card.identity) {
+                    let entry = latest
+                        .entry(card.identity)
+                        .or_insert((card.timestamp_ms, card.display_name.clone()));
+                    if card.timestamp_ms > entry.0 {
+                        *entry = (card.timestamp_ms, card.display_name);
+                    }
+                }
+            }
+        }
+        Ok(latest
+            .into_iter()
+            .map(|(key, (_, name))| (key, name))
+            .collect())
+    }
 }
 
 /// The named cards of the other members of direct channels, given as
@@ -1119,9 +1320,9 @@ fn pending(
     struct Pending {
         items: Vec<api::Message>,
     }
-    let pending: Pending = client.call_as(&Request::MessagePending {
+    let pending: Pending = client.call_as(&Request::MessagePending(api::op::MessagePending {
         channel: source.clone(),
-    })?;
+    }))?;
     Ok(Some((source, pending.items)))
 }
 
@@ -1188,14 +1389,16 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         _ => Ok(BTreeSet::new()),
     };
     let subchannels = lists::subchannels(client, channel)?;
-    let subscriptions = client.call_as(&Request::SubchannelSubscriptions {
-        channel: channel.to_owned(),
-    })?;
+    let subscriptions = client.call_as(&Request::SubchannelSubscriptions(
+        api::op::SubchannelSubscriptions {
+            channel: channel.to_owned(),
+        },
+    ))?;
     // A daemon that predates channel policies refuses the request.
     let policy = client
-        .call_as(&Request::ChannelPolicy {
+        .call_as(&Request::ChannelPolicy(api::op::ChannelPolicy {
             channel: channel.to_owned(),
-        })
+        }))
         .ok();
     Ok(Group {
         members,
@@ -1221,45 +1424,66 @@ fn details(client: &mut Client, channel: &str, detail: Detail) -> Result<Details
     }
 }
 
-fn write(client: &mut Client, request: &Request) -> Result<WriteResult, Error> {
-    let resolved;
-    let request = if matches!(request, Request::ChannelGrant { contact, .. } | Request::MessageDm { contact, .. } if contact.starts_with("contact:v"))
-    {
-        let mut next = request.clone();
-        let (Request::ChannelGrant { contact, .. } | Request::MessageDm { contact, .. }) =
-            &mut next
-        else {
-            unreachable!()
-        };
-        let bundle: api::CompactContactResolved = client.call_as(&Request::ContactResolve {
-            token: contact.clone(),
-        })?;
-        *contact = bundle.contact;
-        resolved = next;
-        &resolved
-    } else {
-        request
-    };
+/// An older authoring daemon would sign every target supplied by the desktop.
+pub(crate) fn protect_dm_references(status: &api::Status, mentions: &mut Vec<String>) {
+    if !status.private_dm_references {
+        mentions.clear();
+    }
+}
+
+fn write(client: &mut Client, mut request: Request) -> Result<WriteResult, Error> {
+    match &mut request {
+        Request::ChannelGrant(api::op::ChannelGrant { contact, .. })
+        | Request::MessageDm(api::op::MessageDm { contact, .. })
+            if contact.starts_with("contact:v") =>
+        {
+            let bundle: api::CompactContactResolved =
+                client.call_as(&Request::ContactResolve(api::op::ContactResolve {
+                    token: contact.clone(),
+                }))?;
+            *contact = bundle.contact;
+        }
+        Request::MessageSend(api::op::MessageSend {
+            channel, mentions, ..
+        })
+        | Request::MessageEdit(api::op::MessageEdit {
+            channel, mentions, ..
+        })
+        | Request::MessageForward(api::op::MessageForward {
+            channel, mentions, ..
+        }) if !mentions.is_empty()
+            && airc_api::text::parse_channel(channel).is_some_and(|id| id.is_direct()) =>
+        {
+            // Check on the writing connection. An older daemon may have
+            // replaced the one that supplied the workspace.
+            protect_dm_references(&client.check_version()?, mentions);
+        }
+        _ => {}
+    }
+    let request = &request;
     match request {
-        Request::ChannelCreate { .. }
-        | Request::ChannelJoin { .. }
-        | Request::ChannelDirect { .. } => client.call_as(request).map(WriteResult::Channel),
-        Request::ChannelInvite { .. } | Request::ChannelInviteCompact { .. } => {
+        Request::ChannelCreate(_) | Request::ChannelJoin(_) | Request::ChannelDirect(_) => {
+            client.call_as(request).map(WriteResult::Channel)
+        }
+        Request::ChannelInvite(_) | Request::ChannelInviteCompact(_) => {
             client.call_as(request).map(WriteResult::Invite)
         }
-        Request::ContactIssue { .. } => client.call_as(request).map(WriteResult::CompactContact),
-        Request::IgnoreSet { .. } => client.call_as(request).map(WriteResult::Ignores),
-        Request::ChannelRevokeBatch { .. } => client
+        Request::IntroductionPrivate(_) => client
+            .call_as::<api::IntroductionValue>(request)
+            .map(|v| WriteResult::Introduction(v.value)),
+        Request::ContactIssue(_) => client.call_as(request).map(WriteResult::CompactContact),
+        Request::IgnoreSet(_) => client.call_as(request).map(WriteResult::Ignores),
+        Request::ChannelRevokeBatch(_) => client
             .call_as(request)
             .map(WriteResult::MembershipRevocations),
-        Request::ProfileSet { .. } | Request::ProfileStatus { .. } => {
+        Request::ProfileSet(_) | Request::ProfileStatus(_) => {
             client.call_as(request).map(WriteResult::Profile)
         }
-        Request::MessageSend { .. }
-        | Request::MessageAttach { .. }
-        | Request::MessageDm { .. }
-        | Request::ChannelChangeMemberRole { .. }
-        | Request::SubchannelCreate { .. } => client.call_as(request).map(WriteResult::Written),
+        Request::MessageSend(_)
+        | Request::MessageAttach(_)
+        | Request::MessageDm(_)
+        | Request::ChannelChangeMemberRole(_)
+        | Request::SubchannelCreate(_) => client.call_as(request).map(WriteResult::Written),
         _ => client.call(request).map(|_| WriteResult::Updated),
     }
 }

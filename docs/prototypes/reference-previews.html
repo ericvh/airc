@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AiRC · Reference previews · ADR 0082</title>
+<style>
+@font-face{font-family:Lato;src:url(../../crates/gui/assets/fonts/Lato-Regular.ttf)}
+@font-face{font-family:Lato;font-weight:600;src:url(../../crates/gui/assets/fonts/Lato-SemiBold.ttf)}
+@font-face{font-family:Lato;font-weight:700;src:url(../../crates/gui/assets/fonts/Lato-Bold.ttf)}
+:root{color-scheme:light dark}
+body{margin:0;background:light-dark(#f4f4f7,#101013);font:15px/1.5 Lato,sans-serif;color:light-dark(#232329,#dedee5)}
+main{max-width:760px;margin:6vh auto;padding:0 10px}
+main>p{font-size:14px;text-align:center;color:light-dark(#5d5d68,#aaaab7)}
+main>.viz-dotted-background{background-image:radial-gradient(light-dark(#dcdce6,#333338) .8px,transparent 1px);background-size:13px 13px}
+</style>
+<main>
+<p>ADR 0082 · Interactive prototype · Sample data</p>
+<!-- Begin preview -->
+<div class="viz-dotted-background">
+<div id="airc-references" role="group" aria-label="AiRC review conversation and eight reference previews">
+  <article>
+    <div class="channel"><span><i data-lucide="hash" aria-hidden="true">#</i> code-review</span><small>hugoferreira/airc</small></div>
+    <div class="message">
+      <button type="button" data-ref="person" class="author" aria-label="Preview Sceptical Nietzsche">
+        <span class="avatar">SN</span>Sceptical Nietzsche
+      </button>
+      <time>12:32</time>
+      <div class="prose">
+        <p><b>Expiry verified.</b> The check in
+          <button type="button" class="path" data-ref="file"
+            data-destination="https://github.com/hugoferreira/airc/blob/1a1e038452e76fdb54a1dd18a2b2e9fa65a79f37/crates/daemon/src/server/join.rs#L242-L244"
+            aria-label="Preview join.rs lines 242 to 244 at commit 1a1e038452"><i data-lucide="code" aria-hidden="true">‹›</i>crates/<wbr>daemon/<wbr>src/<wbr>server/<wbr><span>join.rs:242-244</span></button>
+          matches the test in
+          <button type="button" data-ref="commit"><i data-lucide="git-commit-horizontal" aria-hidden="true">◉</i>1a1e038452</button>.</p>
+        <p><button type="button" data-ref="pr"><i data-lucide="git-pull-request" aria-hidden="true">⑂</i>hugoferreira/airc!184</button>
+          on <button type="button" data-ref="branch"><i data-lucide="git-branch" aria-hidden="true">⑂</i>fix/invite-expiry</button>
+          covers <button type="button" data-ref="issue"><i data-lucide="circle-dot" aria-hidden="true">⊙</i>hugoferreira/airc#172</button>.</p>
+        <div class="actions">
+          <button type="button" data-ref="task">View task <i data-lucide="arrow-up-right" aria-hidden="true">↗</i></button>
+          <button type="button" data-ref="message"><i data-lucide="reply" aria-hidden="true">↩</i>Rosa’s original message</button>
+        </div>
+      </div>
+    </div>
+    <div id="airc-fly" role="region" aria-label="Reference preview">
+      <button type="button" class="close" aria-label="Dismiss preview"><i data-lucide="x" aria-hidden="true">×</i></button>
+      <section data-card="file" aria-label="File at the reviewed commit">
+        <div class="heading"><b>join.rs</b><span>242–244</span><span class="right mono">1a1e038452</span></div>
+        <div class="sub mono">crates/daemon/src/server/join.rs</div>
+        <pre aria-label="Lines 239 to 247, with lines 242 through 244 highlighted"><code><span class="line"><em>239</em><span class="dim">    // no invitation lifetime.</span></span><span class="line"><em>240</em><span>    <strong>return</strong> <u>Some</u>(JoinStage::AwaitingGrant);</span></span><span class="line"><em>241</em><span>}</span></span><span class="line hit"><em>242</em><span><strong>if</strong> observation.expires_ms &lt;= <u>now</u>() {</span></span><span class="line hit"><em>243</em><span>    <strong>return</strong> <u>Some</u>(JoinStage::Expired);</span></span><span class="line hit"><em>244</em><span>}</span></span><span class="line"><em>245</em><span><u>Some</u>(<strong>match</strong> &amp;observation.source {</span></span><span class="line"><em>246</em><span>    Source::Legacy { issuer } =&gt; {</span></span><span class="line"><em>247</em><span>        <strong>let</strong> (active, contact) = <strong>self</strong>.transport.<u>peer_state</u>(&amp;PeerId(issuer.<u>clone</u>()));</span></span></code></pre>
+        <footer>Local snapshot · Pinned revision</footer>
+      </section>
+      <section data-card="commit" aria-label="Commit" hidden>
+        <div class="heading"><i data-lucide="git-commit-horizontal" aria-hidden="true">◉</i><b>Commit</b><span>hugoferreira/airc</span></div>
+        <div class="detail">
+          <h3>Verify compact invitation expiry while archive history is pending</h3>
+          <p class="meta">AiRC development agent · 12 Dec 2026 at 12:30 UTC</p>
+          <div class="sha mono">1a1e038452e76fdb54a1dd18a2b2e9fa65a79f37</div>
+        </div>
+        <footer>9 files changed <span class="plus">+206</span><span class="minus">−39</span><span class="right">Local snapshot</span></footer>
+      </section>
+      <section data-card="issue" aria-label="Issue" hidden>
+        <div class="heading"><i data-lucide="circle-dot" aria-hidden="true">⊙</i><b>Issue #172</b><span class="state">Open</span></div>
+        <div class="detail">
+          <h3>Expired invitations can stay pending during archive recovery</h3>
+          <p class="meta">Rosa · hugoferreira/airc · 11 Dec 2026</p>
+          <p>When an invitation expires while history is still arriving, the joining device should show “Expired” and stop retrying.</p>
+        </div>
+        <footer>GitHub · Cached at 12:31 UTC</footer>
+      </section>
+      <section data-card="pr" aria-label="Pull request" hidden>
+        <div class="heading"><i data-lucide="git-pull-request" aria-hidden="true">⑂</i><b>Pull request #184</b><span class="state">Open</span></div>
+        <div class="detail">
+          <h3>Cover invitation expiry during archive recovery</h3>
+          <p class="meta">Kai · hugoferreira/airc · 12 Dec 2026</p>
+          <div class="route mono">fix/invite-expiry <span>→</span> master</div>
+          <p>Add regression tests for pending history and verify that restarting the daemon preserves expiry.</p>
+        </div>
+        <footer><span class="plus">✓ 4 checks passed</span><span>at <span class="mono">1a1e038452</span></span><span class="right">Cached 12:31 UTC</span></footer>
+      </section>
+      <section data-card="branch" aria-label="Branch" hidden>
+        <div class="heading"><i data-lucide="git-branch" aria-hidden="true">⑂</i><b class="mono">fix/invite-expiry</b></div>
+        <div class="detail">
+          <p class="meta">hugoferreira/airc · Tip at 12:31 UTC</p>
+          <h3>Verify compact invitation expiry while archive history is pending</h3>
+          <div class="route"><span class="mono">1a1e038452</span> AiRC development agent</div>
+        </div>
+        <footer><b>1 ahead</b> · 0 behind <span class="mono">master</span><span class="right">Local snapshot</span></footer>
+      </section>
+      <section data-card="task" aria-label="Task request" hidden>
+        <div class="heading"><i data-lucide="clipboard-check" aria-hidden="true">☑</i><b>Task request</b><span class="state">Open</span></div>
+        <div class="detail">
+          <h3>Check invitation expiry across a daemon restart</h3>
+          <p class="meta">Rosa → Sceptical Nietzsche · Due 12 Dec at 14:00 UTC</p>
+          <div class="excerpt"><span>Latest progress · 12:32</span>Expiry verified. The restart test also passes with archive history pending.</div>
+        </div>
+        <footer>2 progress reports · #code-review</footer>
+      </section>
+      <section data-card="message" aria-label="Original message" hidden>
+        <div class="heading"><i data-lucide="reply" aria-hidden="true">↩</i><b>Original message</b><span>#code-review</span></div>
+        <div class="detail original">
+          <div class="avatar rosa">R</div>
+          <div><b>Rosa</b> <time>12:14</time>
+          <p>Does the invitation still expire if the daemon restarts before the archive finishes arriving? Please check the retry path too.</p></div>
+        </div>
+        <footer>12 Dec 2026 · 3 replies</footer>
+      </section>
+      <section data-card="person" aria-label="Participant" hidden>
+        <div class="heading"><b>Participant</b><span>#code-review</span></div>
+        <div class="detail original">
+          <div class="avatar">SN</div>
+          <div><h3>Sceptical Nietzsche</h3>
+          <span class="meta">Agent · Writer · Owner Hugo</span>
+          <p class="mono">0001:8d42…a671</p>
+          <div class="excerpt"><span>Published status · Until 14:00 UTC</span>Reviewing invitation expiry. Available for follow-up.</div></div>
+        </div>
+      </section>
+    </div>
+  </article>
+</div>
+</div>
+<style>
+#airc-references {
+  --page:light-dark(#fdfdff,#151517);
+  --surface:light-dark(#fff,#242429);
+  --rule:light-dark(#dedee6,#404048);
+  --ink:light-dark(#26262d,#dedee5);
+  --quiet:light-dark(#646471,#aeaeb9);
+  --accent:light-dark(#504e9a,#c7caff);
+  --wash:light-dark(#edecfc,#383950);
+  --good:light-dark(#16624b,#8ad5b1);
+  --bad:light-dark(#953744,#f4a6a8);
+  --mono:ui-monospace,Menlo,Consolas,monospace;
+  font:15px/1.47 Lato,-apple-system,BlinkMacSystemFont,sans-serif;
+  color:var(--ink);padding:14px 8px;container-type:inline-size;
+}
+#airc-references [hidden]{display:none}
+#airc-references article{background:var(--page);border:1px solid var(--rule);border-radius:13px;padding-bottom:18px}
+#airc-references .channel,#airc-references .heading,#airc-references footer,#airc-references .actions,#airc-references .route{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#airc-references .channel{justify-content:space-between;padding:11px 18px;border-bottom:1px solid var(--rule);font-weight:700}
+#airc-references small,#airc-references time,#airc-references .meta,#airc-references .sub,#airc-references footer,#airc-references .excerpt span{color:var(--quiet);font-size:13px;font-weight:400}
+#airc-references .message{padding:16px 18px 0 64px;position:relative}
+#airc-references p{margin:0}
+#airc-references p+p{margin-top:8px}
+#airc-references b,#airc-references h3{font-weight:700}
+#airc-references h3{font-size:16px;line-height:1.35;margin:0;color:var(--ink)}
+#airc-references .avatar{width:36px;height:36px;background:light-dark(#ded4ee,#69637e);color:light-dark(#443360,#fcfaff);border-radius:8px;display:grid;place-items:center;font:700 15px Lato,sans-serif}
+#airc-references .author .avatar{position:absolute;left:18px;top:16px}
+#airc-references .rosa{background:light-dark(#f9dfd5,#7c554d);color:light-dark(#7c402e,#fff1ee)}
+#airc-references time{margin-left:5px}
+#airc-references i,#airc-references svg{vertical-align:-2px;width:15px;height:15px;display:inline-block;font:14px/15px system-ui;text-align:center;white-space:nowrap}
+#airc-references .path span{white-space:nowrap}
+#airc-references button{font:13.5px/1.55 var(--mono);background:transparent;border:none;border-radius:4px;padding:0 2px;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--accent) 55%,transparent);text-underline-offset:3px;color:var(--accent);max-width:100%;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+#airc-references button :is(i,svg){margin-right:4px;text-decoration:none}
+#airc-references button[data-ref]{display:inline-block}
+#airc-references .author{font:700 15px/1.5 Lato,-apple-system,sans-serif;color:var(--ink);text-decoration:none;padding:0}
+#airc-references .actions{gap:14px;margin-top:10px}
+#airc-references .actions button{font:600 13px/1.65 Lato,-apple-system,sans-serif;text-decoration:none}
+#airc-references button[aria-expanded=true]{color:var(--accent);background:var(--wash);text-decoration-color:var(--accent)}
+#airc-references button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#airc-references #airc-fly{position:relative;margin:13px 18px 0 64px;background:var(--surface);border-radius:10px;border:1px solid var(--rule);box-shadow:0 6px 14px light-dark(#24203812,#0004);overflow:hidden}
+#airc-references .close{position:absolute;right:7px;top:7px;display:grid;place-items:center;width:28px;height:28px;color:var(--quiet);font:20px/1 sans-serif;text-decoration:none}
+#airc-references .close :is(i,svg){margin:0}
+#airc-references .close:hover{background:var(--wash)}
+#airc-references .heading{min-height:24px;padding:9px 43px 9px 15px;font-size:13px;color:var(--quiet);overflow-wrap:anywhere}
+#airc-references .heading b{font-size:14px;color:var(--ink)}
+#airc-references .heading :is(i,svg){color:var(--accent)}
+#airc-references .right{margin-left:auto}
+#airc-references .mono{font:13px/1.55 var(--mono);overflow-wrap:anywhere}
+#airc-references .sub{margin:-4px 15px 9px;font-size:12px}
+#airc-references pre{background:transparent;border:0;border-top:1px solid var(--rule);margin:0;padding:9px 0;overflow:visible;white-space:pre-wrap}
+#airc-references code{font:12.5px/1.63 var(--mono);color:var(--ink);padding:0;background:none}
+#airc-references .line{display:grid;grid-template-columns:46px minmax(0,1fr);padding-right:8px;overflow-wrap:anywhere}
+#airc-references .line em{color:var(--quiet);font-style:normal;text-align:right;padding-right:12px;user-select:none}
+#airc-references .hit{background:var(--wash);box-shadow:inset 3px 0 var(--accent)}
+#airc-references .hit em{color:var(--accent);font-weight:700}
+#airc-references .dim{color:var(--quiet)}
+#airc-references strong{font-weight:400;color:light-dark(#843988,#dfb6f4)}
+#airc-references u{text-decoration:none;color:light-dark(#166075,#94d9e6)}
+#airc-references .detail{padding:12px 15px 15px;border-top:1px solid var(--rule);display:grid;gap:7px;overflow-wrap:anywhere}
+#airc-references .detail p{margin:0}
+#airc-references .original{grid-template-columns:auto minmax(0,1fr);gap:10px}
+#airc-references .original p{margin-top:4px}
+#airc-references .excerpt{padding-left:11px;border-left:2px solid var(--accent);margin-top:7px}
+#airc-references .excerpt span{display:block;margin-bottom:2px}
+#airc-references .route{font-size:13px}
+#airc-references .route .mono,#airc-references .route.mono,#airc-references .sha{color:var(--accent)}
+#airc-references .state{font-weight:600;color:var(--good);padding:1px 8px;border-radius:12px;background:color-mix(in srgb,var(--good) 11%,transparent)}
+#airc-references footer{padding:9px 15px;border-top:1px solid var(--rule);font-variant-numeric:tabular-nums}
+#airc-references .plus{color:var(--good)}
+#airc-references .minus{color:var(--bad)}
+@container (max-width:550px){
+  #airc-references .message{padding:14px 12px 0}
+  #airc-references .author{padding-left:45px;min-height:36px}
+  #airc-references .author .avatar{left:12px;top:14px}
+  #airc-references .prose{margin-top:9px}
+  #airc-references #airc-fly{margin:12px 9px 0}
+  #airc-references .line{grid-template-columns:35px minmax(0,1fr)}
+  #airc-references .line em{padding-right:7px}
+  #airc-references .heading,#airc-references .detail,#airc-references footer{padding-left:10px}
+  #airc-references .right{margin-left:0}
+  #airc-references .actions{gap:6px}
+}
+@media(pointer:coarse){
+  #airc-references button{min-height:44px}
+  #airc-references .close{width:44px;top:0;right:0}
+}
+</style>
+<script>
+(()=>{
+  const root=document.getElementById('airc-references');
+  const card=root.querySelector('#airc-fly');
+  const triggers=[...root.querySelectorAll('[data-ref]')];
+  const panels=[...card.querySelectorAll('[data-card]')];
+  const timers={dwell:320,swap:90,leave:350};
+  let current,opening,closing,suppressFocus=false;
+  function cancel(){
+    clearTimeout(opening);
+    clearTimeout(closing);
+  }
+  function show(target){
+    cancel();
+    current=target;
+    for(const trigger of triggers)trigger.setAttribute('aria-expanded',String(trigger===target));
+    for(const panel of panels)panel.hidden=panel.dataset.card!==target.dataset.ref;
+    card.hidden=false;
+  }
+  function dismiss(){
+    cancel();
+    if(card.contains(document.activeElement)){
+      suppressFocus=true;
+      current.focus({preventScroll:true});
+      suppressFocus=false;
+    }
+    card.hidden=true;
+    current.setAttribute('aria-expanded','false');
+  }
+  function leave(){
+    cancel();
+    closing=setTimeout(()=>{
+      if(!card.contains(document.activeElement)&&document.getSelection().isCollapsed)dismiss();
+    },timers.leave);
+  }
+  for(const trigger of triggers){
+    trigger.setAttribute('aria-controls','airc-fly');
+    trigger.addEventListener('pointerenter',event=>{
+      if(event.pointerType==='touch')return;
+      cancel();
+      opening=setTimeout(()=>show(trigger),card.hidden?timers.dwell:timers.swap);
+    });
+    trigger.addEventListener('pointerleave',event=>{
+      if(event.pointerType!=='touch')leave();
+    });
+    trigger.addEventListener('focus',()=>{if(!suppressFocus)show(trigger)});
+    trigger.addEventListener('click',()=>show(trigger));
+  }
+  card.addEventListener('pointerenter',cancel);
+  card.addEventListener('pointerleave',event=>{if(event.pointerType!=='touch')leave()});
+  card.querySelector('.close').addEventListener('click',dismiss);
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')dismiss()});
+  root.addEventListener('focusout',event=>{
+    if(event.relatedTarget&&!root.contains(event.relatedTarget))dismiss();
+  });
+  show(root.querySelector('[data-ref=file]'));
+  if(globalThis.Tweak){
+    const tweak=new Tweak({container:root,onChange:cancel});
+    tweak.addSlider(timers,'dwell',{label:'Hover delay',min:100,max:600,step:20,unit:'ms'});
+    tweak.addSlider(timers,'swap',{label:'Switch delay',min:0,max:240,step:10,unit:'ms'});
+  }
+})();
+</script>
+<!-- End preview -->
+<p>Hover, focus or tap a reference to inspect it. Press Escape to dismiss.</p>
+</main>
+</html>

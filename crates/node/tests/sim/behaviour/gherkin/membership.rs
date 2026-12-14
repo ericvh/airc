@@ -220,6 +220,14 @@ fn same_entries(s: &mut Scenario, first: String, second: String) {
     );
 }
 
+#[then(regex = r"^the replicas for (\w+) and (\w+) have the same tips$")]
+fn same_tips(s: &mut Scenario, first: String, second: String) {
+    let c = s.channel();
+    let mut tips = |name: &str| c.world.node(&c.participants[name].0).tips(&c.id);
+    let first = tips(&first);
+    assert_eq!(first, tips(&second));
+}
+
 #[when(
     regex = r"^(\w+) checks for expiry of (\w+) (?:(\d+) minutes after admission|(\d+) seconds? after the default lifetime)$"
 )]

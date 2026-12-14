@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 airc-proto.workspace = true
+airc-web.workspace = true
 airc-api.workspace = true
 airc-daemon.workspace = true
 airc-state.workspace = true
@@ -38,7 +39,9 @@ plist = "1.10"
 rustix = { version = "1.1", default-features = false, features = ["process"] }
 
 [dev-dependencies]
+tungstenite = "0.30"
 airc-node.workspace = true
+airc-store.workspace = true
 assert_cmd = "2"
 cucumber = { package = "airc-testing", path = "../testing" }
 insta = "1"

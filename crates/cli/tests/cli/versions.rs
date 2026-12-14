@@ -1,7 +1,7 @@
 //! A current daemon exchanging version observations with a loopback wire fixture.
 
 use std::num::NonZeroU8;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use airc_api::text::{parse_peer_addr, peer_addr};
@@ -15,6 +15,179 @@ use predicates::prelude::PredicateBooleanExt;
 use serde_json::json;
 
 use crate::common::{Party, peer_entry, text};
+
+#[test]
+fn offline_member_learns_deletion_after_restart() {
+    check_offline_deletion(None);
+}
+
+#[test]
+#[ignore = "requires AIRC_TEST_BEFORE_LIFECYCLE pointing at a pre-lifecycle daemon"]
+fn offline_member_learns_deletion_after_lifecycle_upgrade() {
+    let previous = PathBuf::from(
+        std::env::var_os("AIRC_TEST_BEFORE_LIFECYCLE").expect("supply a pre-lifecycle build"),
+    );
+    check_offline_deletion(Some(&previous));
+}
+
+fn check_offline_deletion(previous: Option<&Path>) {
+    let current = assert_cmd::cargo::cargo_bin("airc");
+    let initial_build = previous.unwrap_or(&current);
+    let options = ["--no-relay", "--loopback"];
+    let mut owner = Party::new("offline-owner");
+    let mut member = Party::new("offline-member");
+    owner.start_daemon_using(initial_build, &options);
+    member.start_daemon_using(initial_build, &options);
+    let initial = member.json(&["daemon", "status"]);
+    let endpoint = text(&initial, "endpoint");
+    let group = text(
+        &owner.json(&["channel", "create", "Offline deletion"]),
+        "channel",
+    );
+    crate::common::invite_writer(&owner, &member, &group);
+    member.json(&["message", "send", &group, "Before deletion"]);
+    owner.sees(&group, &["Before deletion"]);
+    let lifecycle = ["channel", "lifecycle", &group];
+    if previous.is_some() {
+        let request = airc_api::api::Request::ChannelLifecycleStatus(
+            airc_api::api::op::ChannelLifecycleStatus {
+                channel: group.clone(),
+            },
+        );
+        let error = member.call_result(&request).unwrap_err();
+        assert!(
+            error.unknown_operation(request.operation().as_str()),
+            "{error}"
+        );
+    }
+
+    member.stop();
+    owner.restart();
+    let digest = crate::common::delete_group_using(&mut owner, &group, &current, &options);
+    owner.stop();
+
+    // The owner stays offline until the member has reopened its own history.
+    member.start();
+    let upgraded = member.json(&["daemon", "status"]);
+    assert_eq!(upgraded["identity"], initial["identity"]);
+    assert_eq!(upgraded["endpoint"], endpoint);
+    assert_eq!(upgraded["release"]["version"], BUILD_VERSION);
+    if previous.is_some() {
+        assert!(kept_upgrade_copy(&member.dir));
+    }
+    assert_eq!(member.json(&lifecycle)["state"], "open");
+    assert_eq!(member.chats(&group), ["Before deletion"]);
+
+    owner.start();
+    member.json(&[
+        "peer",
+        "add",
+        &text(&owner.json(&["daemon", "status"]), "addr"),
+    ]);
+    let check_deleted = |member: &Party, status: serde_json::Value| {
+        assert_eq!(status["state"], "deleted");
+        assert_eq!(status["proof"], digest);
+        assert_eq!(status["purge"], "complete");
+        assert_eq!(
+            member.error(&["message", "read", &group]),
+            ("deleted_channel".into(), 1)
+        );
+    };
+    let deleted = member.until(&lifecycle, |s| s["purge"] == "complete");
+    check_deleted(&member, deleted);
+    owner.until(&lifecycle, |s| {
+        assert_eq!(s["proof"], digest);
+        s["proof_peers"] == json!([endpoint]) && s["deletion_claim_peers"] == json!([endpoint])
+    });
+    owner.stop();
+    member.restart();
+    check_deleted(&member, member.json(&lifecycle));
+}
+
+#[test]
+#[ignore = "requires AIRC_TEST_BEFORE_CLAIMS pointing at a daemon with deletion but no signed claims"]
+fn deletion_across_claim_versions_with_either_peer_upgrading() {
+    let previous = PathBuf::from(
+        std::env::var_os("AIRC_TEST_BEFORE_CLAIMS").expect("supply a pre-claim build"),
+    );
+    let current = assert_cmd::cargo::cargo_bin("airc");
+    check_deletion_upgrade(&current, &previous);
+    check_deletion_upgrade(&previous, &current);
+}
+
+fn check_deletion_upgrade(owner_build: &Path, member_build: &Path) {
+    let options = ["--no-relay", "--loopback"];
+    let mut owner = Party::new("delete-owner");
+    let mut member = Party::new("delete-member");
+    owner.start_daemon_using(owner_build, &options);
+    member.start_daemon_using(member_build, &options);
+    let owner_status = owner.json(&["daemon", "status"]);
+    let initial = member.json(&["daemon", "status"]);
+    assert_ne!(
+        initial["release"]["version"],
+        owner_status["release"]["version"]
+    );
+    let endpoint = text(&initial, "endpoint");
+    let group = text(
+        &owner.json(&["channel", "create", "Delete across versions"]),
+        "channel",
+    );
+    crate::common::invite_writer(&owner, &member, &group);
+    owner.json(&["message", "send", &group, "Before deletion"]);
+    member.sees(&group, &["Before deletion"]);
+
+    let digest = crate::common::delete_group_using(&mut owner, &group, owner_build, &options);
+    let lifecycle = ["channel", "lifecycle", &group];
+    let read = ["message", "read", &group];
+    let reconnect = |owner: &Party, member: &Party| {
+        member.json(&[
+            "peer",
+            "add",
+            &text(&owner.json(&["daemon", "status"]), "addr"),
+        ]);
+    };
+    reconnect(&owner, &member);
+    let deleted = member.until(&lifecycle, |s| s["purge"] == "complete");
+    assert_eq!(deleted["state"], "deleted");
+    assert_eq!(deleted["proof"], digest);
+    assert_eq!(member.error(&read), ("deleted_channel".into(), 1));
+    owner.until(&lifecycle, |s| {
+        assert_eq!(s["proof"], digest);
+        assert!(s.get("deletion_claim_peers").is_none());
+        s["proof_peers"] == json!([endpoint])
+    });
+
+    // Each peer must reopen the decision without help from the other.
+    owner.stop();
+    member.restart();
+    let upgraded = member.json(&["daemon", "status"]);
+    assert_eq!(upgraded["release"]["version"], BUILD_VERSION);
+    assert_eq!(upgraded["endpoint"], endpoint);
+    assert_eq!(upgraded["identity"], initial["identity"]);
+    let reopened = member.json(&lifecycle);
+    assert_eq!(reopened["state"], "deleted");
+    assert_eq!(reopened["proof"], digest);
+    assert_eq!(reopened["purge"], "complete");
+    assert_eq!(member.error(&read), ("deleted_channel".into(), 1));
+
+    member.stop();
+
+    owner.start();
+    let current_owner = owner.json(&["daemon", "status"]);
+    assert_eq!(current_owner["release"]["version"], BUILD_VERSION);
+    assert_eq!(current_owner["endpoint"], owner_status["endpoint"]);
+    let offline = owner.json(&lifecycle);
+    assert_eq!(offline["proof"], digest);
+    assert!(offline.get("proof_peers").is_none());
+    assert!(offline.get("deletion_claim_peers").is_none());
+
+    member.start();
+    reconnect(&owner, &member);
+    owner.until(&lifecycle, |s| {
+        assert_eq!(s["proof"], digest);
+        s["proof_peers"] == json!([endpoint]) && s["deletion_claim_peers"] == json!([endpoint])
+    });
+}
 
 #[test]
 #[ignore = "requires AIRC_TEST_BEFORE_GUIDES pointing at a sync 9 or 10 pre-guide binary"]

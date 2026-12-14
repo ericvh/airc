@@ -1,0 +1,7 @@
+--- a/crates/node/src/node/lifecycle/purge.rs
++++ b/crates/node/src/node/lifecycle/purge.rs
+@@ -24,3 +24,3 @@
+         let routing = replica.lifecycle_routing();
+-        let members = routing.admitted_identities().cloned().collect();
++        let members = routing.members.keys().cloned().collect();
+         let mailboxes = routing.known_mailboxes.clone();

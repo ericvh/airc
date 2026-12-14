@@ -1,0 +1,9 @@
+--- a/crates/runtime/src/driver.rs
++++ b/crates/runtime/src/driver.rs
+@@ -58,5 +58,5 @@
+         journal.checkpoint(node)?;
+     } else if !stored.is_empty() {
+-        journal.append(stored)?;
++        for record in stored { journal.append(std::slice::from_ref(record))?; }
+     }
+     while let Some((channel, proof)) = node.take_lifecycle_candidate() {

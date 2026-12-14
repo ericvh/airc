@@ -32,13 +32,13 @@ pub(super) fn vote(command: VoteCommand, session: &Session) -> Result<Output, Fa
             idem,
         } => written(
             "Opened vote",
-            session.call(Request::VoteDeclare {
+            session.call(Request::VoteDeclare(api::op::VoteDeclare {
                 channel,
                 name,
                 deadline_ms,
                 options: electorate.into(),
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         VoteCommand::Cast {
             channel,
@@ -49,30 +49,34 @@ pub(super) fn vote(command: VoteCommand, session: &Session) -> Result<Output, Fa
         } => {
             let approve = matches!(ballot, BallotArg::Approve);
             let request = match epoch {
-                Some(epoch) => Request::VoteCastInEpoch {
+                Some(epoch) => Request::VoteCastInEpoch(api::op::VoteCastInEpoch {
                     channel,
                     contract,
                     epoch,
                     approve,
                     idem: idem.idem,
-                },
-                None => Request::VoteCast {
+                }),
+                None => Request::VoteCast(api::op::VoteCast {
                     channel,
                     contract,
                     approve,
                     idem: idem.idem,
-                },
+                }),
             };
             written("Cast ballot", session.call(request)?)
         }
-        VoteCommand::List { channel } => format_list(session.call(Request::VoteList { channel })?),
+        VoteCommand::List { channel } => {
+            format_list(session.call(Request::VoteList(api::op::VoteList { channel }))?)
+        }
     }
 }
 
 pub(super) fn quorum(command: QuorumCommand, session: &Session) -> Result<Output, Failure> {
     let (verb, request) = match command {
         QuorumCommand::List { channel } => {
-            return format_list(session.call(Request::QuorumList { channel })?);
+            return format_list(
+                session.call(Request::QuorumList(api::op::QuorumList { channel }))?,
+            );
         }
         QuorumCommand::Declare {
             channel,
@@ -84,7 +88,7 @@ pub(super) fn quorum(command: QuorumCommand, session: &Session) -> Result<Output
             idem,
         } => (
             "Declared",
-            Request::QuorumDeclare {
+            Request::QuorumDeclare(api::op::QuorumDeclare {
                 channel,
                 name,
                 slots,
@@ -92,7 +96,7 @@ pub(super) fn quorum(command: QuorumCommand, session: &Session) -> Result<Output
                 margin_ms,
                 options: electorate.into(),
                 idem: idem.idem,
-            },
+            }),
         ),
         QuorumCommand::Acquire {
             action,
@@ -100,48 +104,48 @@ pub(super) fn quorum(command: QuorumCommand, session: &Session) -> Result<Output
             auto_renew,
         } => (
             "Requested lease",
-            Request::QuorumAcquire {
+            Request::QuorumAcquire(api::op::QuorumAcquire {
                 channel: action.channel,
                 contract: action.contract,
                 token,
                 auto_renew,
                 idem: action.idem.idem,
-            },
+            }),
         ),
         QuorumCommand::Renew(scope) => (
             "Requested renewal",
-            Request::QuorumRenew {
+            Request::QuorumRenew(api::op::QuorumRenew {
                 channel: scope.action.channel,
                 contract: scope.action.contract,
                 grant: scope.grant,
                 idem: scope.action.idem.idem,
-            },
+            }),
         ),
         QuorumCommand::Release(scope) => (
             "Requested release",
-            Request::QuorumRelease {
+            Request::QuorumRelease(api::op::QuorumRelease {
                 channel: scope.action.channel,
                 contract: scope.action.contract,
                 grant: scope.grant,
                 idem: scope.action.idem.idem,
-            },
+            }),
         ),
         QuorumCommand::Propose(action) => (
             "Published candidate with",
-            Request::QuorumPropose {
+            Request::QuorumPropose(api::op::QuorumPropose {
                 channel: action.channel,
                 contract: action.contract,
                 idem: action.idem.idem,
-            },
+            }),
         ),
         QuorumCommand::Ack { action, candidate } => (
             "Acknowledged with",
-            Request::QuorumAck {
+            Request::QuorumAck(api::op::QuorumAck {
                 channel: action.channel,
                 contract: action.contract,
                 candidate,
                 idem: action.idem.idem,
-            },
+            }),
         ),
     };
     written(verb, session.call(request)?)
@@ -166,7 +170,7 @@ fn format_list(value: Value) -> Result<Output, Failure> {
                 state.parent.clone(),
                 state.author.clone(),
                 state.author_owner.clone(),
-                optional(state.author_kind.as_deref()),
+                optional(state.author_kind.map(airc_api::api::AssertedKind::as_str)),
                 state.owners.len().to_string(),
                 state.required.to_string(),
                 optional(outcome(state)),
@@ -189,7 +193,9 @@ fn format_state(state: &api::Quorum) -> String {
         api::name(&state.kind),
         state.author,
         state.author_owner,
-        state.author_kind.as_deref().unwrap_or("-"),
+        state
+            .author_kind
+            .map_or("-", airc_api::api::AssertedKind::as_str),
         state.required,
         state.owners.len(),
     );

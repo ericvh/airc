@@ -112,9 +112,13 @@ needs crate-internal access, and point the runner at the same feature
 directory. Each ADR names which applies.
 
 Keep one `step_catalog.md` in each crate's `tests/features/` directory.
-Group steps by the action or observation they express and link to their
-bindings. The catalog lets authors find an existing matcher before
-adding a step.
+Group steps by action or observation so authors can find an existing
+matcher before adding a step. Link each matcher to its Rust source file
+without a line anchor so edits above the binding leave the catalog
+unchanged. Use the `catalog_path` from the
+[step inventory](../scripts/step-inventory.py) as the relative link target.
+The inventory uses line and column numbers to match compiled steps to
+their definitions.
 
 Each crate that runs features takes `airc-testing` as a development
 dependency, under the name `cucumber`, and no direct `cucumber` or
@@ -133,7 +137,7 @@ hand and leaves the secrets out.
 Tokio entry points, and the step-argument parsing that more than one
 test target uses (`arguments::names`, `arguments::quoted`,
 `arguments::rows`). The
-CLI, Daemon, Node, Protocol, Runtime, State and Store runners use it.
+CLI, Crypto, Daemon, Keys, Node, Protocol, Runtime, State and Store runners use it.
 Step definitions, scenario state, fixtures,
 boundary observations, and domain assertions stay in their owning
 crates. A helper moves into `airc-testing` once a second test target
@@ -144,6 +148,47 @@ needs it.
 [CLI runner: `scenarios`](../crates/cli/tests/cli/behaviour/gherkin.rs)
 
 ## Migration records
+
+### Keys
+
+[ADR 0042](adr/0042-keys-behaviour-tests.md#verification) maps the
+11 original tests to six features and the concurrent upgrade check.
+The post-quantum retry adds an example to the same credential move
+outline. The wrong storage mode failed at the feature line with the
+actual mode. In a local debug build the target went from 0.79 s to
+3.11 s for 31 scenarios and the concurrency test. The features have
+251 lines and the bindings 442 at that measurement, excluding the shared
+file fixtures. The expanded matrix passed 40 scenarios and 389 steps
+plus the concurrent upgrade test on macOS. Hybrid upgrades and rotation
+use the same steps. Current-file moves compare all four keys. The
+credential replacement check follows the directory sync guarantee.
+The [recovery scenarios](../crates/keys/tests/features/credential-store/recovery.feature)
+exercise the [key storage contract](daemon.md#keys-at-rest). Version 2
+upgrades preserve signing, KEM and endpoint keys. Rotation changes only
+the peer authentication key. Until the directory sync is confirmed,
+both the published file and the previous file must open with the same
+credential store.
+
+Review found that counting the two entries could miss unusable contents.
+The tests now reopen each file through its own reference. They replace
+only the file for rollback and compare the original peer key after
+rotation. An upgrade has no earlier peer key to compare. The Unix
+permission check stays in the backup scenarios. Each suite runs both
+operations with sync unavailable and with a reported sync error. The
+latter must reach the caller. A conflicting backup still checks removal
+of a credential that was never published.
+
+The fixture uses an in-memory store and real temporary files. It supplies
+the publication outcome after the file write. It cannot reproduce power
+loss, platform credential service failures or Windows filesystem behavior
+on macOS. Native Windows verification remains open.
+
+The seven features now contain 314 lines and the bindings 537 lines.
+The full macOS run passed 52 scenarios and 485 steps, plus the concurrent
+upgrade check. The [mutation patches](../crates/keys/tests/mutations)
+respectively exposed one orphaned entry, six unreadable replacements,
+twelve wrong retirement decisions and six unreadable prior files.
+
 
 Each crate adds a subsection here with the records from step 6.
 
@@ -670,7 +715,7 @@ target and observes that the target remains absent.
 | Default values, each settings form, and validation diagnostics | The reading feature compares the complete configuration, including a block relay list with direct paths disabled. The absent file leaves the directory absent after a confirmed read or open. |
 | Settings round trip and serialized list form | The saving feature varies the network options, checks the literal version and list prefix, and observes that switching a relay-only configuration to direct-only keeps name advertising enabled until the operator changes it. |
 | A current file is not rewritten and a future version is refused | Opening a current file preserves the original CRLF and comment. Reading, opening, or saving against a newer file reports the found and supported versions and preserves its bytes. |
-| An older file reads without writes and opens with a backup | The upgrade feature checks the version 2 header, disabled name advertisement, original bytes at `daemon.yaml.v1`, and a successful read after upgrade. A version 1 file specifying `advertise_name` fails before backup creation. |
+| An older file reads without writes and opens with a backup | The upgrade feature checks the version 3 header, name advertisement, the default retry ceiling, original bytes at `daemon.yaml.v1` or `daemon.yaml.v2`, and a successful read after upgrade. A version 1 file specifying `advertise_name` fails before backup creation. |
 | Relay options, URL recognition, and unusual saved relay addresses | The relay feature checks replacements without changing the other routing setting, the direct-path reset for no relay, and URL forms. The reading feature loads the legacy address and reports it as the only unusual address. |
 
 [Relocation feature](../crates/state/tests/features/directory/relocation.feature) ·
@@ -694,14 +739,73 @@ a zero limit, timeout, and clearing a queue with an active send. The
 one-place scenario reuses the two-place scenario's steps. A paused
 clock and transport acknowledgements give distinct observations of
 admission, completion, and cancellation. The original outbox test
-moved to this feature. The journal tests still run in Rust.
+moved to this feature. The original journal migration ran 55 scenarios.
+With introductions, later versions and mixed driver batches, the journal
+runner passed 108 scenarios and 626 steps on macOS. A failure on the
+second insert leaves only a previous renewal after reopening. A cutoff
+between two chats restores both in order with no tail.
+[Journal evidence](adr/0045-runtime-behaviour-tests.md#journal-evidence)
+records the assertion map, backed by 236 feature lines and 864 binding
+lines. The additional rehearsal rows reuse the lock and directory
+observations. Before migration the Runtime library took 2.00 s locally. The combined integration target took 15.14 s including a real compaction retry delay.
 [Outbox feature](../crates/runtime/tests/features/outbox/admission.feature) ·
 [ADR 0045 evidence](adr/0045-runtime-behaviour-tests.md#outbox-evidence)
+
+### Crypto
+
+[ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md) moves the ten
+Classic, registry and display tests and six hybrid tests to 40 scenarios.
+The suite rows reuse the signing, KEM and encryption steps. The RFC and
+X-Wing fixtures remain independent inputs. The generated scalar check,
+export tool and measurements stay in Rust.
+The original six features had 160 lines and the bindings 378. The new runner took
+0.74 s locally. The baseline unit tests took 0.01 s and the hybrid
+target included the generated scalar check.
+
+The two native [fingerprint](../crates/crypto/tests/features/keys/fingerprints.feature)
+tests became five examples. For bytes 0 through 31, an independent
+Python SHA-384 calculation reproduced all three suite-tagged peer
+fingerprints and the invitation and contact verifiers. Each field,
+including the domain, has a big-endian 64-bit length prefix. The suite
+is a big-endian 16-bit field. Both compact cases check redacted debug
+output. The Crypto runner passed 45 scenarios and 133 steps on macOS.
+
+**Mutation limit.** The generated removal of `CompactSecret::drop`
+survived. The implementation calls `zeroize` there. A safe public
+interface cannot observe the bytes of a value after destruction.
+Review that call when changing the representation. The verifier and
+debug checks establish no guarantee about erasure after drop.
 
 ### Protocol
 
 [ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md), started on
-2026-12-10 with body validation. The existing tests are not yet moved.
+2026-12-10 with body validation. Nine envelope tests and both
+commitment tests have moved. Twelve signing scenarios cover strict
+decoding, sender and receiver agreement, peeking, retry keys, author,
+domain, suite and tampering. Nine commitment rows preserve the existing
+Classic pins and record the current bytes for two more suites with
+the same synthetic inputs. These new pins detect drift within this
+implementation. Wrong expectations reported `Crypto(InvalidSignature)`
+at `signing.feature:27` and the computed digest at `pinned.feature:8`.
+The 65 new feature lines use 243 lines of bindings. The local behaviour
+target went from 2.26 s to 2.61 s.
+
+Six more native tests moved to 47 scenarios covering addressing, span
+boundaries, profiles and delegation. The existing message-size outline
+also covers the oversized text assertion. The new cases check ordered
+overlap, mismatched avatar formats and both sides of the chain limit.
+The [introduction scenarios](adr/0078-private-references-and-introductions.md#verification)
+are separate from the migration.
+
+The four revision tests, two hybrid tests and two sealing and wrap tests
+from `protocol.rs` became 21 scenarios. [Revisions](../crates/proto/tests/features/content/revisions.feature)
+check detached header signatures and IDs, changed ciphertext, forks,
+both inclusive edit boundaries, stream and author, a missing or different
+retraction target and the reason byte limit. [Sealing](../crates/proto/tests/features/keys/sealing.feature)
+checks chain, key and position, wrap context, both ends of an
+encapsulation and the largest hybrid update. All three suites exercise
+detachment and wrapping. The Protocol runner passed 488 scenarios and
+1,839 steps on macOS.
 
 - **First family.** `tests/features/body/`: the stateless rules of the
   bodies, in eight features with 63 rules and 336 scenarios. A
@@ -755,9 +859,7 @@ moved to this feature. The journal tests still run in Rust.
   with them misses only the 51 in `limits.rs`.
 - **Not covered.**
   - Forge addresses, forge links of a sub-channel edit, cards,
-    statuses, key requests, and retractions: tests in
-    `tests/protocol.rs` and `tests/revisions.rs` state them, and they
-    move with those tests.
+    statuses and key requests remain with `tests/protocol.rs`.
   - A list of recipients, dependents, or observers that is out of
     order in a key update: the binding sorts the wraps, so a scenario
     states only a recipient that appears two times.

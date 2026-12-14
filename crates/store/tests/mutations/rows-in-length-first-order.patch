@@ -1,11 +1,9 @@
 --- a/crates/store/src/lib.rs
 +++ b/crates/store/src/lib.rs
-@@ -466,7 +466,7 @@
-         } = read_head(&transaction, path)?;
-         let rows = {
-             let mut statement = transaction
--                .prepare("SELECT key, value FROM rows ORDER BY key")
-+                .prepare("SELECT key, value FROM rows ORDER BY length(key), key")
-                 .map_err(sqlite)?;
-             let rows = statement
-                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+@@ -575,5 +575,5 @@
+         // Scan sequentially instead of seeking from the index into the table
+         // for every entry. Sort the unique keys after releasing the snapshot.
+-        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
++        rows.sort_unstable_by(|a, b| (a.0.len(), &a.0).cmp(&(b.0.len(), &b.0)));
+         let log = Self {
+             path: path.to_owned(),

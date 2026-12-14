@@ -28,12 +28,22 @@ hex = "0.4"
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
 ml-kem = { version = "0.3.4", features = ["hazmat", "zeroize"] }
 
-p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "precomputed-tables", "std"] }
 sha2 = { version = "0.11", default-features = false }
 x-wing = { version = "=0.1.1", features = ["hazmat", "zeroize"] }
 
 [dev-dependencies]
+airc-crypto = { path = ".", features = ["insecure-test-suite", "test-utils"] }
+cucumber = { package = "airc-testing", path = "../testing" }
 smallvec = "1.16"
 
 [lints]
 workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+# P-384 verification of hybrid signatures (ADR 0089). The transport
+# already links AWS-LC through rustls; it does not build for the browser.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }

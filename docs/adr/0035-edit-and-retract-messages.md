@@ -272,7 +272,7 @@ Required:
 
 Recorded on 2026-12-09:
 
-- Proto (`crates/proto/tests/revisions.rs`): a version 21 header without
+- Proto (`crates/proto/tests/features/content/revisions.feature`): a version 21 header without
   its body verifies with the ID of the full envelope, a body that does not
   match its commitment is refused, two headers at one position form a fork
   proof, version 21 admits the new bodies and earlier versions refuse

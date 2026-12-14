@@ -94,7 +94,7 @@ pub struct ActivityItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<AvatarInfo>,
     /// Kind of participant asserted by the owner.
-    pub participant_kind: Option<String>,
+    pub participant_kind: Option<super::AssertedKind>,
     /// Whether this identity still has the event unread.
     pub unread: bool,
     /// Reaction group, for this kind of row only.

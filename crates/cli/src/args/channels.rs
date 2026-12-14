@@ -518,6 +518,101 @@ pub(crate) enum ChannelGuideCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum ContactCommand {
+    /// Ask FIRST privately before inviting SECOND. Use full signing identities.
+    Introduce {
+        /// First participant to ask.
+        first: String,
+        /// Second participant to ask.
+        second: String,
+    },
+    /// Review outgoing introductions and received contacts.
+    Introductions {
+        /// Continue from a previous page.
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Show pending introductions. A dishonest introducer could substitute contact keys.
+    Requests {
+        /// Continue a previous scan, including after an empty page.
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Export this exact signed request for the owner's local review.
+    Evidence {
+        /// Local introduction request.
+        request: String,
+    },
+    /// Owner permission for one agent request and chosen signing identity.
+    Permit {
+        /// Signed request from contact evidence.
+        evidence: String,
+        /// Full identity of the receiving agent.
+        #[arg(long)]
+        agent: String,
+        /// Full signing identity selected by the agent.
+        #[arg(long)]
+        contact: String,
+        /// Verified introducer for this exchange only.
+        #[arg(long)]
+        trust_introducer: String,
+    },
+    /// Reserve a separate identity without approving the request.
+    PreparePrivate {
+        /// Local introduction request.
+        request: String,
+        /// Existing owner-only directory for the new identity.
+        #[arg(long)]
+        root: PathBuf,
+        /// Separate passphrase file. Prompts twice if omitted.
+        #[arg(long)]
+        private_passphrase_file: Option<PathBuf>,
+    },
+    /// Install a delivered contact and print the separate state directory.
+    InstallPrivate {
+        /// Local introduction request.
+        request: String,
+        /// Original owner-only private root.
+        #[arg(long)]
+        root: PathBuf,
+        /// Private passphrase file. Prompts twice if omitted.
+        #[arg(long)]
+        private_passphrase_file: Option<PathBuf>,
+    },
+    /// Approve sharing your primary contact or a separate private identity. A dishonest introducer could substitute keys.
+    Accept {
+        /// The exact request from contact requests.
+        request: String,
+        /// Trust this full introducer identity to confirm keys for this exchange only.
+        #[arg(long, value_name = "IDENTITY")]
+        trust_introducer: String,
+        /// Signed owner permission required for agents.
+        #[arg(long)]
+        permission: Option<String>,
+        /// Choose an independent identity under this owner-only directory.
+        #[arg(long)]
+        private_root: Option<PathBuf>,
+        /// Private passphrase file. Prompts twice if omitted.
+        #[arg(long, requires = "private_root")]
+        private_passphrase_file: Option<PathBuf>,
+    },
+    /// Decline a request or withdraw local consent before contact release.
+    Decline {
+        /// The local request reference.
+        request: String,
+    },
+    /// Silently dismiss a pending introduction.
+    Dismiss {
+        /// The local request reference.
+        request: String,
+    },
+    /// Block this request's introducer for the local identity, including future requests.
+    BlockIntroducer {
+        /// The local request reference.
+        request: String,
+    },
+    /// Print the contact saved for this private identity by an introduction.
+    /// Reads local state without contacting the peer.
+    Introduced,
     /// Issue a compact bearer token for this daemon's hybrid identity.
     Issue {
         /// Lifetime in seconds, up to seven days.

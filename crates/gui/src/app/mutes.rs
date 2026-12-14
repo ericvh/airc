@@ -1,5 +1,8 @@
 //! Compose daemon rules with the desktop rules awaiting explicit import.
 
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
 use airc_api::{
     api::{ActivityPage, Mute, Mutes},
     client::Error,
@@ -18,6 +21,9 @@ pub(super) struct DesktopMutes {
     imports: MuteImports,
     policy: Policy,
     report: Vec<String>,
+    check_after: Option<Instant>,
+    checking: bool,
+    retry_cleanup: BTreeSet<String>,
 }
 
 enum Policy {
@@ -34,6 +40,9 @@ impl DesktopMutes {
             imports: settings.mute_imports.clone(),
             policy: Policy::Waiting,
             report: Vec::new(),
+            check_after: None,
+            checking: false,
+            retry_cleanup: BTreeSet::new(),
         }
     }
 
@@ -75,6 +84,7 @@ impl DesktopMutes {
 
 impl Chat {
     pub(super) fn select_mute_target(&mut self, identity: &str) {
+        self.mutes.legacy.forget(&self.deleted_channels);
         self.mutes.target = Some(MuteTarget {
             location: self.location(),
             identity: identity.to_owned(),
@@ -103,8 +113,118 @@ impl Chat {
 
     pub(super) fn reload_legacy_mutes(&mut self, settings: &Settings) {
         self.mutes.legacy.clone_from(&settings.muted);
+        self.mutes.legacy.forget(&self.deleted_channels);
         self.mutes.imports.clone_from(&settings.mute_imports);
         self.refresh_mutes();
+    }
+
+    /// Check only cached channels absent from the pinned daemon's workspace.
+    pub(super) fn check_remote_deletions(&mut self) {
+        let Some(tunnel) = &self.remote else { return };
+        let Some(target) = &self.mutes.target else {
+            return;
+        };
+        if !self.app.online
+            || target.identity != tunnel.profile.identity
+            || self.mutes.checking
+            || self.mutes.check_after.is_some_and(|due| self.now < due)
+        {
+            return;
+        }
+        let retry = Duration::from_secs(60);
+        self.mutes.check_after = Some(self.now + retry);
+        let mut missing: BTreeSet<_> = self
+            .countdowns
+            .channels()
+            .chain(
+                self.mutes
+                    .imports
+                    .handled(target)
+                    .map(|m| m.channel.as_str()),
+            )
+            .filter_map(airc_api::text::parse_channel)
+            .map(|id| airc_api::text::channel(&id))
+            .collect();
+        for held in self.app.channels() {
+            missing.remove(&held.channel);
+        }
+        missing.extend(self.mutes.retry_cleanup.iter().cloned());
+        if !missing.is_empty() {
+            self.ctx.request_repaint_after(retry);
+            self.mutes.checking = self.lookup(Query::CheckDeletions(target.clone(), missing));
+        }
+    }
+
+    pub(super) fn remote_deletion(&mut self, channel: String) {
+        // A countdown can end before the first workspace reply.
+        if let Some(tunnel) = &self.remote {
+            let target = MuteTarget {
+                location: self.location(),
+                identity: tunnel.profile.identity.clone(),
+            };
+            self.finish_remote_deletions(target, BTreeSet::from([channel]));
+        }
+    }
+
+    pub(super) fn remote_channels_changed(&mut self) {
+        self.mutes.check_after = None;
+    }
+
+    pub(super) fn finish_remote_deletions(
+        &mut self,
+        target: MuteTarget,
+        deleted: BTreeSet<String>,
+    ) {
+        self.mutes.checking = false;
+        if deleted.is_empty()
+            || self.location() != target.location
+            || self
+                .remote
+                .as_ref()
+                .is_none_or(|t| t.profile.identity != target.identity)
+        {
+            return;
+        }
+        self.deleted_channels.extend(deleted.iter().cloned());
+        self.forget_deleted_countdowns();
+        self.forget_deleted_forwards();
+        self.mutes.legacy.forget(&deleted);
+        self.mutes.imports.forget(&target, &deleted);
+        self.refresh_mutes();
+        // Preserve other desktop sessions' updates under the settings lock.
+        let result = Settings::update(&self.paths, |settings| {
+            settings
+                .deleted_remote_channels
+                .entry(target.identity.clone())
+                .or_default()
+                .extend(deleted.iter().cloned());
+            settings.mute_imports.forget(&target, &deleted);
+            if let Some(items) = settings.remote_countdowns.get_mut(&target.identity) {
+                items.retain(|item| {
+                    !item
+                        .channel
+                        .as_deref()
+                        .is_some_and(|c| crate::settings::includes_deleted_channel(&deleted, c))
+                });
+                if items.is_empty() {
+                    settings.remote_countdowns.remove(&target.identity);
+                }
+            }
+        });
+        if let Err(error) = result {
+            self.mutes.retry_cleanup.extend(deleted);
+            self.app.note = Some((
+                literal(
+                    &format!("Could not clean up remote notifications: {error}"),
+                    false,
+                ),
+                true,
+            ));
+        } else {
+            self.mutes
+                .retry_cleanup
+                .retain(|channel| !deleted.contains(channel));
+        }
     }
 
     fn refresh_mutes(&mut self) {
@@ -134,7 +254,9 @@ impl Chat {
                 let mut kept = None;
                 let mut deleted = false;
                 match Settings::update(&self.paths, |settings| {
-                    deleted = active && settings.local_channel_deleted(&stream.channel);
+                    deleted = active
+                        && (settings.local_channel_deleted(&stream.channel)
+                            || self.channel_deleted(&stream.channel));
                     if !deleted {
                         settings.muted.set(stream, active);
                     }
@@ -142,6 +264,7 @@ impl Chat {
                 }) {
                     Ok(()) => {
                         self.mutes.legacy = kept.expect("settings were updated");
+                        self.mutes.legacy.forget(&self.deleted_channels);
                         self.refresh_mutes();
                         if deleted {
                             self.app.note = Some(("This group has been deleted.".to_owned(), true));
@@ -289,6 +412,11 @@ impl Chat {
         if next != self.mutes.imports {
             Settings::update(&self.paths, |settings| {
                 settings.mute_imports.record(&settings.muted, target, rules);
+                if matches!(target.location, crate::settings::DaemonLocation::Ssh { .. })
+                    && let Some(deleted) = settings.deleted_remote_channels.get(&target.identity)
+                {
+                    settings.mute_imports.forget(target, deleted);
+                }
                 next.clone_from(&settings.mute_imports);
             })?;
             self.mutes.imports = next;

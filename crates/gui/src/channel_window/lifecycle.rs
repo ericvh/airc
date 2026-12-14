@@ -87,21 +87,27 @@ impl Job {
         let channel_token =
             || text::parse_channel(channel).ok_or_else(|| "Invalid group token.".to_owned());
         let result = match self {
-            Self::Status => call(Request::ChannelLifecycleStatus {
-                channel: channel.to_owned(),
-            })
+            Self::Status => call(Request::ChannelLifecycleStatus(
+                api::op::ChannelLifecycleStatus {
+                    channel: channel.to_owned(),
+                },
+            ))
             .and_then(decode)
             .map(Reply::Status),
-            Self::Preview { accept_partial } => call(Request::ChannelArchivePreview {
-                channel: channel.to_owned(),
-                accept_partial,
-                wait_ms: if accept_partial { 0 } else { 1_000 },
-            })
+            Self::Preview { accept_partial } => call(Request::ChannelArchivePreview(
+                api::op::ChannelArchivePreview {
+                    channel: channel.to_owned(),
+                    accept_partial,
+                    wait_ms: if accept_partial { 0 } else { 1_000 },
+                },
+            ))
             .and_then(decode)
             .map(|preview| Reply::Draft(Draft::Archive(Arc::new(preview)))),
-            Self::PrepareDeletion => call(Request::ChannelDeletePrepare {
-                channel: channel.to_owned(),
-            })
+            Self::PrepareDeletion => call(Request::ChannelDeletePrepare(
+                api::op::ChannelDeletePrepare {
+                    channel: channel.to_owned(),
+                },
+            ))
             .and_then(decode)
             .map(|statement| Reply::Draft(Draft::Delete(Arc::new(statement)))),
             Self::SaveDraft(draft, path) => return draft.save(&path).map(|()| Reply::Saved),
@@ -254,6 +260,48 @@ impl Panel {
                 actions.push(ask(Job::Status));
             }
         });
+        if let Some(status) = &self.status
+            && status.proof.is_some()
+        {
+            if status.proof_peers.is_empty() {
+                ui.label(caption("No recent proof receipts at last refresh."));
+            } else {
+                ui.collapsing(format!("Reports at last refresh ({})", status.proof_peers.len()), |ui| {
+                    ui.label(caption("These peers reported holding the proof in the preceding minute. Application and erasure are unverified."));
+                    for peer in &status.proof_peers {
+                        ui.monospace(literal(peer, false));
+                    }
+                });
+            }
+            let (action, claims, detail) = if deleted {
+                (
+                    "deletion",
+                    &status.deletion_claim_peers,
+                    "These peers claimed to have applied this deletion in the preceding minute. Signed claims cannot establish erasure.",
+                )
+            } else {
+                (
+                    "archive",
+                    &status.archive_claim_peers,
+                    "These peers claimed to have applied this archive boundary in the preceding minute.",
+                )
+            };
+            if claims.is_empty() {
+                ui.label(caption(format!(
+                    "No recent signed {action} claims at last refresh."
+                )));
+            } else {
+                ui.collapsing(
+                    format!("Signed {action} claims at last refresh ({})", claims.len()),
+                    |ui| {
+                        ui.label(caption(detail));
+                        for peer in claims {
+                            ui.monospace(literal(peer, false));
+                        }
+                    },
+                );
+            }
+        }
         if !can_manage || deleted {
             return;
         }

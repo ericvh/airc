@@ -5,8 +5,8 @@ use std::process::ExitCode;
 
 use airc_daemon::state;
 use airc_daemon::{Ended, Options, ProgramCheck};
-use airc_state::Paths;
 use airc_state::settings::{self, SettingsFile};
+use airc_state::{Paths, files};
 use secrecy::SecretString;
 use serde_json::json;
 
@@ -40,15 +40,64 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
     match command {
         DaemonCommand::Run(_) => unreachable!("handled by execute"),
         DaemonCommand::Changes { after, wait } => {
-            let value = session.call(Request::Changes {
+            let value = session.call(Request::Changes(api::op::Changes {
                 after,
                 wait_ms: wait.saturating_mul(1000),
-            })?;
+            }))?;
             let changes: api::Changes = typed(&value)?;
             Ok(Output::single(
                 value,
                 changes.generation.to_string(),
                 format!("Change counter: {}", changes.generation),
+            ))
+        }
+        DaemonCommand::Activity { after } => {
+            let value = session.call(Request::DaemonActivity(api::op::DaemonActivity { after }))?;
+            let page: api::DaemonActivity = typed(&value)?;
+            let lines = page
+                .events
+                .iter()
+                .map(|event| {
+                    let what = match &event.event {
+                        api::DaemonEventKind::Recorded {
+                            record, message, ..
+                        } => format!(
+                            "recorded {} {}",
+                            printable(record),
+                            printable(message.as_deref().unwrap_or("-"))
+                        ),
+                        api::DaemonEventKind::Received(packet)
+                        | api::DaemonEventKind::Sending(packet) => {
+                            let direction =
+                                if matches!(event.event, api::DaemonEventKind::Received(_)) {
+                                    "received"
+                                } else {
+                                    "sending"
+                                };
+                            format!(
+                                "{direction} {} {} {} B",
+                                printable(&packet.peer),
+                                printable(&packet.frame),
+                                packet.bytes
+                            )
+                        }
+                        api::DaemonEventKind::Finished { sending, success } => format!(
+                            "finished {sending} {}",
+                            if *success { "sent" } else { "failed" }
+                        ),
+                    };
+                    format!("{} {} {}", event.sequence, event.at_ms, what)
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            Ok(Output::single(
+                value,
+                lines.clone(),
+                if lines.is_empty() {
+                    "No recent activity.".into()
+                } else {
+                    lines
+                },
             ))
         }
         DaemonCommand::Status => {
@@ -172,26 +221,31 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                 ),
                 (Some(found), None) => format!("format version {found}"),
             };
-            Ok(Output {
-                plain: Some(
-                    if journal.backup.is_some() {
-                        "upgrade"
-                    } else {
-                        "ok"
-                    }
-                    .to_owned(),
-                ),
-                text: format!("Local file formats checked\nJournal: {line}"),
-                value: json!({
+            let mut output = Output::single(
+                json!({
                     "journal_version": journal.found,
                     "reads_version": journal.reads,
                     "upgrade": journal.backup.is_some(),
                     "backup": journal.backup,
                 }),
-            })
+                if journal.backup.is_some() {
+                    "upgrade"
+                } else {
+                    "ok"
+                }
+                .to_owned(),
+                format!("Local file formats checked\nJournal: {line}"),
+            );
+            report_temporary_files(
+                &mut output,
+                &paths.dir,
+                files::parent(&paths.gui_settings()),
+            );
+            Ok(output)
         }
         DaemonCommand::ReleaseSigning { channel } => {
-            let value = session.call(Request::SigningRelease { channel })?;
+            let value =
+                session.call(Request::SigningRelease(api::op::SigningRelease { channel }))?;
             let release: api::SigningRelease = typed(&value)?;
             let mut text = if release.ended {
                 "Signing hold ended".to_owned()
@@ -215,9 +269,9 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                 Ok(made) => (made.files, made.journal_version),
                 Err(airc_daemon::BackupError::Running) => {
                     let destination = std::path::absolute(&to).map_err(api::Error::internal)?;
-                    let value = session.call(Request::DaemonBackup {
+                    let value = session.call(Request::DaemonBackup(api::op::DaemonBackup {
                         to: api::BackupPath::from_path(&destination),
-                    })?;
+                    }))?;
                     let made: api::Backup = typed(&value)?;
                     (made.files, made.journal_version)
                 }
@@ -250,6 +304,41 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
     }
 }
 
+// A directory listing is advisory. A failed scan must not prevent the
+// service from validating a replacement program against its journal.
+fn report_temporary_files(
+    output: &mut Output,
+    state: &std::path::Path,
+    settings: &std::path::Path,
+) {
+    let mut found = false;
+    let separate = (state != settings).then_some(("settings", settings));
+    for (location, dir) in std::iter::once(("state", state)).chain(separate) {
+        match files::temporary_files(dir) {
+            Ok(names) if names.is_empty() => {}
+            Ok(names) => {
+                found = true;
+                output.text.push_str(&format!(
+                    "\nTemporary files in the {location} directory: {}",
+                    names.join(", ")
+                ));
+                output.value["temporary_files"][location] = json!(names);
+            }
+            Err(_) => {
+                output.text.push_str(&format!(
+                    "\nCould not check the {location} directory for temporary files."
+                ));
+                output.value["temporary_files"][location] = serde_json::Value::Null;
+            }
+        }
+    }
+    if found {
+        output.text.push_str(
+            "\nThese files may still be in use. Stop writers and verify ownership before cleanup.",
+        );
+    }
+}
+
 fn run_daemon(
     paths: &Paths,
     args: DaemonRunArgs,
@@ -260,6 +349,7 @@ fn run_daemon(
     let loopback = args.loopback;
     let require_hybrid = args.transport.require_hybrid;
     let require_peer_auth = args.require_peer_auth;
+    let web = args.web_port.zip(args.web_origin.clone());
     let restored = args.restored;
     let settings::Daemon {
         version: _,
@@ -269,9 +359,11 @@ fn run_daemon(
         discover_lan,
         dns_discovery,
         advertise_name,
+        peer_retry_max_secs,
     } = daemon_settings(paths, args)?;
     let options = Options {
         paths: paths.clone(),
+        local_registry: None,
         relays,
         direct,
         require_hybrid,
@@ -282,6 +374,7 @@ fn run_daemon(
         passphrase,
         loopback,
         advertise_name,
+        peer_retry_max_secs,
         restored,
         program_check: program,
     };
@@ -291,7 +384,7 @@ fn run_daemon(
         .map_err(|e| failure("daemon_failed", e.to_string()))?;
     let dir = paths.dir.display().to_string();
     let ended = runtime
-        .block_on(airc_daemon::run(options, || {
+        .block_on(airc_daemon::run_with_browser(options, web, || {
             eprintln!("airc: daemon running for {dir}");
         }))
         .map_err(|e| failure(e.code(), e.to_string()))?;
@@ -371,4 +464,28 @@ fn settings_failure(error: state::Error) -> Failure {
         state::Error::NewerVersion { .. } => failure("invalid_settings", error.to_string()),
         _ => error.into(),
     }
+}
+
+#[test]
+fn temporary_file_reports_distinguish_a_separate_settings_directory_and_a_failed_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings");
+    std::fs::create_dir(&settings).unwrap();
+    std::fs::write(settings.join(".tmpABC123"), b"partial").unwrap();
+    let mut output = Output::single(json!({}), "ok".into(), String::new());
+    report_temporary_files(&mut output, dir.path(), &settings);
+    assert_eq!(
+        output.value,
+        json!({"temporary_files": {"settings":[".tmpABC123"]}})
+    );
+
+    let mut output = Output::single(json!({}), "ok".into(), String::new());
+    report_temporary_files(&mut output, dir.path(), &settings.join(".tmpABC123"));
+    assert_eq!(output.value, json!({"temporary_files": {"settings":null}}));
+    assert!(
+        output
+            .text
+            .contains("Could not check the settings directory")
+    );
+    assert_eq!(output.plain.as_deref(), Some("ok"));
 }

@@ -328,7 +328,17 @@ mod tests {
             io::ErrorKind::AddrInUse,
         );
         drop(snapshot_lock);
-        claim_stopped_daemon(&paths).unwrap();
+        // A child that another test forks in this moment holds a copy of
+        // the lock's descriptor, and so the lock, until it execs.
+        let mut attempts = 0;
+        while claim_stopped_daemon(&paths).is_err() {
+            attempts += 1;
+            assert!(
+                attempts < 200,
+                "the lock outlived the listener and the snapshot"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[tokio::test]

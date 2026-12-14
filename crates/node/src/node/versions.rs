@@ -12,10 +12,10 @@ use airc_proto::{
 };
 
 use super::Node;
+use super::bounded::{MAX_PEERS, make_room};
 
 const ACTIVE_MS: u64 = 60_000;
 const REPLY_INTERVAL_MS: u64 = 5_000;
-const MAX_PEERS: usize = 256;
 
 /// The protocol layer whose version the endpoint reported or sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +82,7 @@ impl<T> Recent<T> {
     /// Records `value` from `peer`, unless the endpoints are at their limit
     /// and `peer` is not among them.
     fn insert(&mut self, peer: &PeerId, value: T, now_ms: u64) {
-        if self.0.len() < MAX_PEERS || self.0.contains_key(peer) {
+        if make_room(&mut self.0, peer, MAX_PEERS, |_| None::<u64>) {
             self.0.insert(peer.clone(), (value, now_ms));
         }
     }
@@ -109,7 +109,7 @@ pub(super) struct Observations {
 
 impl Observations {
     fn note(&mut self, peer: &PeerId, kind: VersionKind, version: u8, now_ms: u64) -> bool {
-        if !self.peers.contains_key(peer) && self.peers.len() == MAX_PEERS {
+        if !make_room(&mut self.peers, peer, MAX_PEERS, |_| None::<u64>) {
             return false;
         }
         let entry = self.peers.entry(peer.clone()).or_default();
@@ -164,7 +164,9 @@ impl Observations {
         successor: &ChannelId,
         now_ms: u64,
     ) {
-        if self.refresh_successor(peer, migration, now_ms) || self.successors.len() == MAX_PEERS {
+        if self.refresh_successor(peer, migration, now_ms)
+            || !make_room(&mut self.successors, migration, MAX_PEERS, |_| None::<u64>)
+        {
             return;
         }
         self.successors.insert(
@@ -339,7 +341,7 @@ impl Node {
             && answer
             && self.versions.allow_reply(from, now_ms)
         {
-            self.send_bytes(from, VersionNotice::CURRENT.to_bytes().into());
+            self.send_bytes(from, VersionNotice::CURRENT.to_bytes().to_vec());
         }
     }
 
@@ -352,7 +354,9 @@ impl Node {
         known_address: impl FnOnce() -> bool,
     ) {
         match wire {
-            Wire::Sync { .. } => self.versions.note_current_sync(from, version, now_ms),
+            Wire::Sync { .. } | Wire::NamedSync { .. } => {
+                self.versions.note_current_sync(from, version, now_ms);
+            }
             Wire::Envelopes(batch) => {
                 self.inspect_envelope_versions(batch, from, now_ms, known_address);
             }
@@ -407,7 +411,7 @@ mod tests {
             Datagram {
                 from: peer,
                 to: us,
-                bytes: vec![MIN_WIRE_VERSION - 1, 0],
+                bytes: vec![MIN_WIRE_VERSION - 1, 0].into(),
             },
         )
     }
@@ -415,7 +419,7 @@ mod tests {
     #[test]
     fn a_release_advertisement_expires_without_creating_a_warning() {
         let (mut node, mut datagram) = fixture();
-        datagram.bytes = PeerRelease::current_frame();
+        datagram.bytes = PeerRelease::current_frame().into();
         node.handle(&datagram, 1);
         assert_eq!(node.version_observations().count(), 0);
         assert!(node.take_outbox().is_empty());
@@ -438,7 +442,7 @@ mod tests {
         node.versions.note_current_sync(&peer, MIN_WIRE_VERSION, 0);
         assert_eq!(node.sync_version_for(&peer), MIN_WIRE_VERSION);
         let advertisement = Datagram {
-            bytes: PeerRelease::current_frame(),
+            bytes: PeerRelease::current_frame().into(),
             ..datagram
         };
         node.handle(&advertisement, 1);
@@ -458,7 +462,7 @@ mod tests {
 
         node.handle_with_address_check(&datagram, 0, || true);
         assert_eq!(
-            node.take_outbox()[0].bytes,
+            node.take_outbox()[0].bytes.as_ref(),
             VersionNotice::CURRENT.to_bytes()
         );
         let revision = node.version_revision();
@@ -471,12 +475,13 @@ mod tests {
 
         datagram.bytes = VersionNotice(NonZeroU8::new(MIN_WIRE_VERSION - 1).unwrap())
             .to_bytes()
+            .to_vec()
             .into();
         node.handle_with_address_check(&datagram, REPLY_INTERVAL_MS * 2, || true);
         assert!(node.take_outbox().is_empty());
         assert_eq!(node.version_observations().next().unwrap().2.count, 4);
 
-        datagram.bytes = vec![WIRE_VERSION + 1, 0];
+        datagram.bytes = vec![WIRE_VERSION + 1, 0].into();
         node.handle_with_address_check(&datagram, REPLY_INTERVAL_MS * 2 + 1, || true);
         assert_eq!(
             node.version_observations().next().unwrap().2.version,
@@ -499,7 +504,8 @@ mod tests {
         );
         datagram.bytes = Wire::Envelopes(vec![newer.clone(); airc_proto::limits::MAX_BATCH + 1])
             .to_bytes()
-            .unwrap();
+            .unwrap()
+            .into();
         node.handle_with_address_check(&datagram, 1, || true);
         assert_eq!(
             node.version_observations().next().unwrap().1,
@@ -512,7 +518,8 @@ mod tests {
             reply: true,
         }
         .to_bytes()
-        .unwrap();
+        .unwrap()
+        .into();
         node.handle_with_address_check(&datagram, 2, || true);
         assert_eq!(node.peer_sync_version(&datagram.from), Some(WIRE_VERSION));
         assert!(node.peer_release(&datagram.from).is_none());
@@ -525,7 +532,7 @@ mod tests {
                 second: newer,
             },
         ] {
-            datagram.bytes = wire.to_bytes().unwrap();
+            datagram.bytes = wire.to_bytes().unwrap().into();
             node.handle_with_address_check(&datagram, 3, || true);
         }
         let warnings: Vec<_> = node.version_observations().collect();
@@ -565,7 +572,8 @@ mod tests {
             reply: false,
         }
         .to_bytes_as(MIN_WIRE_VERSION)
-        .unwrap();
+        .unwrap()
+        .into();
         node.handle_with_address_check(&datagram, 0, || true);
         assert_eq!(
             node.peer_sync_version(&datagram.from),
@@ -586,7 +594,7 @@ mod tests {
         release.extend([MIN_WIRE_VERSION, MAX_ENVELOPE_VERSION]);
         release.extend(b"0.1.0");
         datagram.from = other.clone();
-        datagram.bytes = release;
+        datagram.bytes = release.into();
         node.handle(&datagram, 1);
         node.sync(&other, 1).unwrap();
         let frames = node.take_outbox();

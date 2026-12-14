@@ -1471,6 +1471,34 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
+      "description": "Observe new unread arrivals from one signing identity in one channel. Baseline the sequence on first read, reconnect or epoch change. Reread within 120 seconds. Returns a reference only while eligible. Does not start a turn or acknowledge mail.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "description": "Full signing identity of the sender.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Stable channel token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "author"
+        ],
+        "type": "object"
+      },
+      "name": "inbox_arrival"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
       "description": "Returns when the acting identity's inbox revision changes or wait_ms elapses. Pass a revision from inbox. This never moves a read cursor.",
       "inputSchema": {
         "additionalProperties": false,
@@ -1767,6 +1795,64 @@ source: crates/cli/tests/mcp.rs
         "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Posts `messages` to a channel's main stream in one request, in order: each has `text`, and may have `mentions`, `reply_to` and `idem`. Messages written together are signed once, so a batch costs less than the same messages sent one by one. Returns the entries written, in order.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "messages": {
+            "description": "The messages, in the order they are written: at most MAX_BATCH_MESSAGES.",
+            "items": {
+              "additionalProperties": false,
+              "description": "One message of a MessageSendBatch, written in the main channel. A field it does not name, as `sub`, is refused rather than ignored.",
+              "properties": {
+                "idem": {
+                  "description": "Retry key.",
+                  "type": "string"
+                },
+                "mentions": {
+                  "default": [],
+                  "description": "Identities to address.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "reply_to": {
+                  "description": "Message this one replies to.",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "Message text.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel",
+          "messages"
+        ],
+        "type": "object"
+      },
+      "name": "send_batch"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
         "readOnlyHint": true
       },
       "description": "This identity's chat entries that a closed channel holds outside its cutover's boundary: written before the cutover was known, stored, and not part of the channel.",
@@ -1897,7 +1983,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Returns a group's durable local decision, pending archive, and local purge status. Use the group token after deletion. Primary identity only.",
+      "description": "Returns a group's durable local decision, pending archive, local purge status and separate lists of recent proof receipts and signed claims of applying the archive or deletion. Receipt alone cannot establish application. Neither establishes erasure. Use the group token after deletion. Primary identity only.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -2189,6 +2275,41 @@ source: crates/cli/tests/mcp.rs
         "type": "object"
       },
       "name": "request_keys"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Lists pending requests and withdrawable approvals for the primary identity. Records expiry locally. Continue with after set to next even on empty pages. Local references only. No consent or contact exchange. A dishonest introducer could substitute keys.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "description": "Local continuation returned by the previous page.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "introduction_requests"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Reads the peer contact saved for this private identity for use with dm. Only the primary connection can read it. Does not start or approve an introduction or connect to the peer.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "introduced_contact"
     },
     {
       "annotations": {

@@ -75,22 +75,52 @@ fn take(bytes: &Collected) -> Vec<u8> {
 /// ended if that is later, and the output is what was read by then. Without
 /// a limit it waits until the pipes close, which can be never.
 pub fn collect_within(
+    child: Child,
+    limit: Option<Duration>,
+    max_bytes: u64,
+) -> io::Result<Option<Output>> {
+    collect_cancellable(child, limit, max_bytes, || false)
+}
+
+/// Like [`collect_within`], also stopping and reaping the child when
+/// `cancelled` returns true during the wait. Cancellation returns `None`
+/// even while waiting for pipes held open after the child exits.
+pub fn collect_cancellable(
     mut child: Child,
     limit: Option<Duration>,
     max_bytes: u64,
+    cancelled: impl Fn() -> bool,
 ) -> io::Result<Option<Output>> {
     let (done, finished) = mpsc::channel::<()>();
     let stdout = spawn_reader(child.stdout.take(), max_bytes, done.clone());
     let stderr = spawn_reader(child.stderr.take(), max_bytes, done);
+    wait_for_output(child, limit, cancelled, &finished, &stdout, &stderr)
+}
+
+fn wait_for_output(
+    mut child: Child,
+    limit: Option<Duration>,
+    cancelled: impl Fn() -> bool,
+    finished: &mpsc::Receiver<()>,
+    stdout: &Collected,
+    stderr: &Collected,
+) -> io::Result<Option<Output>> {
+    // Descendants can keep either pipe open. Stop retaining bytes even
+    // though the readers must keep draining the pipes.
+    let cancel = || {
+        take(stdout);
+        take(stderr);
+        Ok(None)
+    };
     let deadline = limit.and_then(|limit| Instant::now().checked_add(limit));
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        if cancelled() || deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             let _ = child.kill();
             let _ = child.wait();
-            return Ok(None);
+            return cancel();
         }
         std::thread::sleep(POLL);
     };
@@ -100,21 +130,27 @@ pub fn collect_within(
         let drained = Instant::now().checked_add(DRAIN).unwrap_or(deadline);
         deadline.max(drained)
     });
-    for _ in 0..2 {
-        let received = match deadline {
-            Some(deadline) => {
-                finished.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            }
-            None => finished.recv().map_err(|_| RecvTimeoutError::Disconnected),
-        };
-        if received.is_err() {
+    let mut readers = 2;
+    while readers > 0 {
+        if cancelled() {
+            return cancel();
+        }
+        let wait = deadline.map_or(POLL, |end| {
+            end.saturating_duration_since(Instant::now()).min(POLL)
+        });
+        if wait.is_zero() {
             break;
+        }
+        match finished.recv_timeout(wait) {
+            Ok(()) => readers -= 1,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
         }
     }
     Ok(Some(Output {
         status,
-        stdout: take(&stdout),
-        stderr: take(&stderr),
+        stdout: take(stdout),
+        stderr: take(stderr),
     }))
 }
 
@@ -168,6 +204,25 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(output.status.success());
         assert_eq!(output.stdout, b"x\n");
+    }
+
+    #[test]
+    fn cancellation_interrupts_the_pipe_wait_after_child_exit() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 3 &"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+
+        let started = Instant::now();
+        let output = collect_cancellable(child, None, u64::MAX, || {
+            started.elapsed() >= Duration::from_millis(100)
+        })
+        .unwrap();
+        assert!(output.is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
@@ -226,5 +281,61 @@ mod tests {
         assert!(bytes.lock().unwrap().is_none(), "and keeps nothing");
         stop.store(true, Ordering::SeqCst);
         finished.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn cancellation_discards_both_buffers_while_the_readers_drain() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        for exited in [true, false] {
+            let mut child = Command::new("/bin/sleep")
+                .arg(if exited { "0" } else { "30" })
+                .spawn()
+                .unwrap();
+            if exited {
+                assert!(child.wait().unwrap().success());
+            }
+            let stop = Arc::new(AtomicBool::new(false));
+            let reads = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
+            let (done, finished) = mpsc::channel();
+            let buffers = reads.each_ref().map(|reads| {
+                let pipe = Endless {
+                    stop: Arc::clone(&stop),
+                    reads: Arc::clone(reads),
+                };
+                spawn_reader(Some(pipe), u64::MAX, done.clone())
+            });
+            let output = wait_for_output(
+                child,
+                Some(Duration::from_secs(5)),
+                || reads.iter().all(|count| count.load(Ordering::SeqCst) >= 2),
+                &finished,
+                &buffers[0],
+                &buffers[1],
+            )
+            .unwrap();
+            let before = reads.each_ref().map(|count| count.load(Ordering::SeqCst));
+            let started = Instant::now();
+            while (0..2).any(|i| reads[i].load(Ordering::SeqCst) <= before[i])
+                && started.elapsed() < Duration::from_secs(5)
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            stop.store(true, Ordering::SeqCst);
+            for _ in 0..2 {
+                finished.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            assert!(output.is_none());
+            for i in 0..2 {
+                assert!(
+                    reads[i].load(Ordering::SeqCst) > before[i],
+                    "reader stopped"
+                );
+                assert!(
+                    buffers[i].lock().unwrap().is_none(),
+                    "retained pipe {i}, exited={exited}"
+                );
+            }
+        }
     }
 }

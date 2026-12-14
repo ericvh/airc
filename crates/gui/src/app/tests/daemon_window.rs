@@ -35,7 +35,10 @@ fn clicking_offline_status_retries_before_the_next_poll() {
         .commands
         .send(crate::daemon::Query::Watch(
             crate::daemon::Slot::Workspace,
-            Some((crate::daemon::Watch::Workspace, Duration::from_secs(60))),
+            Some((
+                crate::daemon::Watch::Workspace(None),
+                Duration::from_secs(60),
+            )),
         ))
         .unwrap();
     std::thread::sleep(Duration::from_millis(200));
@@ -48,6 +51,76 @@ fn clicking_offline_status_retries_before_the_next_poll() {
     screen.until("Connected");
     assert!(screen.chat.app.online);
     api.call(&Request::Stop).unwrap();
+}
+
+#[test]
+fn daemon_inspector_is_visible_in_settings_even_before_connection() {
+    use crate::settings_window::Pane;
+
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("inspector-offline");
+    let mut screen = Screen::new(&paths);
+    screen.size = crate::settings::Window::MIN.size().into();
+    screen.until("Stopped");
+    screen.chat.open_settings(Pane::Appearance);
+    screen.click("Daemon activity");
+    screen.until("Reconnect to inspect daemon activity.");
+    screen.click("Daemon");
+    screen.until("Stopped");
+    screen.click("Other daemons");
+    screen.until("Open state folder…");
+}
+
+#[test]
+fn daemon_inspector_follows_live_commits_and_links_a_message_to_its_record() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("inspector");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Workshop");
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+    screen
+        .chat
+        .open_settings(crate::settings_window::Pane::Profile);
+    screen.click("Daemon activity");
+    screen.until("Auto size");
+    daemon.send(&channel, "Fresh observation", &[]);
+    // The surrounding chat can also show the message. Only the inspector
+    // puts the author and the text together in this label.
+    screen.until("·  Fresh observation");
+    daemon
+        .call(&Request::StatusSet(api::op::StatusSet {
+            channel: channel.clone(),
+            status: api::StatusText {
+                text: "Testing".into(),
+                ..Default::default()
+            },
+            idem: None,
+        }))
+        .unwrap();
+    screen.click("Status 1");
+    screen.until("Status   # Workshop");
+    screen.until("1–1 of 1");
+    screen.click("Chat 1");
+    screen.until("·  Fresh observation");
+    daemon.send(&channel, "Another observation", &[]);
+    screen.until("Chat 2");
+    screen.until("1–2 of 2");
+    screen.click("All");
+    screen.until("Status 1");
+    screen.click("Chat 2");
+    screen.click("View in journal");
+    screen.until("Journal activity");
+    screen.click("View message");
+    screen.until("View in journal");
+    screen.until("Status 1");
+    screen.click("Queue");
+    screen.until("Outbound queue");
+    screen.click("Peer exchange");
+    screen.until("Packet exchange");
+    screen.click("Daemon");
+    screen.click("Inspect activity");
+    screen.until("Auto size");
 }
 
 #[test]
@@ -167,7 +240,8 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     // Discovery leaves out a daemon that answers its status probe after
     // 450 ms, which a loaded test machine can exceed: probe until found.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !airc_api::discovery::running()
+    let registry = fixture.root.path().join(airc_api::discovery::DIRECTORY);
+    while !airc_api::discovery::running_in(&registry)
         .unwrap()
         .iter()
         .any(|daemon| daemon.directory == second.dir && daemon.identity == second_status.identity)
@@ -225,12 +299,14 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
         },
     );
 
-    let history = |channel: String| Request::MessageHistory {
-        include_ignored: false,
-        channel,
-        sub: None,
-        before: None,
-        limit: Some(20),
+    let history = |channel: String| {
+        Request::MessageHistory(api::op::MessageHistory {
+            include_ignored: false,
+            channel,
+            sub: None,
+            before: None,
+            limit: Some(20),
+        })
     };
     let second_history: api::HistoryPage = second_daemon.call_as(&history(second_channel)).unwrap();
     assert!(second_history.items.iter().any(|message| {
@@ -399,11 +475,11 @@ exit 1
     );
     assert!(mute_list(&local_api).is_empty());
     remote_api
-        .call(&Request::MuteSet {
+        .call(&Request::MuteSet(api::op::MuteSet {
             channel: channel.clone(),
             sub: None,
             active: false,
-        })
+        }))
         .unwrap();
     screen.wait_for("the imported mute cleared at the daemon", |screen| {
         (!screen.chat.app.muted.lists(&shared_rule)).then_some(())
@@ -436,14 +512,14 @@ exit 1
             .then_some(())
     });
     let history: api::HistoryPage = remote_api
-        .call_as(&Request::MessageHistory {
+        .call_as(&Request::MessageHistory(api::op::MessageHistory {
             include_ignored: false,
             channel,
 
             sub: None,
             before: None,
             limit: Some(20),
-        })
+        }))
         .unwrap();
     assert!(history.items.iter().any(|message| {
         message.text == "Written through the SSH connection"
@@ -472,15 +548,158 @@ exit 1
     });
     let saved = crate::settings::Settings::load(&local).unwrap();
     assert!(saved.muted.lists(&shared_rule));
+
+    // The owner deletes a group while this desktop is detached. A missing
+    // group alone (local_rule) is insufficient evidence of deletion.
+    let deleted = remote_api.create("Retired");
+    let rule = api::Mute {
+        channel: deleted.clone(),
+        sub: None,
+    };
+    let target = crate::settings::MuteTarget {
+        location: crate::settings::DaemonLocation::Ssh {
+            host: profile.host.clone(),
+            socket: profile.socket.clone(),
+        },
+        identity: profile.identity.clone(),
+    };
+    let other = crate::settings::MuteTarget {
+        identity: local_status.identity,
+        ..target.clone()
+    };
+    let retired = Stream::main(deleted.clone());
+    let stale = crate::countdown::Countdown {
+        channel: Some(deleted.clone()),
+        ..countdown("Old remote text")
+    };
+    crate::settings::Settings::update(&local, |settings| {
+        settings.muted.set(&retired, true);
+        for destination in [&target, &other] {
+            settings
+                .mute_imports
+                .record(&settings.muted, destination, std::slice::from_ref(&rule));
+            settings
+                .remote_countdowns
+                .entry(destination.identity.clone())
+                .or_default()
+                .push(stale.clone());
+        }
+    })
+    .unwrap();
+    let proposal = remote_api
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare {
+                channel: deleted.clone(),
+            },
+        ))
+        .unwrap();
+    super::commands::submit_lifecycle(&remote_api, &remote, proposal, None);
     attach(
         &mut screen,
         crate::RemoteDaemon {
             name: "Renamed workstation".to_owned(),
-            ..profile
+            ..profile.clone()
         },
     );
-    assert_eq!(screen.chat.countdowns.to_keep(), [remote_countdown]);
+    screen.wait_for(
+        "remote deletion confirmed before the countdown ends",
+        |screen| screen.chat.channel_deleted(&deleted).then_some(()),
+    );
+    assert_eq!(
+        screen.chat.countdowns.to_keep(),
+        std::slice::from_ref(&remote_countdown)
+    );
+    let saved = crate::settings::Settings::load(&local).unwrap();
+    assert_eq!(
+        saved.remote_countdowns[&target.identity],
+        [remote_countdown]
+    );
+    assert_eq!(saved.remote_countdowns[&other.identity], [stale]);
+    assert!(
+        saved
+            .mute_imports
+            .pending(&saved.muted, &target)
+            .lists(&retired)
+    );
+    assert!(
+        !saved
+            .mute_imports
+            .pending(&saved.muted, &other)
+            .lists(&retired)
+    );
+    assert!(screen.chat.app.muted.lists(&local_rule));
+    assert!(!screen.chat.app.muted.lists(&retired));
+    screen.chat.switch_daemon(&local.dir).unwrap();
+    screen.until("Connected");
+    attach(&mut screen, profile);
+    assert!(screen.chat.channel_deleted(&deleted));
+    assert!(!screen.chat.app.muted.lists(&retired));
     assert!(!screen.chat.app.muted.lists(&shared_rule));
+
+    // A read may report deletion before the workspace changes.
+    let soon = remote_api.create("Closing");
+    screen
+        .chat
+        .keep_countdown(crate::countdown::Countdown {
+            channel: Some(soon.clone()),
+            ..countdown("Remove from the dialog")
+        })
+        .unwrap();
+    screen.chat.list_countdowns();
+    screen.until("Remove from the dialog");
+    crate::settings::Settings::update(&local, |settings| {
+        settings
+            .remote_countdowns
+            .get_mut(&target.identity)
+            .unwrap()
+            .push(countdown("Another window"));
+    })
+    .unwrap();
+    screen.chat.mutes = crate::app::mutes::DesktopMutes::from_settings(&saved);
+    screen
+        .chat
+        .handle(crate::daemon::Event::CountdownDeleted(soon.clone()));
+    screen.paint(Vec::new());
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(text, _)| text.contains("Remove from the dialog"))
+    );
+    let saved = crate::settings::Settings::load(&local).unwrap();
+    assert!(saved.deleted_remote_channels[&target.identity].contains(&soon));
+    assert_eq!(saved.remote_countdowns[&target.identity].len(), 2);
+    assert_eq!(
+        saved.remote_countdowns[&target.identity][1].text,
+        "Another window"
+    );
+
+    // A second window confirmed deletion while our message lookup was in flight.
+    let late = crate::countdown::Countdown {
+        at_ms: 0,
+        channel: Some(shared_rule.channel.clone()),
+        message: Some("expired".into()),
+        text: "Never notify".into(),
+    };
+    screen.chat.countdowns.start(late.clone());
+    let (_, reads) = screen.chat.countdowns.take_ended(1);
+    assert_eq!(reads.len(), 1);
+    crate::settings::Settings::update(&local, |settings| {
+        settings
+            .deleted_remote_channels
+            .entry(target.identity.clone())
+            .or_default()
+            .insert(shared_rule.channel.clone());
+    })
+    .unwrap();
+    screen.chat.handle(crate::daemon::Event::Countdown(
+        shared_rule.channel.clone(),
+        "expired".into(),
+        None,
+    ));
+    assert!(screen.chat.channel_deleted(&shared_rule.channel));
+    assert!(!screen.chat.countdowns.to_keep().contains(&late));
+    assert!(screen.chat.keep_countdown(late).is_err());
 }
 
 #[test]
@@ -495,19 +714,19 @@ fn mailboxes_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
     admin_api.share(&sponsor_api, &sponsored);
     let channel = admin_api.create("Reader group");
     let invite: api::Invite = admin_api
-        .call_as(&Request::ChannelInvite {
+        .call_as(&Request::ChannelInvite(api::op::ChannelInvite {
             channel,
             role: api::Role::Reader,
             history: api::History::Full,
             ttl_ms: 60_000,
             uses: 1,
             name: true,
-        })
+        }))
         .unwrap();
     sponsor_api
-        .call(&Request::ChannelJoin {
+        .call(&Request::ChannelJoin(api::op::ChannelJoin {
             channel: super::loopback_ticket(&invite),
-        })
+        }))
         .unwrap();
     sponsor_api.until(
         &Request::ChannelList,
@@ -563,15 +782,15 @@ fn mailboxes_settings_distinguishes_sponsors_and_revokes_the_endpoint() {
     let channel = admin_api.create("Mailbox channel with a wide title that fits the channel limit");
     admin_api.share(&writer_api, &channel);
     writer_api.send(&channel, "Writer joined", &[]);
-    let register = Request::MailboxRegister {
+    let register = Request::MailboxRegister(api::op::MailboxRegister {
         channel,
         addr: airc_api::text::peer_addr(&address),
         key: Some(auth.key),
-    };
+    });
     admin_api.call(&register).unwrap();
     writer_api.call(&register).unwrap();
     admin_api
-        .call(&Request::PeerAdd { addr: remote.addr })
+        .call(&Request::PeerAdd(api::op::PeerAdd { addr: remote.addr }))
         .unwrap();
     admin_api.until(
         &Request::MailboxList,
@@ -732,9 +951,8 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
             .join("\n"),
     )]);
     receiver.until("Routing");
-    receiver.until("Discovery");
-    receiver.click("Discard");
-    // At the smallest window the rows of the pane scroll.
+    receiver.until("Maximum retry delay");
+    // At minimum height the custom relay editor pushes Discovery below the fold.
     let scroll = |screen: &mut Screen, down: f32| {
         let over = screen.wait_for_label("Routing or Discovery", |label, _| {
             label == "Discovery" || label == "Routing"
@@ -751,6 +969,8 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
         ]);
     };
     scroll(&mut receiver, 400.0);
+    receiver.until("Discovery");
+    receiver.click("Discard");
     receiver.until("No DNS zone");
 
     // Closing with an unsaved edit asks first; a saved edit asks for a restart.
@@ -802,9 +1022,9 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
         .unwrap();
     peer.add_peer(&address).unwrap();
     let saved: api::Peer = daemon
-        .call_as(&Request::PeerAdd {
+        .call_as(&Request::PeerAdd(api::op::PeerAdd {
             addr: airc_api::text::peer_addr(&peer.addr()),
-        })
+        }))
         .unwrap();
     runtime.block_on(async {
         tokio::time::timeout(
@@ -827,13 +1047,12 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
     runtime.block_on(peer.close());
 }
 
-/// Opens the Other daemons pane of the settings window once its rows
-/// stopped moving: they move when the list of local daemons arrives.
+/// Open Other daemons and wait for its rows to settle once the list arrives.
 fn open_daemon_menu(screen: &mut Screen) {
+    screen.click("Other daemons");
     screen.wait_for("the list of local daemons", |screen| {
         (!screen.chat.app.settings.as_ref()?.listing()).then_some(())
     });
-    screen.click("Other daemons");
 }
 
 #[cfg(unix)]

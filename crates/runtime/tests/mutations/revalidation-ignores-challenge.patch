@@ -1,0 +1,15 @@
+--- a/crates/proto/src/introduction/consent.rs
++++ b/crates/proto/src/introduction/consent.rs
+@@ -55,5 +55,5 @@
+         recipient: &PublicKey,
+         binding: &Binding,
+-        challenge: &Digest,
++        _challenge: &Digest,
+         registry: &Registry,
+     ) -> Result<()> {
+@@ -67,5 +67,4 @@
+         if &evidence.recipient != recipient
+             || evidence.binding != id
+-            || &evidence.challenge != challenge
+         {
+             return Err(Error::Invalid(

@@ -201,6 +201,11 @@ fn cli_and_mcp_use_the_same_durable_channel_lifecycle_workflow() {
         "channel",
     );
     let group = group_token.as_str();
+    let mut member = Party::new("archive-member");
+    member.start();
+    crate::common::invite_writer(&party, &member, group);
+    let endpoint = text(&member.json(&["daemon", "status"]), "endpoint");
+    member.stop();
     let retained = party.json(&["message", "send", group, "Retained in the archive"]);
     let draft_file = party.dir.join("archive-draft.json");
     let preview = party.json(&[
@@ -322,6 +327,31 @@ fn cli_and_mcp_use_the_same_durable_channel_lifecycle_workflow() {
         .stdout(predicates::str::contains("Retained in the archive"))
         .stderr(predicates::str::contains("archived"));
 
+    // The member needs the final message before it can apply the boundary.
+    member.start();
+    member.json(&[
+        "peer",
+        "add",
+        &text(&party.json(&["daemon", "status"]), "addr"),
+    ]);
+    let lifecycle = ["channel", "lifecycle", group];
+    party.until(&lifecycle, |status| {
+        assert_eq!(status["proof"], applied["status"]["proof"]);
+        status["archive_claim_peers"] == json!([endpoint])
+            && status["proof_peers"] == json!([endpoint])
+    });
+    let remote = member.json(&lifecycle);
+    assert_eq!(remote["state"], "archived");
+    assert_eq!(remote["proof"], applied["status"]["proof"]);
+    member.sees(group, &["Retained in the archive"]);
+    let reports = admin.call("channel_lifecycle_status", json!({"channel":group}));
+    assert_eq!(reports["archive_claim_peers"], json!([endpoint]));
+    assert!(reports.get("deletion_claim_peers").is_none());
+    party.assert(&lifecycle, None).success().stderr("").stdout(
+        format!("Channel {group} is archived\nPeers reporting the selected proof in the last minute (application and erasure unverified)\n  {endpoint}\nPeers with signed claims of applying this archive in the last minute\n  {endpoint}\n")
+    );
+    member.stop();
+
     let draft = admin.call("channel_delete_prepare", json!({"channel":group}));
     let wrong_group = party.json(&["channel", "create", "Other lifecycle group"]);
     let wrong_group = wrong_group["channel"].as_str().unwrap();
@@ -426,10 +456,9 @@ fn cli_and_mcp_use_the_same_durable_channel_lifecycle_workflow() {
         .stderr(predicates::str::contains(
             "lifecycle proof names another group",
         ));
-    assert_eq!(
-        party.json(&["channel", "lifecycle", group])["state"],
-        "archived"
-    );
+    let reopened = party.json(&lifecycle);
+    assert_eq!(reopened["state"], "archived");
+    assert!(reopened.get("archive_claim_peers").is_none());
     assert_eq!(
         party.json(&["channel", "lifecycle", wrong_group])["state"],
         "open"

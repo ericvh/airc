@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/join.rs
++++ b/crates/daemon/src/server/join.rs
+@@ -240,7 +240,7 @@
+             return Some(JoinStage::AwaitingGrant);
+         }
+         if observation.expires_ms <= now() {
+-            return Some(JoinStage::Expired);
++            return Some(JoinStage::InvitationRequired);
+         }
+         Some(match &observation.source {
+             Source::Legacy { issuer } => {

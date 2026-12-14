@@ -212,7 +212,8 @@ fn require_inbox_uri(uri: &str) -> Result<(), ErrorData> {
 }
 
 fn snapshot_error(error: client::Error) -> ErrorData {
-    if matches!(&error, client::Error::Api(error) if error.code == "unknown_identity") {
+    if matches!(&error, client::Error::Api(error) if error.code == airc_api::api::code::UNKNOWN_IDENTITY)
+    {
         ErrorData::resource_not_found("the acting identity has no available inbox", None)
     } else {
         ErrorData::internal_error("the inbox could not be read from the daemon", None)
@@ -300,7 +301,9 @@ impl Service<RoleServer> for Server {
 
 impl Handler {
     async fn read_inbox(&self, limit: Option<usize>) -> Result<api::Inbox, client::Error> {
-        let value = self.request(&Request::InboxRead { limit }).await?;
+        let value = self
+            .request(&Request::InboxRead(api::op::InboxRead { limit }))
+            .await?;
         serde_json::from_value(value).map_err(|_| client::Error::Protocol)
     }
 
@@ -385,10 +388,10 @@ impl Handler {
     async fn follow_inbox(&self, mut revision: String, updates: watch::Sender<bool>) {
         loop {
             let recovering = !*updates.borrow();
-            let wait = Request::InboxWait {
+            let wait = Request::InboxWait(api::op::InboxWait {
                 revision: revision.clone(),
                 wait_ms: if recovering { 0 } else { api::MAX_WAIT_MS },
-            };
+            });
             let answer = match self.request(&wait).await {
                 Ok(answer) => answer,
                 Err(error) if transient(&error) => {

@@ -1,0 +1,9 @@
+--- a/crates/proto/src/revision.rs
++++ b/crates/proto/src/revision.rs
+@@ -127,5 +127,5 @@
+     }
+     if edit.timestamp_ms < original.timestamp_ms
+-        || edit.timestamp_ms - original.timestamp_ms > limits::EDIT_WINDOW_MS
++        || edit.timestamp_ms - original.timestamp_ms >= limits::EDIT_WINDOW_MS
+     {
+         return Err(Error::Invalid("edit is outside the edit window"));

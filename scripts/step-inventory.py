@@ -5,6 +5,7 @@ import argparse
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 
@@ -79,6 +80,7 @@ def definitions(revision, excluded):
                 "crate": crate,
                 "phase": phase,
                 "path": file,
+                "catalog_path": posixpath.relpath(file, f"crates/{crate}/tests/features"),
                 "line": line,
                 "column": column,
                 "binding": binding[1],

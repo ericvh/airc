@@ -83,8 +83,11 @@ mod launchd {
     }
 
     impl Serviced {
-        /// None where no login session exists, as on a headless builder.
+        /// Needs a login session and a build that forwards the isolated home.
         fn new(name: &str) -> Option<Self> {
+            if !crate::common::test_build("isolated launchd service home") {
+                return None;
+            }
             let domain = domain();
             if !session(&domain) {
                 eprintln!("skipped: no login session");
@@ -106,7 +109,10 @@ mod launchd {
 
         fn command(&self, args: &[&str]) -> Command {
             let mut command = self.party.command(args);
-            command.env("HOME", self.home.path()).env_remove("AIRC_LOG");
+            command
+                .env("HOME", self.home.path())
+                .env("AIRC_TEST_SERVICE_HOME", self.home.path())
+                .env_remove("AIRC_LOG");
             command
         }
 
@@ -218,6 +224,13 @@ mod launchd {
         assert_eq!(started["running"], true);
         assert_eq!(path(&started["plist"]), service.agent());
         assert_eq!(service.daemon_pid(), pid);
+        let registry = service
+            .home
+            .path()
+            .join("Library/Application Support")
+            .join(airc_state::DIRECTORY)
+            .join(airc_api::discovery::DIRECTORY);
+        assert_eq!(std::fs::read_dir(registry).unwrap().count(), 1);
         let definition = std::fs::read_to_string(service.agent()).unwrap();
         for argument in [
             "--state-dir",
@@ -252,6 +265,7 @@ mod launchd {
             info["network"],
             serde_json::json!({
                 "relays": "none",
+                "peer_retry_max_secs": 60,
                 "direct": true,
                 "share_known_peers": false,
                 "discover_lan": false,

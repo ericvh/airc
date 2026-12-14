@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use airc_api::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel, Request};
+use airc_api::api::{
+    ActivityCursor, ActivityItem, ActivityKind, ActivityPage, AssertedKind, Channel, Request, op,
+};
 use airc_api::client::Error;
 use egui::{Color32, FontId, Id, Pos2, Rect, ScrollArea, Sense, TextureHandle, Ui, pos2, vec2};
 use jiff::tz::TimeZone;
@@ -60,14 +62,14 @@ impl Filter {
                 60,
             ),
         };
-        Request::ActivityList {
+        Request::ActivityList(op::ActivityList {
             include_mutes: false,
             kind,
             unread_only,
             query,
             before,
             limit: Some(limit),
-        }
+        })
     }
 }
 
@@ -101,7 +103,8 @@ struct Row {
     preview: String,
     reaction: Option<String>,
     date: String,
-    time: String,
+    /// The zone `date` was formed in, for the time of day.
+    zone: TimeZone,
 }
 
 impl Feed {
@@ -358,24 +361,15 @@ impl Row {
             .reaction
             .as_ref()
             .map(|group| literal(&group.emoji, false));
-        let (date, time) = theme::timestamp(item.cursor.timestamp_ms)
-            .map(|at| at.to_zoned_datetime(zone.clone()))
-            .map_or_else(
-                || ("Date unavailable".to_owned(), String::new()),
-                |at| {
-                    (
-                        at.strftime("%A, %B %-d, %Y").to_string(),
-                        at.strftime("%H:%M").to_string(),
-                    )
-                },
-            );
+        let date = crate::time::day(zone, item.cursor.timestamp_ms)
+            .unwrap_or_else(|| "Date unavailable".to_owned());
         Self {
             item,
             context,
             preview,
             reaction,
             date,
-            time,
+            zone: zone.clone(),
         }
     }
 
@@ -419,7 +413,7 @@ impl Row {
                 .as_deref()
                 .or_else(|| names.get(&self.item.owner).map(String::as_str))
                 .unwrap_or_else(|| short(&self.item.owner));
-            let relation = if self.item.participant_kind.as_deref() == Some("agent") {
+            let relation = if self.item.participant_kind == Some(AssertedKind::Agent) {
                 "agent of"
             } else {
                 "owner"
@@ -499,14 +493,17 @@ impl Row {
         let width = right - left;
         let top = rect.top() + 6.0;
         let small = FontId::proportional(11.0);
-        let time = theme::single_line(ui, &self.time, small.clone(), MUTED, width * 0.5);
+        let at = crate::time::Local::in_zone(ui.ctx(), self.zone.clone())
+            .time(self.item.cursor.timestamp_ms)
+            .unwrap_or_default();
+        let time = theme::single_line(ui, &at, small.clone(), MUTED, width * 0.5);
         let time_left = right - time.size().x;
         ui.painter().galley(pos2(time_left, top + 1.0), time, MUTED);
         let name_end = if self.item.unread {
             ui.painter()
                 .circle_filled(pos2(time_left - 7.0, top + 7.0), 2.5, accent());
             time_left - 15.0
-        } else if self.time.is_empty() {
+        } else if at.is_empty() {
             right
         } else {
             time_left - 8.0

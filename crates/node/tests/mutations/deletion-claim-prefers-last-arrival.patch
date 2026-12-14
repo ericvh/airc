@@ -1,0 +1,12 @@
+--- a/crates/node/src/node/lifecycle_exchange.rs
++++ b/crates/node/src/node/lifecycle_exchange.rs
+@@ -210,8 +210,3 @@
+         let key = (peer.clone(), claim.proof.channel);
+-        if reports
+-            .get(&key)
+-            .is_none_or(|(digest, until)| *digest != claim.proof.digest || *until < expires)
+-        {
+-            reports.insert(key, (claim.proof.digest, expires));
+-        }
++        reports.insert(key, (claim.proof.digest, expires));
+     }

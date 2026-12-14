@@ -25,6 +25,9 @@ etcetera = "0.11"
 tempfile = "3"
 semver = "1"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["process"] }
+
 [target.'cfg(windows)'.dependencies]
 interprocess = { version = "2.4", features = ["tokio"] }
 widestring = "1"

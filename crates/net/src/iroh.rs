@@ -40,7 +40,7 @@ use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey}
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{KeyFingerprint, OsEntropy, PublicKey, Registry, Suite};
 
-use crate::{Config, Contact, Datagram, DatagramPermit, Limits, PeerAddr, PeerId, Relays};
+use crate::{Bytes, Config, Contact, Datagram, DatagramPermit, Limits, PeerAddr, PeerId, Relays};
 
 mod addresses;
 mod admission;
@@ -55,7 +55,7 @@ mod peer_auth;
 mod rate;
 mod tls;
 
-use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
+use addresses::{AddressBook, endpoint_bytes, endpoint_id, peer_id, relay_url, usable};
 use admission::{Admission, Admitted, Live};
 pub use compact::{CompactCancellation, CompactResponse, IncomingCompact};
 use dialing::Dial;
@@ -222,6 +222,19 @@ impl PeerAuth {
     }
 }
 
+#[derive(Default)]
+struct PeerContact {
+    info: Contact,
+    retry: dialing::Retry,
+}
+
+impl PeerContact {
+    fn clear_failure(&mut self) {
+        self.info.clear_failure();
+        self.retry = dialing::Retry::default();
+    }
+}
+
 struct Shared {
     endpoint: Endpoint,
     require_hybrid: bool,
@@ -254,7 +267,8 @@ struct Shared {
     share_known_peers: bool,
     live: Mutex<Live>,
     /// What this endpoint saw of each peer since it was bound.
-    contacts: Mutex<HashMap<EndpointId, Contact>>,
+    // Raw keys allow scheduling checks without decompressing endpoint keys.
+    contacts: Mutex<HashMap<[u8; 32], PeerContact>>,
     compact: Mutex<compact::State>,
     compact_proof_reads: tokio::sync::Semaphore,
 }
@@ -288,22 +302,87 @@ fn now_ms() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
+// A retry reuses the original bytes. Only QUIC takes a shared handle.
+#[derive(Clone, Copy)]
+enum Frame<'a> {
+    Borrowed(&'a [u8]),
+    Shared(&'a Bytes),
+}
+
+impl Frame<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::Borrowed(bytes) => bytes.len(),
+            Self::Shared(bytes) => bytes.len(),
+        }
+    }
+
+    async fn write(self, stream: &mut SendStream) -> Result<(), Error> {
+        match self {
+            Self::Borrowed(bytes) => stream.write_all(bytes).await,
+            Self::Shared(bytes) => stream.write_chunk(bytes.clone()).await,
+        }
+        .map_err(|e| Error::Send(e.to_string()))
+    }
+}
+
+// The stream FIN delimits a frame, even if the first chunk fills the limit.
+// Keep a single chunk in its original allocation. For fragmented frames
+// compute the final size before copying the ordered chunks once.
+async fn read_frame(stream: &mut RecvStream) -> Option<Bytes> {
+    let Some(first) = stream.read_chunk(MAX_DATAGRAM_BYTES + 1).await.ok()? else {
+        return Some(Bytes::new());
+    };
+    let mut remaining = MAX_DATAGRAM_BYTES.checked_sub(first.len())?;
+    let Some(second) = stream.read_chunk(remaining + 1).await.ok()? else {
+        return Some(first);
+    };
+    remaining = remaining.checked_sub(second.len())?;
+    let mut chunks = Vec::with_capacity(4);
+    chunks.extend([first, second]);
+    while let Some(chunk) = stream.read_chunk(remaining + 1).await.ok()? {
+        remaining = remaining.checked_sub(chunk.len())?;
+        chunks.push(chunk);
+    }
+    let mut bytes = Vec::with_capacity(MAX_DATAGRAM_BYTES - remaining);
+    for chunk in chunks {
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(bytes.into())
+}
+
 impl Shared {
+    /// Look up the selected connection without decoding the key or copying
+    /// its routes. The dial path checks again under the dial lock on a miss.
+    fn selected(&self, peer: &PeerId) -> Option<Arc<Admitted>> {
+        let id = endpoint_bytes(peer).ok()?;
+        self.connections
+            .lock()
+            .expect("lock")
+            .get(id)
+            .filter(|held| held.connection.close_reason().is_none())
+            .cloned()
+    }
+
     fn opened(&self, remote: EndpointId) {
         let mut contacts = self.contacts.lock().expect("lock");
-        let contact = contacts.entry(remote).or_default();
-        contact.connected_ms = Some(now_ms());
+        let contact = contacts.entry(*remote.as_bytes()).or_default();
+        contact.info.connected_ms = Some(now_ms());
         contact.clear_failure();
     }
 
     fn closed(&self, remote: EndpointId) {
         let mut contacts = self.contacts.lock().expect("lock");
-        contacts.entry(remote).or_default().connected_ms = Some(now_ms());
+        contacts
+            .entry(*remote.as_bytes())
+            .or_default()
+            .info
+            .connected_ms = Some(now_ms());
     }
 
     fn failed(&self, remote: EndpointId, error: &Error) {
         let mut contacts = self.contacts.lock().expect("lock");
-        let contact = contacts.entry(remote).or_default();
+        let contact = &mut contacts.entry(*remote.as_bytes()).or_default().info;
         contact.failing_since_ms.get_or_insert_with(now_ms);
         contact.failure = Some(error.to_string());
         contact.authentication_failed = error.is_peer_authentication_failure();
@@ -356,24 +435,24 @@ impl Shared {
 
     /// The result of peer authentication for `verdict` on a connection
     /// with `remote`.
-    fn judge(&self, remote: &EndpointId, verdict: &Verdict) -> Option<PeerAuth> {
+    fn judge(&self, remote: &EndpointId, verdict: Verdict) -> Option<PeerAuth> {
         Some(match verdict {
             Verdict::Pending => return None,
             Verdict::Verified(key) => {
-                if self.pinned(remote, key) {
-                    PeerAuth::Authenticated(key.clone())
+                if self.pinned(remote, &key) {
+                    PeerAuth::Authenticated(key)
                 } else {
-                    PeerAuth::Unpinned(key.clone())
+                    PeerAuth::Unpinned(key)
                 }
             }
             Verdict::Absent => PeerAuth::Absent,
-            Verdict::Failed(reason) => PeerAuth::Failed(reason.clone()),
+            Verdict::Failed(reason) => PeerAuth::Failed(reason),
         })
     }
 
     /// Whether required mode admits a connection with `remote` whose
     /// peer authentication ended in `verdict`.
-    fn admissible(&self, remote: &EndpointId, verdict: &Verdict) -> Result<(), Error> {
+    fn admissible(&self, remote: &EndpointId, verdict: Verdict) -> Result<(), Error> {
         match self.judge(remote, verdict) {
             Some(PeerAuth::Authenticated(_)) => Ok(()),
             Some(PeerAuth::Unpinned(_)) => Err(Error::PeerAuthUnpinned),
@@ -509,7 +588,7 @@ impl Shared {
             // does not admit the connection: the dialer refuses it.
             let admitted = match verdict {
                 Verdict::Verified(_) if !answered => Err(Error::PeerAuthUnpinned),
-                _ => self.admissible(&remote, &verdict),
+                _ => self.admissible(&remote, verdict),
             };
             if let Err(error) = admitted {
                 return Err(abandon(admission, error));
@@ -552,19 +631,49 @@ impl Shared {
             .lock()
             .expect("lock")
             .entry(remote)
+            .and_modify(|held| {
+                if held.connection.close_reason().is_some() {
+                    *held = Arc::clone(&admission.entry);
+                }
+            })
             .or_insert_with(|| Arc::clone(&admission.entry));
+        // Publish only after admission and insertion. An incoming connection
+        // can satisfy the request while our outgoing handshake is pending.
+        let ready = self
+            .dialing
+            .lock()
+            .expect("lock")
+            .get_mut(&remote)
+            .and_then(|dial| dial.ready.take());
+        if let Some(ready) = ready {
+            // A full queue is safe: periodic sync also sees the connection.
+            let _ = ready.try_send(peer_id(&remote));
+        }
         let shared = Arc::clone(self);
         tokio::spawn(async move {
             let from = peer_id(&remote);
             let to = peer_id(&shared.endpoint.id());
             let _flow = shared.ingress.open(&from, admission.named());
+            let mut selected = false;
             let mut pacer = ReadPacer::new(shared.limits, Instant::now());
             while let Ok(mut stream) = connection.accept_uni().await {
                 // An oversized, stalled, or interrupted stream is dropped.
-                let read = stream.read_to_end(MAX_DATAGRAM_BYTES);
-                let Ok(Ok(bytes)) = tokio::time::timeout(STREAM_TIMEOUT, read).await else {
+                let read = read_frame(&mut stream);
+                let Ok(Some(bytes)) = tokio::time::timeout(STREAM_TIMEOUT, read).await else {
                     continue;
                 };
+                // A restarted peer can open a fresh connection before the old
+                // QUIC session times out. Prefer a live return path once it
+                // proves the same peer key. Never displace a different proof.
+                if !selected && let Some(key) = admission.entry.proven_key() {
+                    let mut connections = shared.connections.lock().expect("lock");
+                    if let Some(held) = connections.get_mut(&remote)
+                        && held.proven_key().as_ref() == Some(&key)
+                    {
+                        *held = Arc::clone(&admission.entry);
+                        selected = true;
+                    }
+                }
                 let size = bytes.len() as u64;
                 let datagram = Datagram {
                     from: from.clone(),
@@ -589,7 +698,7 @@ impl Shared {
 
     async fn send_on(
         connection: &Connection,
-        bytes: &[u8],
+        bytes: Frame<'_>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {
         let Some(permit) = permit else {
@@ -604,7 +713,7 @@ impl Shared {
 
     async fn send_frame(
         connection: &Connection,
-        bytes: &[u8],
+        bytes: Frame<'_>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {
         let failed = |e: &dyn std::fmt::Display| Error::Send(e.to_string());
@@ -615,7 +724,7 @@ impl Shared {
         }
         let stream = pending.0.as_mut().expect("open stream");
         if let Some(permit) = permit {
-            let mut write = pin!(stream.write_all(bytes));
+            let mut write = pin!(bytes.write(stream));
             // Each poll may admit bytes to QUIC. Serialize every admission
             // and the final completion with revocation.
             let written = poll_fn(|cx| {
@@ -627,9 +736,9 @@ impl Shared {
             let Some(written) = written else {
                 return Ok(());
             };
-            written.map_err(|e| failed(&e))?;
+            written?;
         } else {
-            stream.write_all(bytes).await.map_err(|e| failed(&e))?;
+            bytes.write(stream).await?;
         }
         let mut finish = || {
             pending
@@ -816,6 +925,53 @@ impl Transport {
         Ok(())
     }
 
+    /// Returns true when a sync can be built immediately. Otherwise start
+    /// a dial if due and notify the driver on admission. Use the scheduled
+    /// round time for `at` so timer jitter cannot cost a whole retry round.
+    pub fn connect_for_sync(
+        &self,
+        peer: &PeerId,
+        at: Instant,
+        max_secs: u32,
+        ready: &tokio::sync::mpsc::Sender<PeerId>,
+    ) -> bool {
+        // A send can already be dialing. Register the notification on
+        // that dial even when its next retry would not yet be due.
+        if self
+            .shared
+            .contacts
+            .lock()
+            .expect("lock")
+            .get(peer.0.as_slice())
+            .is_some_and(|contact| !contact.retry.pending && !contact.retry.due(at, max_secs))
+        {
+            return false;
+        }
+        if self.shared.selected(peer).is_some() {
+            return true;
+        }
+        let Ok(remote) = endpoint_id(peer) else {
+            return false;
+        };
+        matches!(
+            self.shared
+                .begin_dial(self.shared.route(remote), Some(ready), at),
+            dialing::DialState::Connected(_)
+        )
+    }
+
+    /// Whether a scheduled sync can start another connection attempt.
+    /// Explicit operations may still dial immediately.
+    #[cfg(feature = "test-utils")]
+    pub fn retry_due(&self, peer: &PeerId, at: Instant, max_secs: u32) -> bool {
+        self.shared
+            .contacts
+            .lock()
+            .expect("lock")
+            .get(peer.0.as_slice())
+            .is_none_or(|contact| contact.retry.due(at, max_secs))
+    }
+
     /// Clears dial backoff for a peer without changing its saved routes.
     pub fn retry_peer(&self, peer: &PeerId) {
         if let Ok(id) = endpoint_id(peer) {
@@ -824,7 +980,13 @@ impl Transport {
     }
 
     fn clear_peer_failure(&self, endpoint: &EndpointId) {
-        if let Some(contact) = self.shared.contacts.lock().expect("lock").get_mut(endpoint) {
+        if let Some(contact) = self
+            .shared
+            .contacts
+            .lock()
+            .expect("lock")
+            .get_mut(endpoint.as_bytes())
+        {
             contact.clear_failure();
         }
     }
@@ -842,26 +1004,27 @@ impl Transport {
 
     /// All explicitly configured address hints for this endpoint.
     pub fn configured_address(&self, peer: &PeerId) -> Option<PeerAddr> {
-        let id = endpoint_id(peer).ok()?;
-        let addr = self.shared.addresses.lock().expect("lock").route(&id)?;
+        let id = endpoint_bytes(peer).ok()?;
+        let addr = self.shared.addresses.lock().expect("lock").route(id)?;
         Some(PeerAddr::from_iroh(&addr))
     }
 
     /// Whether this endpoint has a regular address eligible for discovery.
     pub fn has_public_address(&self, peer: &PeerId) -> bool {
-        endpoint_id(peer).is_ok_and(|id| {
+        endpoint_bytes(peer).is_ok_and(|id| {
             self.shared
                 .addresses
                 .lock()
                 .expect("lock")
                 .advertised()
-                .contains_key(&id)
+                .contains_key(id)
         })
     }
 
     /// Whether this endpoint was explicitly added by address.
     pub fn has_address(&self, peer: &PeerId) -> bool {
-        endpoint_id(peer).is_ok_and(|id| self.shared.addresses.lock().expect("lock").contains(&id))
+        endpoint_bytes(peer)
+            .is_ok_and(|id| self.shared.addresses.lock().expect("lock").contains(id))
     }
 
     /// Whether a dial to `peer` is in progress. For tests only.
@@ -873,27 +1036,42 @@ impl Transport {
     /// Endpoints with an open connection.
     pub fn connected(&self) -> Vec<PeerId> {
         let connections = self.shared.connections.lock().expect("lock");
-        connections.keys().map(peer_id).collect()
+        connections
+            .iter()
+            .filter(|(_, held)| held.connection.close_reason().is_none())
+            .map(|(id, _)| peer_id(id))
+            .collect()
     }
 
     /// What this endpoint saw of a peer since it was bound.
     pub fn contact(&self, peer: &PeerId) -> Contact {
-        endpoint_id(peer).map_or_else(|_| Contact::default(), |id| self.contact_of(&id))
+        let Ok(id) = endpoint_bytes(peer) else {
+            return Contact::default();
+        };
+        self.shared
+            .contacts
+            .lock()
+            .expect("lock")
+            .get(id)
+            .map_or_default(|peer| peer.info.clone())
     }
 
     /// The live connection used for sending to this peer.
     pub fn peer_connection(&self, peer: &PeerId) -> Option<PeerConnection> {
-        self.connection_of(&endpoint_id(peer).ok()?)
+        let held = self.shared.selected(peer)?;
+        Some(PeerConnection {
+            key_exchange: held.key_exchange(),
+            peer_auth: self.shared.judge(&held.remote, held.verdict()),
+        })
     }
 
     /// Key proven on the current connection to this endpoint.
     pub fn proven_peer_key(&self, peer: &PeerId) -> Option<PublicKey> {
-        let remote = endpoint_id(peer).ok()?;
         self.shared
             .connections
             .lock()
             .expect("lock")
-            .get(&remote)?
+            .get(endpoint_bytes(peer).ok()?)?
             .proven_key()
     }
 
@@ -908,30 +1086,9 @@ impl Transport {
             .collect()
     }
 
-    /// [`Self::peer_connection`] and [`Self::contact`] of one peer, reading
-    /// its endpoint ID once: reading one decompresses its key, which costs
-    /// more than both lookups.
+    /// [`Self::peer_connection`] and [`Self::contact`] of one peer.
     pub fn peer_state(&self, peer: &PeerId) -> (Option<PeerConnection>, Contact) {
-        match endpoint_id(peer) {
-            Ok(id) => (self.connection_of(&id), self.contact_of(&id)),
-            Err(_) => (None, Contact::default()),
-        }
-    }
-
-    fn contact_of(&self, id: &EndpointId) -> Contact {
-        let contacts = self.shared.contacts.lock().expect("lock");
-        contacts.get(id).cloned().unwrap_or_default()
-    }
-
-    fn connection_of(&self, remote: &EndpointId) -> Option<PeerConnection> {
-        let held = Arc::clone(self.shared.connections.lock().expect("lock").get(remote)?);
-        if held.connection.close_reason().is_some() {
-            return None;
-        }
-        Some(PeerConnection {
-            key_exchange: tls::group(&held.connection).map(|group| format!("{group:?}")),
-            peer_auth: self.shared.judge(remote, &held.verdict()),
-        })
+        (self.peer_connection(peer), self.contact(peer))
     }
 
     /// The verification key of this endpoint's peer authentication key.
@@ -977,7 +1134,7 @@ impl Transport {
                 let verdict = admitted.verdict();
                 self.shared.requires_peer_auth(&admitted.remote)
                     && !matches!(verdict, Verdict::Pending)
-                    && (self.shared.admissible(&admitted.remote, &verdict).is_err()
+                    && (self.shared.admissible(&admitted.remote, verdict).is_err()
                         || self
                             .shared
                             .compact
@@ -1044,13 +1201,13 @@ impl Transport {
     /// Sends `bytes` to `to`, connecting first if needed. One further
     /// attempt is made on a new connection if the held one has failed.
     pub async fn send(&self, to: &PeerId, bytes: &[u8]) -> Result<(), Error> {
-        self.send_if(to, bytes, None).await
+        self.send_if(to, Frame::Borrowed(bytes), None).await
     }
 
     async fn send_if(
         &self,
         to: &PeerId,
-        bytes: &[u8],
+        bytes: Frame<'_>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {
         if permit.is_some_and(|permit| !permit.is_valid()) {
@@ -1059,14 +1216,17 @@ impl Transport {
         if bytes.len() > MAX_DATAGRAM_BYTES {
             return Err(Error::TooLarge);
         }
-        let remote = endpoint_id(to)?;
-        let connection = self.shared.connection(remote).await?;
+        let connection = match self.shared.selected(to) {
+            Some(held) => held.connection.clone(),
+            None => self.shared.connection(endpoint_id(to)?).await?,
+        };
         if Shared::send_on(&connection, bytes, permit).await.is_ok() {
             return Ok(());
         }
         if permit.is_some_and(|permit| !permit.is_valid()) {
             return Ok(());
         }
+        let remote = connection.remote_id();
         self.shared.forget(remote, &connection);
         let connection = self.shared.connection(remote).await?;
         Shared::send_on(&connection, bytes, permit).await
@@ -1092,6 +1252,34 @@ impl Transport {
         &self,
         to: &PeerId,
         bytes: &[u8],
+        required_proof: Option<KeyFingerprint>,
+        permit: Option<&DatagramPermit>,
+    ) -> Result<(), Error> {
+        self.send_frame_if(to, Frame::Borrowed(bytes), required_proof, permit)
+            .await
+    }
+
+    /// Sends a queued datagram using its shared payload. The same proof
+    /// and revocation checks apply as in [`Self::send_with_peer_proof_if`].
+    pub async fn send_datagram(
+        &self,
+        datagram: &Datagram,
+        required_proof: Option<KeyFingerprint>,
+        permit: &DatagramPermit,
+    ) -> Result<(), Error> {
+        self.send_frame_if(
+            &datagram.to,
+            Frame::Shared(&datagram.bytes),
+            required_proof,
+            Some(permit),
+        )
+        .await
+    }
+
+    async fn send_frame_if(
+        &self,
+        to: &PeerId,
+        bytes: Frame<'_>,
         required_proof: Option<KeyFingerprint>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {

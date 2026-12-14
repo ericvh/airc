@@ -321,6 +321,9 @@ pub(crate) fn edit_settings<T: DeserializeOwned + Default + Serialize>(
     edit: impl FnOnce(&mut T) -> Result<(), &'static str>,
 ) -> Result<T, Error> {
     let _lock = write_lock(path)?;
+    if crate::staging::prefix(path) == Some(crate::staging::DESKTOP) {
+        crate::staging::discard(crate::files::parent(path), crate::staging::DESKTOP)?;
+    }
     let file = read(path, version, upgrades)?;
     let mut settings: T = decode(path, file.as_ref(), version, upgrades)?;
     let previous = encode(path, &settings)?;

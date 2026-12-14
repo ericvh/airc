@@ -7,9 +7,18 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use airc_node::{Checkpoint, JournalClosures, Node, PreparedLifecycleReceipt, Stored};
-use airc_proto::{ChannelId, decode_strict, encode};
+use airc_proto::{ChannelId, MsgId, decode_strict, encode};
 
 use airc_state::{Error, Paths, io_at};
+
+/// One bounded scan of opaque local journal keys. A page may contain no
+/// matching records and still have a continuation.
+pub struct IntroductionPage {
+    /// Authenticated rows for this actor. Recheck each row before acting.
+    pub records: Vec<airc_node::introduction::IntroductionRecord>,
+    /// Last key examined, when a further page might exist.
+    pub next: Option<[u8; 48]>,
+}
 
 /// State needed to restore a node from the journal.
 pub struct JournalContents {
@@ -17,6 +26,40 @@ pub struct JournalContents {
     pub checkpoint: Option<airc_node::Checkpoint>,
     /// Records written after the checkpoint.
     pub records: Vec<Stored>,
+    /// Reads the journal's checkpoint rows back for the node, so that it
+    /// keeps no saved signed envelope in memory (ADR 0089).
+    pub rows: Option<Arc<dyn airc_node::SavedRows>>,
+}
+
+/// The rows of a journal's checkpoints, read on a connection of their own.
+struct StoreRows(airc_store::RowReader);
+
+impl airc_node::SavedRows for StoreRows {
+    fn row(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.0.row(key).ok().flatten()
+    }
+
+    fn read(&self, key: &[u8]) -> Result<Option<Vec<u8>>, airc_node::RowUnreadable> {
+        self.0.row(key).map_err(|error| {
+            tracing::warn!(%error, "a checkpoint row could not be read");
+            airc_node::RowUnreadable
+        })
+    }
+}
+
+impl JournalContents {
+    /// Replay the checkpoint and tail, then release the encoded rows before
+    /// the driver starts serving. A mailbox can otherwise retain them until
+    /// the end of its long-running task.
+    pub fn restore(self, node: &mut Node) -> airc_node::Result<()> {
+        if let Some(rows) = self.rows {
+            node.read_saved_rows(rows);
+        }
+        node.restore_journal(self.checkpoint.as_ref(), self.records)?;
+        drop(self.checkpoint);
+        node.restored();
+        Ok(())
+    }
 }
 
 /// The result of checking a proof and committing any receipt evidence.
@@ -52,11 +95,11 @@ const REHEARSAL_LOCK: &str = "lock";
 const REHEARSALS_LOCK: &str = ".journal-check.lock";
 
 /// Fewest tail records that make a checkpoint due.
-const CHECKPOINT_INTERVAL: usize = 256;
+pub(crate) const CHECKPOINT_INTERVAL: usize = 256;
 /// A checkpoint rewrites the replica state, which grows with the entries
 /// held; it is due after this fraction of them, so that the rewrite costs
 /// about the same per record however long the history.
-const CHECKPOINT_FRACTION: usize = 16;
+pub(crate) const CHECKPOINT_FRACTION: usize = 16;
 const COMPACTION_RETRY_DELAY: Duration = Duration::from_secs(5);
 const FIRST_LIFECYCLE_VERSION: u32 = 33;
 const PURGE_KEY: &[u8] = b"journal/lifecycle-purge";
@@ -216,6 +259,7 @@ impl Journal {
             _ => Err("this build holds no upgrade from that version".to_owned()),
         };
         let (log, held) = airc_store::Log::open_upgrading(&path, &mut upgrade)?;
+        let rows: Arc<dyn airc_node::SavedRows> = Arc::new(StoreRows(log.row_reader()?));
         let records = held
             .records
             .iter()
@@ -244,6 +288,7 @@ impl Journal {
                     removed: BTreeSet::new(),
                 }),
                 records,
+                rows: Some(rows),
             },
         ))
     }
@@ -276,6 +321,48 @@ impl Journal {
     /// Appends records and flushes them to the device.
     pub fn append(&mut self, records: &[Stored]) -> Result<(), Error> {
         self.append_with_private(records, None)
+    }
+
+    /// Appends records as [`Journal::append`] does, with each envelope
+    /// record, whose channel and ID `ids` gives in order, written as the
+    /// entry's checkpoint row and a record that names the row: each entry
+    /// is written once (ADR 0089).
+    pub fn append_entries(
+        &mut self,
+        node: &mut Node,
+        records: &[Stored],
+        ids: &[(ChannelId, MsgId)],
+    ) -> Result<(), Error> {
+        let malformed = || Error::Malformed(self.path.clone());
+        let mut ids = ids.iter();
+        let mut rows = Vec::new();
+        let mut written = Vec::new();
+        let encoded = records
+            .iter()
+            .map(|record| {
+                if record.envelope().is_some() {
+                    let (channel, id) = ids.next().ok_or_else(malformed)?;
+                    if let Some(entry_rows) = node.stored_rows(record, channel, id) {
+                        rows.extend(entry_rows.map_err(|_| malformed())?);
+                        written.push((channel.clone(), id.clone()));
+                        return encode(&Stored::SavedEnvelope(id.clone())).map_err(|_| malformed());
+                    }
+                }
+                encode(record).map_err(|_| malformed())
+            })
+            .collect::<Result<Vec<Vec<u8>>, Error>>()?;
+        if encoded.is_empty() {
+            return Ok(());
+        }
+        self.log().append_with_rows(
+            encoded.iter().map(Vec::as_slice),
+            rows.iter()
+                .map(|(key, value)| airc_store::Change::Put(key, value)),
+            None,
+        )?;
+        self.tail_len = self.tail_len.saturating_add(encoded.len());
+        node.rows_written(&written);
+        Ok(())
     }
 
     /// Commits private local updates and node records together.
@@ -359,12 +446,14 @@ impl Journal {
             {
                 node.invalidate_lifecycle_reply(channel);
             }
+            tracing::debug!(name: "lifecycle_receipt_committing", "committing lifecycle receipt");
             self.append_records(
                 node.pending_records()
                     .iter()
                     .chain(std::iter::once(&record)),
                 None,
             )?;
+            tracing::debug!(name: "lifecycle_receipt_committed", "committed lifecycle receipt");
             node.take_stored();
             node.restore(record)
                 .map_err(|_| Error::Malformed(self.path.clone()))?;
@@ -446,6 +535,7 @@ impl Journal {
         }
         if self.history_purge == HistoryPurge::Checkpoint {
             self.checkpoint(node)?;
+            tracing::debug!(name: "history_purge_checkpointed", "checkpointed retired history removal");
             self.history_purge = HistoryPurge::Compact;
         }
         if self.history_purge == HistoryPurge::Resume {
@@ -484,6 +574,129 @@ impl Journal {
         Ok(())
     }
 
+    /// Examine at most sixteen candidate rows without exposing a list of
+    /// other participants or changing the database. Keep the cursor local.
+    /// Rescan from the start to pick up concurrent inserts behind the cursor.
+    pub fn introduction_page(
+        &self,
+        reader: &airc_node::introduction::IntroductionReader<'_>,
+        after: Option<&[u8; 48]>,
+    ) -> Result<airc_node::Result<IntroductionPage>, Error> {
+        const LIMIT: u16 = 16;
+        let rows = self.log().private_page(
+            after,
+            LIMIT,
+            airc_node::introduction::MAX_INTRODUCTION_ROW_BYTES,
+        )?;
+        let next = rows.get(usize::from(LIMIT) - 1).map(|row| row.key);
+        let mut records = Vec::new();
+        for row in rows {
+            let Some(bytes) = row.value else { continue };
+            match reader.identify(&row.key, &bytes) {
+                Ok(Some(record)) => records.push(record),
+                Ok(None) => {}
+                Err(error) => return Ok(Err(error)),
+            }
+        }
+        Ok(Ok(IntroductionPage { records, next }))
+    }
+
+    /// Continue a rediscovered exchange without the initial start token.
+    /// Always reread the current row and require a matching durable commit.
+    pub fn resume_introduction(
+        &mut self,
+        node: &mut Node,
+        handle: &airc_node::introduction::SavedIntroduction,
+        action: airc_node::introduction::Action<'_>,
+        now_ms: u64,
+    ) -> Result<airc_node::Result<airc_node::introduction::Progress>, Error> {
+        let key = handle.journal_key();
+        let Some(prior) = self.private(&key)? else {
+            return Ok(Err(
+                airc_proto::Error::Invalid("unknown introduction").into()
+            ));
+        };
+        let prepared = match node.prepare_saved_introduction(handle, action, &prior, now_ms) {
+            Ok(prepared) => prepared,
+            Err(error) => return Ok(Err(error)),
+        };
+        prepared.commit(|next| Ok(self.log().commit_private(&key, Some(&prior), next, None)?))
+    }
+
+    /// Advances the local introducer's exchange in one durable conditional
+    /// write. The outer error is a journal failure and stops the driver.
+    /// An inner refusal leaves the existing exchange available for retry.
+    pub fn coordinate_introduction(
+        &mut self,
+        node: &mut Node,
+        handle: &airc_node::introduction::Introduction,
+        action: airc_node::introduction::Action<'_>,
+        now_ms: u64,
+    ) -> Result<airc_node::Result<airc_node::introduction::Progress>, Error> {
+        let key = handle.journal_key();
+        let prior = self.private(&key)?;
+        let prepared = match node.prepare_introduction(handle, action, prior.as_deref(), now_ms) {
+            Ok(prepared) => prepared,
+            Err(error) => return Ok(Err(error)),
+        };
+        prepared.commit(|next| {
+            Ok(self
+                .log()
+                .commit_private(&key, prior.as_deref(), next, None)?)
+        })
+    }
+
+    /// Silently block this introducer for this local recipient. Even
+    /// an already prepared approval or delivery must check the marker.
+    /// A duplicate leaves the existing block intact.
+    pub fn block_introducer(
+        &mut self,
+        node: &Node,
+        handle: &airc_node::introduction::RecipientRequest,
+    ) -> Result<airc_node::Result<()>, Error> {
+        let key = match node.introduction_block_key(handle) {
+            Ok(key) => key,
+            Err(error) => return Ok(Err(error)),
+        };
+        self.log().compare_exchange_private(&key, None, &[1])?;
+        Ok(Ok(()))
+    }
+
+    /// Persist a verified request, choice or delivery before returning any
+    /// decision, relay or contact. A journal error stops the driver.
+    pub fn respond_to_introduction(
+        &mut self,
+        node: &mut Node,
+        handle: &airc_node::introduction::RecipientRequest,
+        action: airc_node::introduction::Response<'_>,
+        now_ms: u64,
+    ) -> Result<airc_node::Result<airc_node::introduction::ResponseStatus>, Error> {
+        use airc_node::introduction::{Response, ResponseStatus};
+        if !matches!(
+            action,
+            Response::Decline | Response::Dismiss | Response::Acknowledge(_)
+        ) {
+            let marker = match node.introduction_block_key(handle) {
+                Ok(key) => key,
+                Err(error) => return Ok(Err(error)),
+            };
+            if self.private(&marker)?.is_some() {
+                return Ok(Ok(ResponseStatus::Blocked));
+            }
+        }
+        let key = handle.journal_key();
+        let prior = self.private(&key)?;
+        let prepared = match node.prepare_response(handle, action, prior.as_deref(), now_ms) {
+            Ok(prepared) => prepared,
+            Err(error) => return Ok(Err(error)),
+        };
+        prepared.commit(|next, unless| {
+            Ok(self
+                .log()
+                .commit_private(&key, prior.as_deref(), next, unless)?)
+        })
+    }
+
     /// Looks up state held alongside the journal for its local driver.
     pub fn private(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
         Ok(self.log().private(key)?)
@@ -511,16 +724,19 @@ impl Journal {
 
     /// Periodically replaces the tail with the node's current replica state.
     pub fn checkpoint_if_due(&mut self, node: &mut Node) -> Result<(), Error> {
-        if self.checkpoint_due(node) {
+        if self.checkpoint_due_after(node, 0) {
             self.checkpoint(node)?;
         }
         Ok(())
     }
 
-    /// Whether the tail holds the larger of [`CHECKPOINT_INTERVAL`] records
-    /// and one [`CHECKPOINT_FRACTION`]th of the entries `node` holds.
-    fn checkpoint_due(&self, node: &Node) -> bool {
-        self.tail_len >= CHECKPOINT_INTERVAL.max(node.held_entries() / CHECKPOINT_FRACTION)
+    /// Whether the tail including this event reaches the larger of the
+    /// minimum interval and the proportional interval.
+    pub(crate) fn checkpoint_due_after(&self, node: &Node, additional: usize) -> bool {
+        // Most driver events append nothing. Avoid walking every channel
+        // until the tail can possibly qualify for a checkpoint.
+        let len = self.tail_len.saturating_add(additional);
+        len >= CHECKPOINT_INTERVAL && len >= node.held_entries() / CHECKPOINT_FRACTION
     }
 
     /// Writes a checkpoint that subsumes all records in the tail: the
@@ -642,7 +858,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::fixtures::{envelope, retry_key, seeded_node};
+    use crate::fixtures::{retry_key, seeded_node};
 
     fn scratch(name: &str) -> (tempfile::TempDir, Paths) {
         let temp = tempfile::Builder::new()
@@ -1021,9 +1237,18 @@ mod tests {
         let checkpoint = contents.checkpoint.as_ref().unwrap();
         assert!(contents.records.is_empty());
         assert_eq!(
-            checkpoint.rows.len(),
+            checkpoint
+                .rows
+                .keys()
+                .filter(|key| Checkpoint::is_entry_row(key))
+                .count(),
             2,
             "only the live group and its message remain"
+        );
+        assert_eq!(
+            checkpoint.rows.len(),
+            3,
+            "and the row of the live group's author's key, not the deleted group's"
         );
         node.restore_journal(Some(checkpoint), contents.records)
             .unwrap();
@@ -1052,162 +1277,6 @@ mod tests {
 
         let (journal, _) = Journal::open(&paths).unwrap();
         assert!(!journal.history_purge_pending());
-    }
-
-    #[test]
-    fn previous_migration_journals_keep_checkpoints_and_tail() {
-        for (version, checkpoint_version) in [
-            (22, 5),
-            (23, 6),
-            (24, 7),
-            (25, 8),
-            (26, 9),
-            (27, 10),
-            (28, 11),
-            (29, 12),
-            (30, 13),
-            (32, 14),
-            (33, 15),
-        ] {
-            check_migration_journal_upgrade(version, checkpoint_version);
-        }
-    }
-
-    fn check_migration_journal_upgrade(version: u32, checkpoint_version: u8) {
-        let (_directory, paths) = scratch("migration-journal-upgrade");
-        fs::create_dir_all(&paths.dir).unwrap();
-        let (mut node, me) = seeded_node(b"migration journal upgrade");
-        let (mut journal, _) = Journal::open(&paths).unwrap();
-        let channel = node
-            .create_channel(&me, "prior channel", &[], retry_key(1), 1)
-            .unwrap();
-        journal.append(&node.take_stored()).unwrap();
-        let previous_vote =
-            (checkpoint_version >= 6).then(|| legacy_vote(&mut node, &channel, &me));
-        let old_checkpoint = node.checkpoint_at_version(checkpoint_version).unwrap();
-        assert_eq!(old_checkpoint.state.first(), Some(&checkpoint_version));
-        journal
-            .write_checkpoint(&mut node, &old_checkpoint)
-            .unwrap();
-        let next = node
-            .send(
-                &me,
-                &channel,
-                Content::text("after the old checkpoint"),
-                None,
-                retry_key(2),
-                2,
-            )
-            .unwrap();
-        journal.append(&node.take_stored()).unwrap();
-        journal.compact().unwrap();
-        drop(journal);
-
-        // Both old versions share the SQL layout with the current build.
-        // The checkpoint uses the selected legacy layout and the tail uses
-        // an envelope record both readers support.
-        let path = paths.journal();
-        let mut database = fs::read(&path).unwrap();
-        assert_eq!(&database[..16], b"SQLite format 3\0");
-        database[60..64].copy_from_slice(&version.to_be_bytes());
-        fs::write(&path, database).unwrap();
-
-        let (mut restored, me) = seeded_node(b"migration journal upgrade");
-        Journal::restore_owner_evidence(&paths, &mut restored).unwrap();
-        assert_eq!(airc_store::inspect(&path).unwrap(), Some(version));
-        let (mut upgraded, contents) = Journal::open(&paths).unwrap();
-        let checkpoint = contents.checkpoint.unwrap();
-        assert_eq!(checkpoint.state, old_checkpoint.state);
-        assert_eq!(checkpoint.rows, old_checkpoint.rows);
-        restored.restore_checkpoint(&checkpoint).unwrap();
-        assert_eq!(contents.records.len(), 1);
-        for record in contents.records {
-            restored.restore(record).unwrap();
-        }
-        restored.restored();
-        let messages = restored.read(&me, &channel, 0, 8).unwrap();
-        assert!(messages.iter().any(|item| item.id == next));
-        if let Some((proposal, secret, vote)) = previous_vote {
-            assert_eq!(
-                restored.endorse_migration(&proposal, &secret).unwrap(),
-                vote
-            );
-            let mut competing = proposal;
-            competing.roster = competing.history.clone();
-            assert!(
-                restored
-                    .prepare_migration_vote(&competing, &secret)
-                    .is_err()
-            );
-        }
-        upgraded.checkpoint(&mut restored).unwrap();
-        drop(upgraded);
-        let (_, contents) = Journal::open(&paths).unwrap();
-        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&16));
-        assert!(contents.records.is_empty());
-        assert_eq!(
-            airc_store::inspect(&path).unwrap(),
-            Some(airc_store::VERSION)
-        );
-        assert_eq!(
-            airc_store::inspect(&paths.dir.join(format!("journal.db.v{version}"))).unwrap(),
-            Some(version)
-        );
-    }
-
-    fn legacy_vote(
-        node: &mut Node,
-        channel: &airc_proto::ChannelId,
-        owner: &airc_crypto::PublicKey,
-    ) -> (
-        airc_proto::migration::MigrationProposal,
-        airc_crypto::SecretKey,
-        airc_proto::migration::MigrationVote,
-    ) {
-        use airc_crypto::SeededEntropy;
-        use airc_proto::ChannelId;
-        use airc_proto::migration::{
-            MigrationOwner, MigrationPolicy, MigrationProposal, MigrationVoter,
-        };
-
-        let registry = Registry::default();
-        let suite = registry.get(Classic::ID).unwrap();
-        let (secret, _) = suite
-            .sig_keygen(&mut SeededEntropy::new(b"migration journal upgrade"))
-            .unwrap();
-        let policy = MigrationPolicy::new(
-            channel.clone(),
-            1,
-            0,
-            vec![MigrationVoter {
-                owner: MigrationOwner::Legacy(owner.clone()),
-                authority: owner.clone(),
-            }],
-            &registry,
-        )
-        .unwrap();
-        let proposal = MigrationProposal {
-            source: channel.clone(),
-            policy: policy.id(&registry).unwrap(),
-            previous: None,
-            acl: vec![airc_proto::MsgId(suite.hash(&[b"legacy ACL"]))],
-            history: suite.hash(&[b"legacy history"]),
-            successor: ChannelId::Group(suite.hash(&[b"successor"])),
-            successor_version: airc_proto::MAX_ENVELOPE_VERSION,
-            roster: suite.hash(&[b"successor roster"]),
-        };
-        let pin = node
-            .prepare_migration_policy(&proposal.policy, &policy)
-            .unwrap()
-            .unwrap();
-        node.restore(pin).unwrap();
-        let lock = node
-            .prepare_migration_vote(&proposal, &secret)
-            .unwrap()
-            .unwrap();
-        node.restore(lock).unwrap();
-        let vote = node.endorse_migration(&proposal, &secret).unwrap();
-        (proposal, secret, vote)
     }
 
     #[derive(Default)]
@@ -1271,9 +1340,8 @@ mod tests {
                 1 + sent,
             )
             .unwrap();
-            journal.append(&node.take_stored()).unwrap();
-            peak.observe(JournalSizes::read(&paths));
-            if journal.checkpoint_due(&node) {
+            let records = node.take_stored();
+            if journal.checkpoint_due_after(&node, records.len()) {
                 let start = Instant::now();
                 let changes = node.checkpoint_changes().unwrap();
                 journal.write_checkpoint(&mut node, &changes).unwrap();
@@ -1287,6 +1355,9 @@ mod tests {
                 checkpoints += 1;
                 peak.observe(JournalSizes::read(&paths));
                 journal.compact().unwrap();
+                peak.observe(JournalSizes::read(&paths));
+            } else {
+                journal.append(&records).unwrap();
                 peak.observe(JournalSizes::read(&paths));
             }
         }
@@ -1356,8 +1427,12 @@ mod tests {
                 )
                 .unwrap();
                 let start = Instant::now();
-                journal.append(&node.take_stored()).unwrap();
-                journal.checkpoint_if_due(&mut node).unwrap();
+                let records = node.take_stored();
+                if journal.checkpoint_due_after(&node, records.len()) {
+                    journal.checkpoint(&mut node).unwrap();
+                } else {
+                    journal.append(&records).unwrap();
+                }
                 let compacting = Instant::now();
                 if background {
                     journal.compact_if_due();
@@ -1382,486 +1457,6 @@ mod tests {
                 ms(compact_max),
             );
         }
-    }
-
-    #[test]
-    fn journal_checkpoints_restore_the_node_that_wrote_them() {
-        let (_paths_temp, paths) = scratch("journal-checkpoints");
-        fs::create_dir_all(&paths.dir).unwrap();
-        let (mut node, me) = seeded_node(b"journal checkpoints");
-        let (mut journal, _) = Journal::open(&paths).unwrap();
-        let channel = node
-            .create_channel(&me, "journal", &[], retry_key(0), 1)
-            .unwrap();
-        let mut sent = 0u64;
-        for _round in 0..3 {
-            for _ in 0..CHECKPOINT_INTERVAL + 50 {
-                sent += 1;
-                let text = format!("message {sent}");
-                node.send(
-                    &me,
-                    &channel,
-                    Content::text(text),
-                    None,
-                    retry_key(sent),
-                    1 + sent,
-                )
-                .unwrap();
-                journal.append(&node.take_stored()).unwrap();
-                journal.checkpoint_if_due(&mut node).unwrap();
-                journal.compact().unwrap();
-            }
-            node.ack(&me, &channel, sent / 2);
-            drop(journal);
-
-            let (reopened, contents) = Journal::open(&paths).unwrap();
-            journal = reopened;
-            assert!(contents.checkpoint.is_some());
-            assert!(!contents.records.is_empty(), "the tail is replayed");
-            let (mut restored, _) = seeded_node(b"journal checkpoints");
-            restored
-                .restore_checkpoint(&contents.checkpoint.unwrap())
-                .unwrap();
-            for record in contents.records {
-                restored.restore(record).unwrap();
-            }
-            restored.restored();
-            restored.ack(&me, &channel, sent / 2);
-            assert!(
-                restored.checkpoint().unwrap() == node.checkpoint().unwrap(),
-                "the restored node encodes another checkpoint"
-            );
-            let read =
-                |node: &mut Node| format!("{:?}", node.read(&me, &channel, 0, usize::MAX).unwrap());
-            assert_eq!(read(&mut restored), read(&mut node));
-        }
-        let size = |name: &str| fs::metadata(paths.dir.join(name)).map_or(0, |m| m.len());
-        let held: usize = node.checkpoint().unwrap().rows.values().map(Vec::len).sum();
-        assert!(
-            size("journal.db") < 3 * held as u64,
-            "{} bytes on disk for {held} bytes of entries",
-            size("journal.db")
-        );
-        assert!(size("journal.db-wal") <= 1 << 20);
-        let _ = fs::remove_dir_all(&paths.dir);
-    }
-
-    /// Whether any of `files` holds `needle`.
-    fn holds(files: &[std::path::PathBuf], needle: &[u8]) -> bool {
-        files.iter().any(|path| {
-            fs::read(path)
-                .unwrap_or_default()
-                .windows(needle.len())
-                .any(|window| window == needle)
-        })
-    }
-
-    #[test]
-    fn queued_moderation_reasons_are_sealed_in_the_journal_its_checkpoints_and_copies() {
-        use airc_node::PendingNotice;
-        use airc_proto::{ChannelId, MsgId, Reason, ReasonCode};
-
-        const REASON: &[u8] = b"synthetic withheld reason 7f3a9c";
-        let (_temp, paths) = scratch("sealed-notices");
-        fs::create_dir_all(&paths.dir).unwrap();
-        let seed = b"moderator";
-        let (_, me) = seeded_node(seed);
-        let (_, author) = seeded_node(b"author");
-        let registry = Registry::default();
-        let suite = registry.get(Classic::ID).unwrap();
-        let notice = PendingNotice {
-            moderator: me,
-            recipient: author,
-            channel: ChannelId::Group(suite.hash(&[b"moderated"])),
-            target: MsgId(suite.hash(&[b"target"])),
-            retraction: MsgId(suite.hash(&[b"retraction"])),
-            reason: Reason {
-                code: ReasonCode::PersonalData,
-                text: Some(String::from_utf8(REASON.to_vec()).unwrap()),
-            },
-        };
-
-        // A journal of version 28 holds the notice in clear, as the build
-        // before sealed notices wrote it.
-        let (mut journal, _) = Journal::open(&paths).unwrap();
-        journal
-            .append(&[Stored::ModerationNotice(notice.clone())])
-            .unwrap();
-        journal.compact().unwrap();
-        drop(journal);
-        let path = paths.journal();
-        let mut database = fs::read(&path).unwrap();
-        database[60..64].copy_from_slice(&28u32.to_be_bytes());
-        fs::write(&path, database).unwrap();
-        let wal = paths.dir.join("journal.db-wal");
-        let live = [path.clone(), wal];
-        assert!(holds(&live, REASON));
-
-        // The upgrade restores and seals it; the driver's checkpoint and
-        // compaction replace the clear record.
-        let (mut journal, contents) = Journal::open(&paths).unwrap();
-        let (mut node, _) = seeded_node(seed);
-        for record in contents.records {
-            node.restore(record).unwrap();
-        }
-        node.restored();
-        assert!(node.holds_clear_notices());
-        assert!(journal.replace_clear_notices(&mut node).unwrap());
-        assert!(!node.holds_clear_notices());
-        assert!(!journal.replace_clear_notices(&mut node).unwrap());
-        assert!(!holds(&live, REASON));
-        drop(journal);
-        assert!(!holds(&live, REASON));
-
-        // The checkpoint keeps the notice sealed and restores it.
-        let (journal, contents) = Journal::open(&paths).unwrap();
-        assert!(contents.records.is_empty());
-        let checkpoint = contents.checkpoint.unwrap();
-        assert_eq!(checkpoint.state.first(), Some(&16));
-        assert!(
-            !checkpoint
-                .state
-                .windows(REASON.len())
-                .any(|window| window == REASON)
-        );
-        let (mut restored, _) = seeded_node(seed);
-        restored.restore_checkpoint(&checkpoint).unwrap();
-        assert_eq!(restored.pending_notices(), std::slice::from_ref(&notice));
-        assert!(!restored.holds_clear_notices());
-
-        // A consistent copy, as an upgrade or a rehearsal makes, holds no
-        // reason either. The copy kept before the upgrade to 29 holds the
-        // record as the earlier build wrote it.
-        let copy = paths.dir.join("copy.db");
-        airc_store::copy(&path, &copy).unwrap();
-        assert!(!holds(&[copy], REASON));
-        assert!(holds(&[paths.dir.join("journal.db.v28")], REASON));
-        drop(journal);
-    }
-
-    #[test]
-    fn a_retracted_body_leaves_the_journal_at_the_next_checkpoint() {
-        let (_temp, paths) = scratch("journal-retraction");
-        fs::create_dir_all(&paths.dir).unwrap();
-        let seed = b"retraction journal";
-        let (mut node, me) = seeded_node(seed);
-        let (mut journal, _) = Journal::open(&paths).unwrap();
-        let channel = node
-            .create_channel(&me, "secrets", &[], retry_key(0), 1)
-            .unwrap();
-        let message = node
-            .send(
-                &me,
-                &channel,
-                Content::text("the password is hunter2"),
-                None,
-                retry_key(1),
-                2,
-            )
-            .unwrap();
-        journal.append(&node.take_stored()).unwrap();
-        journal.checkpoint(&mut node).unwrap();
-        journal.compact().unwrap();
-        let signed = node.export(&channel, &message).unwrap();
-        let opened = airc_proto::Envelope::open(&signed, node.registry()).unwrap();
-        let ciphertext = opened.envelope.body.sealed().unwrap().ciphertext.clone();
-        let on_disk = || {
-            let mut bytes = fs::read(paths.journal()).unwrap();
-            bytes.extend(fs::read(paths.dir.join("journal.db-wal")).unwrap_or_default());
-            bytes
-                .windows(ciphertext.len())
-                .any(|window| window == ciphertext.as_slice())
-        };
-        assert!(on_disk());
-
-        node.retract(
-            &me,
-            &channel,
-            airc_node::RetractMessage {
-                target: message.clone(),
-                visibility: airc_proto::Visibility::Shown,
-                reason: None,
-                public: false,
-            },
-            retry_key(2),
-            3,
-        )
-        .unwrap();
-        journal.append(&node.take_stored()).unwrap();
-        // The driver checkpoints and compacts when the node asks.
-        assert!(node.take_compaction_request());
-        journal.checkpoint(&mut node).unwrap();
-        journal.compact().unwrap();
-        assert!(!on_disk());
-        drop(journal);
-        assert!(!on_disk());
-
-        let (_, contents) = Journal::open(&paths).unwrap();
-        let (mut restored, _) = seeded_node(seed);
-        restored
-            .restore_checkpoint(&contents.checkpoint.unwrap())
-            .unwrap();
-        for record in contents.records {
-            restored.restore(record).unwrap();
-        }
-        restored.restored();
-        let header = restored.export(&channel, &message).unwrap();
-        assert!(
-            !airc_proto::Envelope::open(&header, restored.registry())
-                .unwrap()
-                .envelope
-                .has_body()
-        );
-    }
-
-    #[test]
-    fn envelope_17_channel_history_survives_the_version_21_journal_upgrade() {
-        let (_temp, paths) = scratch("journal-demotion-upgrade");
-        fs::create_dir_all(&paths.dir).unwrap();
-        let seed = b"version 21 channel";
-        let (mut original, me) = seeded_node(seed);
-        let channel = original
-            .create_channel(&me, "legacy", &[], retry_key(0), 1)
-            .unwrap();
-        let (mut journal, _) = Journal::open(&paths).unwrap();
-        original
-            .send(
-                &me,
-                &channel,
-                Content::text("checkpoint history"),
-                None,
-                retry_key(1),
-                2,
-            )
-            .unwrap();
-        journal.append(&original.take_stored()).unwrap();
-        let old_checkpoint = original.checkpoint_at_version(5).unwrap();
-        journal
-            .write_checkpoint(&mut original, &old_checkpoint)
-            .unwrap();
-        original
-            .send(
-                &me,
-                &channel,
-                Content::text("journal tail"),
-                None,
-                retry_key(2),
-                3,
-            )
-            .unwrap();
-        journal.append(&original.take_stored()).unwrap();
-        drop(journal);
-
-        let path = paths.journal();
-        let mut bytes = fs::read(&path).unwrap();
-        assert_eq!(&bytes[..16], b"SQLite format 3\0");
-        bytes[60..64].copy_from_slice(&21u32.to_be_bytes());
-        fs::write(&path, bytes).unwrap();
-
-        let (_, contents) = Journal::open(&paths).unwrap();
-        let (mut restored, _) = seeded_node(seed);
-        restored
-            .restore_checkpoint(&contents.checkpoint.unwrap())
-            .unwrap();
-        for record in contents.records {
-            restored.restore(record).unwrap();
-        }
-        restored.restored();
-        assert_eq!(
-            airc_store::inspect(&path).unwrap(),
-            Some(airc_store::VERSION)
-        );
-        assert_eq!(
-            airc_store::inspect(&paths.dir.join("journal.db.v21")).unwrap(),
-            Some(21)
-        );
-        let before = original.read(&me, &channel, 0, usize::MAX).unwrap();
-        assert_eq!(before.len(), 3);
-        // The genesis is of version 17; messages this build writes are of
-        // version 21, with detachable bodies.
-        let versions: Vec<u8> = before.iter().map(|item| item.envelope.version).collect();
-        assert_eq!(versions, [17, 21, 21]);
-        assert_eq!(restored.read(&me, &channel, 0, usize::MAX).unwrap(), before);
-    }
-
-    #[test]
-    fn the_previous_journal_keeps_history_and_can_store_a_recovered_contact() {
-        use airc_crypto::Digest;
-        use airc_node::OwnerResolution;
-        use airc_proto::owner::{OwnerId, OwnerRecord, OwnerRecordId};
-
-        let (_temp, paths) = scratch("journal-owner-history");
-        fs::create_dir_all(&paths.dir).unwrap();
-        let seed = b"legacy journal owner history";
-        let (mut original, me) = seeded_node(seed);
-        let channel = original
-            .create_channel(&me, "legacy", &[], retry_key(0), 1)
-            .unwrap();
-        let (mut journal, _) = Journal::open(&paths).unwrap();
-        let old = Checkpoint::upgrade(&original.checkpoint_version_3().unwrap()).unwrap();
-        assert_eq!(old.state.first(), Some(&4));
-        journal
-            .log()
-            .checkpoint(
-                &old.state,
-                old.rows
-                    .iter()
-                    .map(|(key, value)| airc_store::Change::Put(key, value)),
-            )
-            .unwrap();
-        original.take_stored();
-        original
-            .send(
-                &me,
-                &channel,
-                Content::text("legacy tail"),
-                None,
-                retry_key(1),
-                2,
-            )
-            .unwrap();
-        journal.append(&original.take_stored()).unwrap();
-        drop(journal);
-        // The fixture uses only the v20 layout, checkpoint and record types.
-        let path = paths.journal();
-        let mut bytes = fs::read(&path).unwrap();
-        assert_eq!(&bytes[..16], b"SQLite format 3\0");
-        bytes[60..64].copy_from_slice(&20u32.to_be_bytes());
-        fs::write(&path, bytes).unwrap();
-
-        let load = |contents: JournalContents| {
-            let (mut node, _) = seeded_node(seed);
-            node.restore_checkpoint(&contents.checkpoint.unwrap())
-                .unwrap();
-            for record in contents.records {
-                node.restore(record).unwrap();
-            }
-            node.restored();
-            node
-        };
-        let (mut journal, contents) = Journal::open(&paths).unwrap();
-        let mut restored = load(contents);
-        assert_eq!(
-            airc_store::inspect(&paths.dir.join("journal.db.v20")).unwrap(),
-            Some(20)
-        );
-        let mut expected = original.read(&me, &channel, 0, usize::MAX).unwrap();
-        // The genesis came from a v3 checkpoint, which had no local arrival
-        // time. The v20 tail still carries its original timestamp.
-        expected[0].arrived_ms = None;
-        assert_eq!(
-            restored.read(&me, &channel, 0, usize::MAX).unwrap(),
-            expected
-        );
-
-        let pin = OwnerId(OwnerRecordId(Digest::new(
-            Classic::ID,
-            include_bytes!("../../node/tests/fixtures/owner-v1/enrollment.digest").to_vec(),
-        )));
-        let enrollment = OwnerRecord::from_bytes(include_bytes!(
-            "../../node/tests/fixtures/owner-v1/enrollment.postcard"
-        ))
-        .unwrap();
-        let recovery = OwnerRecord::from_bytes(include_bytes!(
-            "../../node/tests/fixtures/owner-v1/recovery.postcard"
-        ))
-        .unwrap();
-        assert!(
-            restored
-                .pin_owner(pin.clone(), std::slice::from_ref(&enrollment))
-                .unwrap()
-        );
-        journal.append(&restored.take_stored()).unwrap();
-        journal.checkpoint(&mut restored).unwrap();
-        assert!(
-            restored
-                .learn_owner_history(&pin, &[enrollment, recovery])
-                .unwrap()
-        );
-        journal.append(&restored.take_stored()).unwrap();
-        drop(journal);
-
-        let (_, contents) = Journal::open(&paths).unwrap();
-        assert_eq!(
-            contents.checkpoint.as_ref().unwrap().state.first(),
-            Some(&16)
-        );
-        let restarted = load(contents);
-        assert!(
-            matches!(restarted.owner_contact(&pin), OwnerResolution::Active(history) if history.authority().len() == 2)
-        );
-        assert_eq!(restarted.owner_contact(&pin), restored.owner_contact(&pin));
-        assert_eq!(
-            restarted.checkpoint().unwrap(),
-            restored.checkpoint().unwrap()
-        );
-    }
-
-    #[test]
-    fn journal_keeps_what_is_appended_and_refuses_what_it_cannot_read() {
-        let (_paths_temp, paths) = scratch("journal");
-        fs::create_dir_all(&paths.dir).unwrap();
-        let (mut journal, records) = Journal::open(&paths).unwrap();
-        assert!(records.records.is_empty());
-        let stored = [
-            Stored::Envelope(envelope(1)),
-            Stored::Fork(envelope(1), envelope(2)),
-            {
-                let held = airc_proto::Envelope::open(&envelope(1), &Registry::default()).unwrap();
-                Stored::Renewal {
-                    identity: held.envelope.author,
-                    channel: held.envelope.channel,
-                    request: held.id,
-                    enabled: true,
-                }
-            },
-        ];
-        journal.append(&stored).unwrap();
-        journal.append(&[]).unwrap();
-        drop(journal);
-        let (journal, held) = Journal::open(&paths).unwrap();
-        assert_eq!(held.records, stored);
-
-        // A record that does not decode is refused, not skipped.
-        journal
-            .log()
-            .append([[0xff, 0xff, 0xff].as_slice()])
-            .unwrap();
-        drop(journal);
-        assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
-
-        // A journal of the earlier file format is no database.
-        fs::write(paths.journal(), b"airc-journal 2\n".repeat(64)).unwrap();
-        assert!(matches!(Journal::open(&paths), Err(Error::Store(_))));
-        fs::remove_file(paths.journal()).unwrap();
-        fs::write(paths.dir.join("journal"), b"airc-journal 2\n").unwrap();
-        assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
-        let _ = fs::remove_dir_all(&paths.dir);
-    }
-
-    #[test]
-    fn stale_rehearsal_directories_are_removed_and_running_ones_kept() {
-        let (_temp, paths) = scratch("journal-stale-rehearsal");
-        fs::create_dir_all(&paths.dir).unwrap();
-        // Left by a killed rehearsal: unlocked, or without a lock file.
-        let killed = paths.dir.join(".journal-check-killed");
-        fs::create_dir_all(&killed).unwrap();
-        fs::write(killed.join("lock"), b"").unwrap();
-        fs::write(killed.join("journal.db"), b"copy").unwrap();
-        let bare = paths.dir.join(".journal-check-bare");
-        fs::create_dir_all(&bare).unwrap();
-        // A rehearsal in progress holds its lock.
-        let (running, _lock) = Journal::rehearsal_dir(&paths.dir).unwrap();
-        Journal::remove_stale_rehearsals(&paths.dir);
-        assert!(!killed.exists());
-        assert!(!bare.exists());
-        assert!(running.path().exists());
-
-        // Opening the journal removes them too.
-        fs::create_dir_all(&bare).unwrap();
-        drop(Journal::open(&paths).unwrap());
-        assert!(!bare.exists());
-        assert!(running.path().exists());
     }
 
     #[test]

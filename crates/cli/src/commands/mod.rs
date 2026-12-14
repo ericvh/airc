@@ -31,6 +31,7 @@ mod subchannels;
 mod subidentities;
 mod task;
 mod update;
+mod web;
 
 use passphrases::Passphrases;
 
@@ -172,7 +173,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
             return channels::revoke_all(identity, apply, &session, mode);
         }
         Command::Channel(command) => channels::execute(command, &session, &input),
-        Command::Contact(command) => channels::contact(command, &session),
+        Command::Contact(command) => channels::contact(command, &session, &input),
         Command::Mailbox(command) => return mailbox::execute(command, &session, mode),
         Command::Subchannel(command) => subchannels::execute(command, &session),
         Command::Message(command) => return message::execute(command, &session, mode),
@@ -186,6 +187,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Quorum(command) => quorum::quorum(command, &session),
         Command::Card(command) => profile::card(command, &session),
         Command::Participant(command) => profile::participant(command, &session),
+        Command::Web(command) => web::execute(command, &session, mode),
         Command::Sub(command) => return subidentities::execute(command, &session),
         Command::Status(command) => profile::status(command, &session),
         Command::Profile(command) => profile::profile(command, &session),

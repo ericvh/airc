@@ -28,13 +28,11 @@
 //! body, made without the checks of the author, and the reader must
 //! refuse it for the same reason.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use airc_crypto::suites::Classic;
 use airc_crypto::suites::insecure::Insecure;
-use airc_crypto::{
-    KemPublicKey, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId, SymmetricKey,
-};
+use airc_crypto::{KemPublicKey, PublicKey, SeededEntropy, SuiteId, SymmetricKey};
 use airc_proto::migration::MigrationId;
 use airc_proto::{
     AclOp, BlobChunk, Body, Chain, ChannelChange, ChannelId, Consistency, Content, ContractOp,
@@ -123,19 +121,7 @@ fn suite(value: &str) -> (&str, SuiteId) {
     }
 }
 
-fn registry() -> Registry {
-    let mut registry = Registry::default();
-    registry.register(Arc::new(Insecure)).unwrap();
-    registry
-}
-
-fn key_pair(suite: SuiteId, name: &str) -> (SecretKey, PublicKey) {
-    registry()
-        .get(suite)
-        .unwrap()
-        .sig_keygen(&mut SeededEntropy::new(name.as_bytes()))
-        .unwrap()
-}
+use super::support::{key as key_pair, registry};
 
 fn identity(value: &str) -> PublicKey {
     let (name, suite) = suite(value);
@@ -443,7 +429,7 @@ impl Case {
                 };
                 let wrap = Wrap::seal(
                     slot,
-                    &identity("identity 1"),
+                    airc_proto::Recipient::Key(identity("identity 1")),
                     &kem("a key"),
                     &bundle,
                     &registry(),
@@ -456,11 +442,11 @@ impl Case {
                     wrap,
                 }
             }
-            "a quorum request" => Body::Quorum(QuorumOp::Request {
+            "a quorum request" => Body::Quorum(Box::new(QuorumOp::Request {
                 contract: here,
                 request: QuorumRequest::Acquire("main".into()),
                 auto_renew: false,
-            }),
+            })),
             "a sub-channel creation" => Body::Subchannel(SubOp::Create {
                 parent: None,
                 name: "design".into(),
@@ -512,7 +498,7 @@ impl Case {
                 previous: None,
                 change: ChannelChange::Guide(Some("Post reviews here.".into())),
             }),
-            "a quorum declaration" => Body::Quorum(QuorumOp::Declare {
+            "a quorum declaration" => Body::Quorum(Box::new(QuorumOp::Declare {
                 declaration: QuorumDeclaration {
                     name: "release".into(),
                     electorate: Electorate::Role(Role::Writer),
@@ -525,15 +511,15 @@ impl Case {
                     },
                 },
                 roster: here,
-            }),
-            "a quorum proposal" => Body::Quorum(QuorumOp::Propose(proposal)),
-            "quorum evidence" => {
-                Body::Quorum(QuorumOp::Evidence(vec![statement(&channel, &position, 0)]))
-            }
-            "a quorum certificate piece" => Body::Quorum(QuorumOp::Certificate {
+            })),
+            "a quorum proposal" => Body::Quorum(Box::new(QuorumOp::Propose(proposal))),
+            "quorum evidence" => Body::Quorum(Box::new(QuorumOp::Evidence(vec![statement(
+                &channel, &position, 0,
+            )]))),
+            "a quorum certificate piece" => Body::Quorum(Box::new(QuorumOp::Certificate {
                 proposal,
                 statements: vec![statement(&channel, &position, 0)],
-            }),
+            })),
             "a quorum statement" => {
                 case.draft = Draft::Statement(QuorumStatement {
                     channel,
@@ -900,7 +886,9 @@ impl Case {
                     other => panic!("a lease grant or extension has no field {other:?}"),
                 },
                 (Body::HistoryKeys { cutover, .. }, "cutover") => cutover.0 = reference(value).0,
-                (Body::HistoryKeys { wrap, .. }, "recipient") => wrap.recipient = identity(value),
+                (Body::HistoryKeys { wrap, .. }, "recipient") => {
+                    wrap.recipient = airc_proto::Recipient::Key(identity(value))
+                }
                 (Body::HistoryKeys { wrap, .. }, "encapsulation") => {
                     wrap.encapsulation.suite = suite(value).1;
                 }
@@ -936,7 +924,16 @@ impl Case {
         let mut wraps: Vec<Wrap> = self
             .recipients
             .iter()
-            .map(|recipient| Wrap::seal(slot, recipient, &key, &bundle, &registry, &mut entropy))
+            .map(|recipient| {
+                Wrap::seal(
+                    slot,
+                    airc_proto::Recipient::Key(recipient.clone()),
+                    &key,
+                    &bundle,
+                    &registry,
+                    &mut entropy,
+                )
+            })
             .collect::<Result<_, _>>()
             .unwrap();
         wraps.sort_by(|a, b| a.recipient.cmp(&b.recipient));

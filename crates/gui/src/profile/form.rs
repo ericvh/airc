@@ -85,6 +85,8 @@ pub(crate) struct ProfilePane {
     pub error: Option<String>,
     pub notice: Option<String>,
     pub preparing: bool,
+    /// The complete contact last checked in Identity and its compact-contact support.
+    compact: Option<(String, bool)>,
 }
 
 impl ProfilePane {
@@ -101,7 +103,21 @@ impl ProfilePane {
             error: None,
             notice: None,
             preparing: false,
+            compact: None,
         }
+    }
+
+    /// Parsing a contact can verify a signed name. A new token needs a fresh
+    /// check even when this account still has the same identity.
+    pub(crate) fn supports_compact_contact(&mut self, contact: &str) -> bool {
+        if let Some((previous, supported)) = &self.compact
+            && previous == contact
+        {
+            return *supported;
+        }
+        let supported = airc_api::text::compact::supports_contact(contact);
+        self.compact = Some((contact.to_owned(), supported));
+        supported
     }
 
     pub fn picture_ready(&mut self, ctx: &Context, result: Result<Vec<u8>, String>) {

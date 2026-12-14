@@ -1,65 +1,11 @@
 //! The real daemon stops at a journal boundary, before returning a compact grant.
 
-use std::process::Command;
-
-use airc_daemon::{Options, run};
-use airc_net::Relays;
-use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
-use tracing_subscriber::registry::Registry;
-
 use super::*;
+use crate::cases::crash;
 
-const STOP_AT: &str = "AIRC_TEST_COMPACT_CRASH_AT";
-const ISSUER_DIR: &str = "AIRC_TEST_COMPACT_ISSUER_DIR";
 const RELAY_URL: &str = "AIRC_TEST_COMPACT_RELAY";
-const STOPPED: i32 = 86;
 const COMMITTING: &str = "compact_grant_committing";
 const COMMITTED: &str = "compact_grant_committed";
-
-struct StopOn(String);
-
-impl Layer<Registry> for StopOn {
-    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, Registry>) {
-        if event.metadata().name() == self.0 {
-            // Skip the normal daemon shutdown and every Rust destructor.
-            std::process::exit(STOPPED);
-        }
-    }
-}
-
-#[tokio::test]
-#[ignore = "launched by the compact grant recovery tests"]
-async fn issuer_stops_at_the_requested_journal_boundary() {
-    let Ok(event) = std::env::var(STOP_AT) else {
-        return;
-    };
-    assert!(matches!(event.as_str(), COMMITTING | COMMITTED));
-    let paths = Paths::at(std::env::var_os(ISSUER_DIR).unwrap());
-    let relay = std::env::var(RELAY_URL).ok();
-    let direct = relay.is_none();
-    tracing::subscriber::set_global_default(Registry::default().with(StopOn(event))).unwrap();
-    run(
-        Options {
-            paths,
-            relays: relay.map_or(Relays::Disabled, |url| Relays::Custom(vec![url])),
-            direct,
-            require_hybrid: false,
-            require_peer_auth: false,
-            share_known_peers: false,
-            discover_lan: false,
-            dns_discovery: None,
-            passphrase: None,
-            loopback: direct,
-            advertise_name: false,
-            restored: false,
-            program_check: None,
-        },
-        || eprintln!("airc: daemon running for compact grant recovery"),
-    )
-    .await
-    .unwrap();
-    panic!("the issuer stopped without reaching the journal boundary");
-}
 
 #[test]
 fn a_compact_grant_interrupted_before_commit_uses_one_admission_on_retry() {
@@ -79,17 +25,7 @@ fn recovery(event: &str, committed: bool) {
         None => party.start(),
     };
     let mut issuer = Party::new_with_suite("compact-issuer", Hybrid::ID);
-    let mut child = Command::new(std::env::current_exe().unwrap());
-    child
-        .args([
-            "--ignored",
-            "--nocapture",
-            "--exact",
-            "cases::behaviour::gherkin::compact::crash::issuer_stops_at_the_requested_journal_boundary",
-        ])
-        .env(ISSUER_DIR, &issuer.dir)
-        .env(STOP_AT, event);
-    issuer.start_daemon_command(child);
+    crash::start(&mut issuer, event, relay.as_deref());
     s.compact.parties.insert("Alice".to_owned(), issuer);
     for holder in ["Bob", "Carol", "Dave"] {
         let mut party = Party::new_with_suite(holder, Hybrid::ID);
@@ -131,7 +67,7 @@ fn recovery(event: &str, committed: bool) {
         &s.compact.invitation
     ));
     let issuer = s.compact.parties.get_mut("Alice").unwrap();
-    assert_eq!(issuer.daemon_exit().code(), Some(STOPPED));
+    assert_eq!(issuer.daemon_exit().code(), Some(crash::STOPPED));
     let stopped = redemption_records(&database(issuer));
     assert_eq!(stopped.0, before.0 + i64::from(committed));
     assert!((stopped.1 != before.1) == committed);

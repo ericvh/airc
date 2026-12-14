@@ -1,8 +1,10 @@
 --- a/crates/runtime/src/journal.rs
 +++ b/crates/runtime/src/journal.rs
-@@ -392,3 +392,4 @@
+@@ -450,5 +450,6 @@
              self.checkpoint(node)?;
+             tracing::debug!(name: "history_purge_checkpointed", "checkpointed retired history removal");
 -            self.history_purge = HistoryPurge::Compact;
 +            self.append_with_private(&[], Some(airc_store::Change::Delete(PURGE_KEY)))?;
 +            self.history_purge = HistoryPurge::Idle;
          }
+         if self.history_purge == HistoryPurge::Resume {

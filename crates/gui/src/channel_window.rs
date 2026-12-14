@@ -3,7 +3,7 @@
 //! three groups: what applies to this identity only, who takes part, and
 //! the channel's own settings.
 
-use airc_api::api::{Forge, Member, Request, Role};
+use airc_api::api::{Forge, Member, Request, Role, op};
 use egui::{
     Align, Context, CornerRadius, FontId, Frame, Id, Layout, Margin, Modal, Rect, RichText,
     ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
@@ -27,6 +27,8 @@ mod inspector;
 pub(crate) mod lifecycle;
 
 use forms::{Following, ForgeForm, GrantForm, HelperForm, InviteForm, PolicyForm, SubchannelForm};
+
+const CORNER: u8 = 14;
 
 /// The id of the button that closes the window.
 pub(crate) const CLOSE: &str = "channel-window-close";
@@ -350,25 +352,27 @@ impl ChannelWindow {
             .min(SIZE)
             .max(egui::Vec2::splat(1.0));
         let id = Id::unique("channel-window");
+        let frame = Frame::popup(&ctx.global_style())
+            .inner_margin(Margin::same(0))
+            .corner_radius(CORNER);
         let modal = Modal::new(id)
             .area(Modal::default_area(id).default_size(size))
-            .frame(
-                Frame::popup(&ctx.global_style())
-                    .inner_margin(Margin::same(0))
-                    .corner_radius(14),
-            );
+            .frame(frame);
         let result = modal.show(ctx, |ui| {
             ui.set_min_size(size);
             ui.set_max_size(size);
             let rect = Rect::from_min_size(ui.max_rect().min, size);
             ui.allocate_rect(rect, Sense::hover());
+            if frame.fill.a() == 255 {
+                skip_covered_text(ui, rect);
+            }
             let (side, content) = rect.split_left_right_at_x(rect.left() + NAVIGATION);
             let painter = ui.painter();
             painter.rect_filled(
                 side,
                 CornerRadius {
-                    nw: 14,
-                    sw: 14,
+                    nw: CORNER,
+                    sw: CORNER,
                     ne: 0,
                     se: 0,
                 },
@@ -399,7 +403,6 @@ impl ChannelWindow {
     /// hold no edit of their own.
     fn follow(&mut self, shown: &Shown<'_>) {
         if let Some(group) = shown.group {
-            self.following.follow(group);
             self.helpers.follow(group);
             self.policy.follow(group.policy.as_ref());
         }
@@ -572,16 +575,24 @@ impl ChannelWindow {
                 ui,
             ),
             Pane::Invitations => {
-                let request = self.invite.request();
                 let copy = ui
                     .add_enabled(enabled, theme::primary("Generate and copy"))
                     .clicked();
                 let generate = ui
                     .add_enabled(enabled, egui::Button::new("Generate invitation"))
                     .clicked();
-                (copy || generate).then_some(ChannelAction::Write(request, Write::Invite(copy)))
+                (copy || generate)
+                    .then(|| ChannelAction::Write(self.invite.request(), Write::Invite(copy)))
             }
-            Pane::Grant => save(self.grant.request(), "Grant access", "Access granted.", ui),
+            Pane::Grant => ui
+                .add_enabled(
+                    enabled && self.grant.valid(),
+                    theme::primary("Grant access"),
+                )
+                .clicked()
+                .then(|| {
+                    ChannelAction::Write(self.grant.request(), Write::Saved("Access granted."))
+                }),
             Pane::Helpers => {
                 if self.helpers.renewing().is_some() {
                     let action = save(
@@ -668,7 +679,10 @@ impl ChannelWindow {
             Pane::Notifications => {
                 notifications(ui, shown, self.stream.sub.is_some(), &self.title, actions)
             }
-            Pane::Following => self.following.rows(ui, &self.title),
+            Pane::Following => {
+                self.following.follow(group);
+                self.following.rows(ui, &self.title);
+            }
             Pane::Keys => {
                 if let Some(request) = keys(ui, &self.stream.channel) {
                     actions.push(ChannelAction::Write(
@@ -680,7 +694,7 @@ impl ChannelWindow {
             Pane::Invitations => self.invite.rows(ui),
             Pane::Grant => self.grant.rows(ui),
             Pane::Helpers => {
-                if let Some(action) = self.helpers.rows(ui, group) {
+                if let Some(action) = self.helpers.rows(ui, group, &actor.identity) {
                     actions.push(action);
                 }
             }
@@ -756,7 +770,75 @@ fn keys(ui: &mut Ui, channel: &str) -> Option<Request> {
             },
         )
     })
-    .then(|| Request::ChannelRequestKeys {
-        channel: channel.to_owned(),
+    .then(|| {
+        Request::ChannelRequestKeys(op::ChannelRequestKeys {
+            channel: channel.to_owned(),
+        })
     })
+}
+
+/// Avoid tessellating workspace text fully hidden by the opaque part of
+/// this frame's popup. Keep layout, interactions and live updates intact.
+fn skip_covered_text(ui: &Ui, rect: Rect) {
+    let ctx = ui.ctx();
+    let background = egui::LayerId::background();
+    if !ui.is_visible()
+        || ui.opacity() < 1.0
+        || ctx.layer_transform_to_global(background).is_some()
+        || ctx.layer_transform_to_global(ui.layer_id()).is_some()
+    {
+        return;
+    }
+    // Leave the rounded corners and at least one pixel of rounding slack.
+    let covered = rect
+        .intersect(ui.clip_rect())
+        .shrink(f32::from(CORNER) + 1.0 / ctx.pixels_per_point());
+    ctx.graphics_mut(|layers| {
+        let Some(list) = layers.get_mut(background) else {
+            return;
+        };
+        for index in 0..list.next_idx().0 {
+            list.mutate_shape(egui::layers::ShapeIdx(index), |entry| {
+                if let egui::Shape::Text(text) = &entry.shape
+                    && text.angle == 0.0
+                    && text.underline.is_empty()
+                    && entry.transform_after_tessellation == egui::emath::TSTransform::IDENTITY
+                    && covered.contains_rect(text.galley.mesh_bounds.translate(text.pos.to_vec2()))
+                {
+                    entry.shape = egui::Shape::Noop;
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn only_text_fully_behind_an_opaque_window_is_skipped() {
+    let ctx = Context::default();
+    let draw = |opacity| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for (x, label) in [(150., "covered"), (285., "crosses edge"), (20., "outside")] {
+                ui.painter().text(
+                    pos2(x, 150.),
+                    egui::Align2::LEFT_TOP,
+                    label,
+                    FontId::proportional(14.),
+                    TEXT,
+                );
+            }
+            ui.set_opacity(opacity);
+            skip_covered_text(ui, Rect::from_min_max(pos2(100., 100.), pos2(300., 300.)));
+        });
+        output.textures_delta.clear();
+        output
+            .shapes
+            .into_iter()
+            .filter_map(|entry| match entry.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(draw(0.5), ["covered", "crosses edge", "outside"]);
+    assert_eq!(draw(1.), ["crosses edge", "outside"]);
 }

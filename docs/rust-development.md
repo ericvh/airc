@@ -10,7 +10,7 @@ workspace's [architecture](architecture.md) and [trust model](trust.md).
 |---|---|---|---|
 | `dev` (default) | File and line for workspace crates, none for dependencies | `target/debug` | Everyday builds and tests. Backtraces name file and line |
 | `debugging` | Full, for every crate | `target/debugging` | A debugger session that inspects variables |
-| `release` | Cargo's default | `target/release` | Measurements and installs |
+| `release` | Cargo's default | `target/release` | Measurements, installs and packages with cross-crate ThinLTO |
 
 ```sh
 cargo build --profile debugging -p airc-cli
@@ -18,6 +18,9 @@ cargo test --profile debugging -p airc-node -- --nocapture
 ```
 
 - `debugging` inherits `dev`, including the optimized Argon2 and BLAKE2.
+- `--release` uses ThinLTO across Rust crates. Allow extra time for
+  linking. For a comparison with the previous release settings, run the
+  same command with `CARGO_PROFILE_RELEASE_LTO=false`.
 - A profile keeps its own copy of every artifact. Remove `target/debugging`
   when the session is over.
 - Cargo never deletes artifacts of earlier dependency versions, toolchains,
@@ -160,6 +163,9 @@ zeroization for secrets. [Signing implementation](../crates/proto/src/signed.rs)
 
 ## Performance on critical paths
 
+See [workflow measurements](workflow-performance.md) for the ADR 0084
+attachment driver, process counters, client costs and representation experiments.
+
 1. **Establish a baseline.** Use an optimized build with production features and
    representative input sizes and mixes. Measure a relevant end-to-end metric
    such as p99 delivery latency, sync throughput, or replay time. Repeat runs and
@@ -202,7 +208,7 @@ zeroization for secrets. [Signing implementation](../crates/proto/src/signed.rs)
 
 ### Benchmarks
 
-Release benchmarks are ignored tests. Each prints one line of results.
+Release benchmarks are ignored tests. Each prints its results.
 Their measurements are recorded with the change that motivated them.
 
 | Workload | Command | Record |
@@ -211,9 +217,16 @@ Their measurements are recorded with the change that motivated them.
 | Addressed waits | `cargo test --release -p airc-daemon --lib benchmark_addressed_waits -- --ignored --nocapture` | [ADR 0020](adr/0020-addressed-waits.md) |
 | Reads of edited and retracted messages through the local API | `cargo test --release -p airc-daemon --test benchmark benchmark_reads -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
 | `peer_list` with named and unconnected peers; idle CPU with `AIRC_BENCH_IDLE_SECONDS` | `cargo test --release -p airc-daemon --test benchmark benchmark_peer_list -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
+| Two connected daemons at rest without chat traffic, 24 s after a 14 s warm-up. Set `AIRC_BENCH_IDLE_SECONDS` for a different interval. | `cargo test --release --locked -p airc-daemon --test benchmark benchmark_idle -- --ignored --nocapture` | [Idle measurements](daemon.md#idle-measurements) |
 | A member's delivery and local requests while other endpoints send costly input; `AIRC_BENCH_FLOODERS`, `AIRC_BENCH_ADD_MEMBER=0` | `cargo test --release -p airc-daemon --test benchmark benchmark_busy_ingress -- --ignored --nocapture` | [ADR 0038](adr/0038-bound-node-wide-ingress-and-verification-work.md#verification) |
-| Connection setup with `airc/1` and `airc/2` peer authentication | `cargo test --release -p airc-net --features test-utils --test connection_benchmark -- --ignored --nocapture` | [Peer authentication](daemon.md#peer-authentication) |
+| Connection setup with `airc/1` and `airc/2` peer authentication | `cargo test --release -p airc-net --features test-utils --test connection_benchmark benchmark_connection_setup -- --ignored --nocapture` | [Peer authentication](daemon.md#peer-authentication) |
+| Established connections, periodic traffic, peer state and delivery | `cargo test --release --locked -p airc-net --features test-utils --test connection_benchmark benchmark_connected_transport -- --ignored --nocapture` | [Connected transport](#connected-transport) |
+| Cached binding encoding and delivery | `cargo test --release --locked -p airc-net --features test-utils --test connection_benchmark benchmark_sync_buffers -- --ignored --nocapture` | [Shared transport buffers](#shared-transport-buffers) |
+| Receive scheduling without QUIC | `cargo test --release --locked -p airc-net --features test-utils --lib benchmark_ingress -- --ignored --nocapture` | [Transport assembly and ThinLTO](#transport-assembly-and-thinlto) |
 | Live delivery, catch-up sync, unread counts | `AIRC_SYNC_MESSAGES=8000 cargo test --release -p airc-node --test sim benchmark_delivery -- --ignored --nocapture` | Commit history of `crates/node/tests/sim/benchmark.rs` |
+| Recent messages readable by a returning member during a 30-second connection over a byte-rate link, from a member and from a mailbox, with the daemon's per-peer send queues; `AIRC_CATCH_UP_OLD`, `_FILES`, `_FILE_BYTES`, `_RECENT`, `_RATE`, `_LATENCY_MS`, `_WINDOW_MS`, `_INJECT_MS`, `_QUEUES=0` for unqueued sends; `AIRC_LOG=airc_node=debug` logs each sync decision with simulated time | `cargo test --release --locked -p airc-node --test sim catch_up::benchmark_catch_up_in_a_short_connection -- --exact --ignored --nocapture` | [ADR 0084](adr/0084-end-to-end-performance.md#catch-up-results), [ADR 0086](adr/0086-paced-catch-up.md#step-2-measure) |
+| One member catching up a backlog of one owner between two loopback release daemons (macOS): time, CPU of both, bytes over `lo0`, the member's live heap, footprint, freed large blocks and state per message; `--allocations` sums every allocation the member makes by subsystem from `malloc_history`. 4,000 messages by default, within the default owner quota | `python3 scripts/measure-catch-up.py ~/.cache/cargo-target/release/airc --suite hybrid [--allocations]` | [ADR 0089](adr/0089-carry-text-not-overhead.md) |
+| One missing entry near either end of a log | `cargo test --release -p airc-node --lib profile_sparse_sync -- --ignored --nocapture` | [Sparse sync](#sparse-sync) |
 | Timeline rendering | `cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture` | [Timeline profile](gui-development.md#timeline-profile) |
 | Image previews | `cargo test --release -p airc-gui profile_image_previews -- --ignored --nocapture` | [Image preview profile](gui-development.md#image-preview-profile) |
 | Retractions, edits, an ACL operation, catch-up, journal replay, and a checkpoint, classic and hybrid | `AIRC_REVISION_MESSAGES=2000 cargo test --release -p airc-node --test sim benchmark_retractions -- --ignored --nocapture` (`AIRC_SUITE=classic` or `hybrid` selects one) | [ADR 0031](adr/0031-hybrid-post-quantum-cryptography.md#verification) |
@@ -267,6 +280,296 @@ table, and reading 2.3–3.5 times, at under 1% of the time.
 
 A Time Machine backup or other system activity shares the cores during a
 run. Repeat each measurement and compare runs made in the same conditions.
+
+### Journal replay and writes
+
+The baseline was `f088c1ad` on an Apple M1 Pro, macOS 27.2.1, arm64,
+Rust 1.100.1, release profile, `airc-runtime` with `test-utils` for seeded
+entropy. A temporary probe used a SQLite backup of the default daemon's
+version 36 journal. The checkpoint held 2,559 rows and 656,271 bytes of
+uncompressed state. Two tail records brought the restored count to 2,561.
+The probe loaded no identity keys. The private table was empty.
+
+For each process, start from a fresh disposable copy of the same backup.
+Warm the file with `Log::open`. Measure process PMU deltas around each loop,
+excluding preparation. Interleave baseline and candidate in A/B/B/A order
+four times. Values below are medians per operation across eight processes
+per build. Cycle ranges are the smallest and largest process results.
+
+| Operation per process | Retired instructions before → after | Cycles before → after (range) |
+|---|---:|---:|
+| Open and drop the journal, 20 times | 35.16M → 34.88M | 14.35M (13.3–15.5) → 12.81M (12.3–13.2) |
+| Open, replay into a fresh node and drop, 10 times with a second connection open | 83.17M → 82.66M | 27.81M (27.4–28.4) → 26.56M (26.3–26.8) |
+| Driver event with no records, 200,000 times | 837 → 364 | 154 (154–155) → 62 (61–63) |
+| Private key miss, 3,000 times | 25.62k → 17.74k | 6.69k (6.57–6.96) → 5.14k (5.04–5.24) |
+| First private page, 48-byte keys, limit 32, 3,000 times | 103.8k → 18.48k | 23.03k (22.6–28.9) → 5.39k (5.31–5.48) |
+
+Opening the journal took 4.82 → 4.21 ms. Replay alone varied from the
+combined result, with 52.57M → 52.10M instructions and 14.14M → 14.44M
+cycles. In separate fresh processes holding the journal and restored node,
+physical footprint after replay was 20.15 MiB (19.92–20.77) → 17.96 MiB
+(17.81–18.31). This measures neither peak memory nor a running daemon.
+The startup scan uses a 256 KiB SQLite page cache, then restores the
+connection's normal budget. The driver releases the encoded checkpoint
+after replay. The private page query keeps one plan across limit changes.
+Check the SQLite recompile counter with
+`cargo test --locked -p airc-store --lib private_pages_reuse_one_query_plan`.
+
+To isolate redundant writes, repeat the two existing records on a scratch
+copy with an unchanged restored node. Include compaction in the measured
+driver call. Preload 255 records outside the interval and time the last
+record 12 times per process. Median instructions stayed at 25.72M and
+cycles moved from 7.64M to 7.38M with overlapping ranges. For a single
+batch of 256 repeated records from an empty tail, 15 times per process,
+instructions fell from 36.08M to 14.87M and cycles from 9.95M to 4.24M.
+This isolates the avoided append and deletion. It excludes adding 256
+distinct entries to the replica. Ordinary single appends and 128-record
+appends showed no clear improvement. Check recovery at both thresholds
+and rollback on a failed checkpoint with `cargo xtask scenario runtime-journal restart`.
+
+### Journal indexes and row layout
+
+The [ADR 0084](adr/0084-end-to-end-performance.md) startup and long-session
+workloads share a storage tradeoff. Keep the current schema as the baseline.
+On a fresh backup of the default daemon's version 36 journal, SQLite 3.54.1
+used the integer primary key for the checkpoint and the existing BLOB
+primary keys for keyed lookups, conflict checks and deletes.
+`EXPLAIN QUERY PLAN` showed that replay reads the entire tail in position
+order without a separate sort. Restoring the replica needs every checkpoint
+row. The [store](../crates/store/src/lib.rs) scans the table sequentially
+and sorts the unique keys in Rust.
+
+A temporary release probe used the queries at `a6828c45` (published as
+`b7c5f8dc`) with bundled SQLite, rusqlite 0.43.0 and the same M1 Pro and
+Rust toolchain as the [replay measurements](#journal-replay-and-writes).
+The tables give median PMU counts in millions and the range of cycles.
+
+For each read, collect all 2,559 key/value pairs in key order with a 256 KiB
+page cache. Verify identical output across layouts. Rotate and reverse the
+order over eight rounds, warming each variant before 20 measured reads.
+
+| Read path | Retired instructions (M) | Cycles (M) | Cycle range (M) |
+|---|---:|---:|---:|
+| Table scan and Rust sort | 12.65 | 3.76 | 3.60–4.11 |
+| Existing key index with `ORDER BY key` | 13.60 | 4.67 | 4.44–4.98 |
+| Covering index on `(key, value)` | 11.86 | 3.67 | 3.54–4.08 |
+| `WITHOUT ROWID` table | 11.85 | 3.71 | 3.59–4.24 |
+
+For writes, set aside every tenth row in scan order starting with the first.
+Load the other 2,303 rows into a fresh database and truncate the WAL.
+Measure one transaction inserting the 256 reserved rows in key order with
+the store's upsert, `synchronous=FULL` and `secure_delete=ON`. Rotate and
+reverse the order over 12 rounds. WAL sizes are from the first round.
+
+| Row layout | Retired instructions (M) | Cycles (M) | Cycle range (M) | WAL bytes |
+|---|---:|---:|---:|---:|
+| Current table and primary key | 26.58 | 7.74 | 6.62–8.90 | 560,352 |
+| Additional covering index | 119.91 | 35.71 | 33.93–37.85 | 2,678,032 |
+| `WITHOUT ROWID` table | 95.40 | 27.52 | 24.81–29.97 | 2,138,312 |
+
+These measurements isolate row access. They exclude checkpoint compression,
+node replay and compaction. Read cycle ranges overlap for the current layout
+and both alternatives that increased write costs.
+
+Private-state pagination seeks past the cursor using the key index, then
+filters by key length. An index on `(length(key), key)` allowed SQLite to
+seek on both terms. The private table was empty. Revisit that index if a
+populated journal shows many keys of other lengths skipped per page.
+
+### Connected transport
+
+The loopback benchmark runs a hub and 16 peers in one process on two
+Tokio workers. It uses unpinned `airc/2` with authentication key seeds
+0–16. After two seconds of warm-up, it checks that all peers proved
+their keys. The quiet and periodic phases each last 12 seconds by
+default (`AIRC_BENCH_IDLE_SECONDS`). Every six seconds in the periodic
+phase, each peer exchanges one 512-byte frame in each direction with
+the hub. The benchmark then reads peer state 80,000 times and delivers
+8,192 individual 512-byte frames, checking each payload and the presence
+of a proven key.
+
+In a separate baseline profile, 379 of 380 samples at one call site
+in `peer_state` were in endpoint key decompression. The optimized
+binary looks up the bytes in maps of validated endpoint IDs. An
+ordinary send on a live connection also skips copying the routes and
+locking the dial table. A new dial still validates the ID. The proof
+and pin requirements are unchanged.
+
+Both release builds used `3771b381` with the same pending dial-retry
+changes, Rust 1.100.1, `aarch64-apple-darwin`, Apple M1 Pro and macOS
+27.2.1. The table gives medians from six interleaved runs per build.
+Read `proc_pid_rusage` (`RUSAGE_INFO_V4`) on each `phase=` line, ending
+at `phase=done`. Difference the process instruction and cycle counters
+and convert the change in user plus system time with `mach_timebase_info`.
+CPU time covers the whole phase, including both ends of every connection.
+
+| Phase | CPU ms before → after | Instructions before → after | Cycles before → after |
+|---|---:|---:|---:|
+| Quiet, 12 s | 21.0 → 23.0 | 28.2M → 32.6M | 57.6M → 63.1M |
+| Periodic, 64 frames in 12 s | 33.1 → 26.1 | 63.1M → 53.7M | 85.1M → 68.4M |
+| Peer state, counters per read | 336 → 16.6 | 28,914 → 3,056 | 12,350 → 626 |
+| Delivery, counters per frame | 927 → 796 | 334,379 → 297,990 | 313,596 → 257,487 |
+
+Delivery used 328–337 thousand instructions per frame before and
+287–322 thousand after. Other builds ran concurrently. Delivery p99
+varied from 0.39–5.77 ms before and 0.22–5.75 ms after. Periodic CPU
+time ranged from 27.7–41.0 ms before and 23.0–36.6 ms after.
+
+The quiet runs show no consistent CPU saving. In two additional
+concurrent pairs over 120 s, the baseline used 514 and 772 ms of CPU
+and the changed build used 508 and 512 ms. Interrupt wakeups rose from
+1,373–1,458 to 1,548–1,553. QUIC keep-alives are unchanged. These
+measurements exclude daemon sync, relays and NAT traversal.
+
+An empty receive queue starts without storage. After the first frame
+on a single connection, it reserves one 80-byte slot instead of four on
+this target. It can grow for concurrent connections. Whole-process
+physical footprint at the end of the short quiet phase overlapped
+(15.4–16.3 MiB before and 15.4–15.9 MiB after). Both benchmark binaries
+had a 14,778,368-byte text segment.
+
+### Transport assembly and ThinLTO
+
+Use the final linked test executable for assembly inspection. The
+`--no-run` option prints its path. On macOS, run
+`xcrun llvm-objdump -d "$binary" | rustfilt` and inspect
+`State::take`, `Transport::peer_connection` and their callees. Inlining
+can move the work into the caller.
+
+On ARM64, the original frame cost called `__udivti3` and the dequeue
+path hashed the peer twice. The 2 MiB read limit bounds the product
+of bytes and nanoseconds per second. A compile-time assertion checks
+that it fits in 64 bits. The linked code uses `udiv` for this division.
+Allowance refill and accumulated service still use wide arithmetic.
+The scheduler reuses the selected flow. Peer status reads reuse the
+connection's immutable TLS group and move the verdict into the result,
+removing a second `ldadd` on the key reference count. Each read still
+checks the current pins.
+
+The focused ingress benchmark reuses one 512-byte frame across 16
+named peers for one million enqueue, dequeue and charge operations.
+Simulated time advances by 64 µs per frame with a 10 µs charge. A
+standalone `rustc -O` probe of this loop with the ingress module and
+an absent proof used 4,283 → 2,944 instructions and 1,021 → 742 cycles
+per frame. Across four interleaved pairs, instructions fell 30–32%
+and cycles fell 24–30%. This excludes QUIC, I/O and lock contention.
+
+For synchronized process counters, run the connected benchmark executable
+with `--ignored --exact benchmark_connected_transport --nocapture` and
+`AIRC_BENCH_WAIT=1`. A controller must send a newline on stdin at
+`phase=state`, `phase=delivery` and `phase=done`. Read the counters
+before releasing each boundary. Both workers can still handle background
+QUIC events. Leave the variable unset for an unattended timing run.
+
+The comparison used `c9f40079` with the same benchmark markers in
+all three builds, Rust 1.100.1, `aarch64-apple-darwin`, Apple M1 Pro,
+macOS 27.2.1 and `test-utils`. With `AIRC_BENCH_IDLE_SECONDS=1`,
+only state and delivery were measured. The table gives medians of
+eight interleaved runs per build using `proc_pid_rusage`. The middle
+column changes the release profile alone.
+
+| Metric | Previous release settings | ThinLTO | ThinLTO and transport changes |
+|---|---:|---:|---:|
+| Instructions per peer-state read | 3,091 | 2,969 | 1,837 |
+| Cycles per peer-state read | 681 | 636 | 448 |
+| CPU ms per 80,000 reads | 20.3 | 17.7 | 13.1 |
+| Instructions per delivered frame | 296,586 | 301,087 | 294,990 |
+| Cycles per delivered frame | 234,363 | 279,854 | 243,985 |
+| Delivery p99, ms | 0.40 | 1.24 | 0.89 |
+| Benchmark executable, bytes | 21,090,096 | 21,771,440 | 21,773,408 |
+
+Compared with the original build, the final build used 39–42% fewer
+instructions and 12–56% fewer cycles per read across paired runs.
+Delivery results varied with machine load. During concurrent builds
+the median cycles per frame rose from 237,650 to 425,959. In the four
+repeat runs after the benchmark builds finished, medians were 215,373
+and 213,546, with p99 latency of 0.16 and 0.20 ms. The measurements
+do not establish a delivery speedup. Warm benchmark rebuilds took
+14 s without cross-crate LTO and 39–40 s with it under varying load.
+These size and time figures apply only to the test executable.
+
+### Shared transport buffers
+
+Cloning a signed value shares one immutable owner of the original
+payload and signature. Postcard counts byte strings by length before
+allocating the output frame. A push encodes each distinct ordered batch
+once per sync version. This reuse ends with the push. Each destination
+still has its own eligibility check, proof requirement and queued send.
+
+The daemon and mailbox hand QUIC a shared buffer. In `noq-proto` 1.6.0,
+the send buffer retains supplied chunks larger than 1,452 bytes and
+copies smaller chunks into combined segments. The threshold applies to
+each accepted chunk, which can be shorter than the frame under flow
+control. On receipt, one chunk can pass through ingress unchanged.
+Fragmented frames still need a contiguous buffer for decoding. A slice
+can keep a larger allocation alive until its last user drops it.
+
+On ARM64 the inline size of `Signed<TransportBinding>` fell from 56 to
+8 bytes. Each distinct signed value has one additional shared allocation
+holding the two vectors and reference counts. `Datagram` grew from 72 to
+80 bytes. Rust callers constructing a datagram from a vector now use
+`bytes: bytes.into()`. The wire encoding and journal format are unchanged.
+
+Run the benchmark above with `AIRC_BENCH_WAIT=1` to collect process
+counters. Acknowledge each marker on stdin as for the connected
+transport benchmark. The `encode` phase runs 50,000 rounds. Each round
+clones one cached hybrid binding and uses it in four sync frames with
+empty summaries. The `small` and `hybrid` phases each send 4,096
+prebuilt frames sequentially on one established loopback connection.
+The receiver checks every payload. Both endpoints use two Tokio workers
+in one process. The default 8 MiB burst and 1 MiB/s read allowance
+pace the hybrid phase. It measures CPU under that policy.
+
+For a baseline on `f44b1092`, copy the new benchmark into the old
+test target, pass the vector directly into `Datagram` and use
+`hub.send_with_peer_proof_if(&frame.to, &frame.bytes, None, Some(&permit))`.
+The measurements used Rust 1.100.1, ThinLTO, Apple M1 Pro and macOS
+27.2.1. Each run used two fresh endpoints. In a separate loopback
+probe, all 8,192 frames of 512 bytes arrived in one chunk, while each
+of 1,024 hybrid frames of 5,514 bytes took four chunks. QUIC can split
+frames differently on other paths.
+
+These are medians from four runs of each release build, alternating
+in ABBA then BAAB order. Instructions and cycles are per four-frame
+round for encoding and per received frame for delivery. CPU time is
+for the entire phase. The counters cover the whole process.
+
+| Work | Instructions before → after | Cycles before → after | CPU ms before → after |
+|---|---:|---:|---:|
+| Encode four hybrid sync frames | 36,387 → 11,135 | 7,936 → 2,658 | 140.1 → 45.1 |
+| Deliver 512 bytes | 299,292 → 291,607 | 372,913 → 342,062 | 608.9 → 542.1 |
+| Deliver 5,514 bytes | 717,841 → 736,727 | 1,049,027 → 1,048,187 | 1,630.1 → 1,642.5 |
+
+Encoding used 68–70% fewer instructions and 66–67% fewer cycles in
+paired runs. Sharing alone saved 25% of median encoding instructions
+in a separate comparison before pre-sizing. The size pass counts all
+summary fields, so measure larger summaries separately. The benchmark
+excludes signature generation and verification, journal I/O and fan-out.
+
+Concurrent builds made delivery results noisy. Small-frame cycles
+ranged from 317–407 thousand before and 268–363 thousand after.
+Hybrid delivery used 2.6% more median instructions, with paired
+changes from −3.5% to +4.6%. Physical footprint after hybrid delivery
+overlapped at 5,840–6,240 KiB before and 5,824–6,144 KiB after.
+These runs establish no consistent whole-process memory or delivery
+speed improvement. An alternative reader using eight inline chunk
+handles and `read_many_chunks` increased hybrid delivery instructions
+by 2–6% in all four pairs against baseline, so it was dropped.
+
+### Sparse sync
+
+When a peer lacks at most one batch, `Channel::missing_for` sorts the
+missing entries by arrival index. This avoids walking back through a long
+log to find one old gap. Each entry carries a `usize` in memory. Restore
+rebuilds the indices from the arrival order already in the checkpoint.
+
+On an Apple M1 Pro with Rust 1.100.1, a single gap at position 1 in a
+4,096-entry log took 22.78 µs per call before indexing and 0.79 µs after.
+At position 4,094 the times were 0.77 and 0.73 µs. Each figure is the
+median of six release runs of 1,000 calls. The benchmark uses one author
+and eight-byte test IDs. It measures batch selection and checks the
+returned payload. Total daemon CPU also depends on peer traffic and
+other work.
 
 ## Verification
 

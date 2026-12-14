@@ -85,6 +85,10 @@ impl Suite for Classic {
         Ok(())
     }
 
+    fn signature_len(&self) -> usize {
+        ed25519_dalek::SIGNATURE_LENGTH
+    }
+
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature> {
         check_suite(Self::ID, secret.suite)?;
         let key = signing_key(secret)?;
@@ -201,115 +205,4 @@ fn signing_key(secret: &SecretKey) -> Result<&ed25519_dalek::SigningKey> {
         let seed: Zeroizing<[u8; 32]> = Zeroizing::new(fixed("signing key", bytes)?);
         Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::SeededEntropy;
-
-    #[test]
-    fn sign_and_verify() {
-        let suite = Classic;
-        let (secret, public) = suite.sig_keygen(&mut SeededEntropy::new(b"a")).unwrap();
-        let signature = suite.sign(&secret, b"message").unwrap();
-        suite.verify(&public, b"message", &signature).unwrap();
-        assert_eq!(
-            suite.verify(&public, b"other", &signature),
-            Err(Error::InvalidSignature)
-        );
-        let (_, other) = suite.sig_keygen(&mut SeededEntropy::new(b"b")).unwrap();
-        assert_eq!(
-            suite.verify(&other, b"message", &signature),
-            Err(Error::InvalidSignature)
-        );
-    }
-
-    #[test]
-    fn a_kept_key_pair_signs_as_the_derived_one() {
-        let suite = Classic;
-        let (secret, public) = suite.sig_keygen(&mut SeededEntropy::new(b"a")).unwrap();
-        let fresh = SecretKey::new(secret.suite, secret.expose().to_vec());
-        let first = suite.sign_as(&secret, &public, b"m").unwrap().unwrap();
-        assert_eq!(
-            suite.sign_as(&secret, &public, b"m").unwrap(),
-            Some(first.clone())
-        );
-        assert_eq!(suite.sign(&secret, b"m").unwrap(), first);
-        assert_eq!(suite.sign(&fresh, b"m").unwrap(), first);
-        let (_, other) = suite.sig_keygen(&mut SeededEntropy::new(b"b")).unwrap();
-        assert_eq!(suite.sign_as(&secret, &other, b"m").unwrap(), None);
-        assert!(matches!(
-            secret.prepared(|_| Ok(0u8)),
-            Err(Error::InvalidKey)
-        ));
-    }
-
-    #[test]
-    fn rejects_foreign_suite_tags() {
-        let suite = Classic;
-        let (secret, public) = suite.sig_keygen(&mut SeededEntropy::new(b"a")).unwrap();
-        let signature = suite.sign(&secret, b"m").unwrap();
-        let foreign = PublicKey::new(SuiteId(2), public.bytes.to_vec());
-        assert!(matches!(
-            suite.verify(&foreign, b"m", &signature),
-            Err(Error::SuiteMismatch { .. })
-        ));
-    }
-
-    #[test]
-    fn kem_round_trip() {
-        let suite = Classic;
-        let (secret, public) = suite.kem_keygen(&mut SeededEntropy::new(b"r")).unwrap();
-        let (ciphertext, sent) = suite
-            .encapsulate(&public, &mut SeededEntropy::new(b"e"))
-            .unwrap();
-        let received = suite.decapsulate(&secret, &ciphertext).unwrap();
-        assert_eq!(sent.expose(), received.expose());
-        assert_eq!(sent.expose().len(), suite.aead_key_len());
-
-        let (wrong, _) = suite.kem_keygen(&mut SeededEntropy::new(b"w")).unwrap();
-        let other = suite.decapsulate(&wrong, &ciphertext).unwrap();
-        assert_ne!(sent.expose(), other.expose());
-    }
-
-    #[test]
-    fn kem_rejects_low_order_point() {
-        let suite = Classic;
-        let zero = KemPublicKey::new(Classic::ID, vec![0u8; 32]);
-        assert_eq!(
-            suite
-                .encapsulate(&zero, &mut SeededEntropy::new(b"e"))
-                .err(),
-            Some(Error::InvalidKey)
-        );
-    }
-
-    #[test]
-    fn aead_round_trip_and_tamper() {
-        let suite = Classic;
-        let key = suite.derive_key("airc-crypto test aead", b"ikm", suite.aead_key_len());
-        let nonce = [7u8; 12];
-        let mut ciphertext = suite.seal(&key, &nonce, b"aad", b"plaintext").unwrap();
-        assert_eq!(
-            suite.open(&key, &nonce, b"aad", &ciphertext).unwrap(),
-            b"plaintext"
-        );
-        assert_eq!(
-            suite.open(&key, &nonce, b"other", &ciphertext),
-            Err(Error::Decrypt)
-        );
-        ciphertext[0] ^= 1;
-        assert_eq!(
-            suite.open(&key, &nonce, b"aad", &ciphertext),
-            Err(Error::Decrypt)
-        );
-    }
-
-    #[test]
-    fn hash_is_concatenation() {
-        let suite = Classic;
-        assert_eq!(suite.hash(&[b"ab", b"c"]), suite.hash(&[b"abc"]));
-        assert_ne!(suite.hash(&[b"abc"]), suite.hash(&[b"abd"]));
-    }
 }

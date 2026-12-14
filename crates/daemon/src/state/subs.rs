@@ -62,6 +62,21 @@ pub struct SubStore {
     pub records: Vec<SubRecord>,
 }
 
+/// The public fields of a sub-identity to add: those of [`SubRecord`]
+/// without its sealed keys.
+pub struct NewSub {
+    /// Identity token.
+    pub identity: String,
+    /// Token of the channel it was admitted to.
+    pub channel: String,
+    /// Delegation token, or empty for a guest seat not yet delegated.
+    pub chain: String,
+    /// Retry key of its admission, hexadecimal.
+    pub idem: String,
+    /// End of the latest sub-delegation, Unix milliseconds; 0 for none yet.
+    pub expires_ms: u64,
+}
+
 impl SubStore {
     /// Reads `subs.json` for the daemon whose identity key is `main`. Empty
     /// if the file does not exist.
@@ -153,18 +168,20 @@ impl SubStore {
     }
 
     /// Adds a sub-identity and replaces the file.
-    #[allow(clippy::too_many_arguments)]
     pub fn put(
         &mut self,
         paths: &Paths,
-        identity: String,
-        channel: String,
-        chain: String,
-        idem: String,
-        expires_ms: u64,
+        sub: NewSub,
         secret: &SecretKey,
         kem: &KemSecretKey,
     ) -> Result<(), Error> {
+        let NewSub {
+            identity,
+            channel,
+            chain,
+            idem,
+            expires_ms,
+        } = sub;
         let registry = Registry::default();
         let suite = registry.get(self.suite)?;
         let mut nonce = vec![0u8; suite.aead_nonce_len()];

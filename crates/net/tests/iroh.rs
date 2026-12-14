@@ -38,7 +38,7 @@ async fn next(transport: &Transport) -> (PeerId, Vec<u8>) {
         .expect("a datagram arrives")
         .expect("transport is open");
     assert_eq!(datagram.to, transport.peer_id());
-    (datagram.from, datagram.bytes)
+    (datagram.from, datagram.bytes.into())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -171,7 +171,7 @@ async fn an_endpoint_keeps_its_id_with_its_key_and_reconnects_after_a_restart() 
             && let Ok(Some(datagram)) =
                 tokio::time::timeout(Duration::from_millis(500), b.recv()).await
         {
-            assert_eq!(datagram.bytes, b"two");
+            assert_eq!(datagram.bytes.as_ref(), b"two");
             break;
         }
         assert!(tokio::time::Instant::now() < deadline, "no reconnection");
@@ -249,7 +249,7 @@ async fn connections_beyond_the_limit_are_closed() {
                 tokio::time::timeout(Duration::from_millis(500), a.recv()).await
         {
             assert_eq!(
-                (datagram.from, datagram.bytes),
+                (datagram.from, datagram.bytes.into()),
                 (c.peer_id(), b"fourth".to_vec())
             );
             break;
@@ -456,6 +456,7 @@ async fn an_endpoint_records_when_a_peer_connected_and_when_attempts_began_faili
     lost.close().await;
     a.add_peer(&unreachable).unwrap();
     assert!(a.send(&unreachable.peer, b"lost").await.is_err());
+    assert!(!a.retry_due(&unreachable.peer, std::time::Instant::now(), 60));
     let first = a.contact(&unreachable.peer);
     assert!(first.failing_since_ms.is_some() && first.failure.is_some());
     assert_eq!(first.connected_ms, None);
@@ -466,6 +467,10 @@ async fn an_endpoint_records_when_a_peer_connected_and_when_attempts_began_faili
     );
     a.add_peer(&unreachable).unwrap();
     assert_eq!(a.contact(&unreachable.peer).failing_since_ms, None);
+    assert!(a.retry_due(&unreachable.peer, std::time::Instant::now(), 60));
+    assert!(a.send(&unreachable.peer, b"lost").await.is_err());
+    a.retry_peer(&unreachable.peer);
+    assert!(a.retry_due(&unreachable.peer, std::time::Instant::now(), 60));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -491,6 +496,11 @@ async fn a_send_after_a_corrected_route_does_not_wait_for_the_dial_to_the_stale_
     })
     .await
     .expect("the dial to the stale route starts");
+    assert!(!a.retry_due(
+        &b.peer_id(),
+        std::time::Instant::now() + Duration::from_secs(61),
+        60
+    ));
 
     a.add_peer(&local(&b)).unwrap();
     tokio::time::timeout(Duration::from_secs(5), a.send(&b.peer_id(), b"ping"))
@@ -505,6 +515,91 @@ async fn a_send_after_a_corrected_route_does_not_wait_for_the_dial_to_the_stale_
         assert_eq!(next(&b).await, (a.peer_id(), b"ping".to_vec()));
     }
     stale.abort();
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn failed_sync_dials_back_off_until_the_route_changes() {
+    let a = endpoint(Relays::Disabled, true).await;
+    let b = endpoint(Relays::Disabled, true).await;
+    let peer = b.peer_id();
+    a.add_peer(&PeerAddr {
+        peer: peer.clone(),
+        relays: Vec::new(),
+        direct: Vec::new(),
+    })
+    .unwrap();
+    let (notify, mut ready) = tokio::sync::mpsc::channel(1);
+    let mut at = std::time::Instant::now();
+    for delay in [2, 4, 8, 16, 32, 60, 60] {
+        assert!(!a.connect_for_sync(&peer, at, 60, &notify));
+        assert!(a.is_dialing(&peer));
+        tokio::time::timeout(WAIT, async {
+            while a.is_dialing(&peer) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(ready.try_recv().is_err());
+        at += Duration::from_secs(delay);
+        let before = at.checked_sub(Duration::from_millis(1)).unwrap();
+        assert!(!a.connect_for_sync(&peer, before, 60, &notify));
+        assert!(!a.is_dialing(&peer));
+    }
+    a.add_peer(&local(&b)).unwrap();
+    assert!(!a.connect_for_sync(&peer, std::time::Instant::now(), 60, &notify));
+    assert_eq!(
+        tokio::time::timeout(WAIT, ready.recv()).await.unwrap(),
+        Some(peer)
+    );
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn a_sync_requested_during_a_send_joins_its_dial() {
+    let a = endpoint(Relays::Disabled, true).await;
+    let b = endpoint(Relays::Disabled, true).await;
+    let peer = b.peer_id();
+    a.add_peer(&local(&b)).unwrap();
+    // Poll just enough to start the dial, before the runtime can admit it.
+    let mut send = std::pin::pin!(a.send(&peer, b"first"));
+    std::future::poll_fn(|cx| {
+        assert!(send.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    assert!(a.is_dialing(&peer));
+    let (notify, mut ready) = tokio::sync::mpsc::channel(1);
+    assert!(!a.connect_for_sync(&peer, std::time::Instant::now(), 60, &notify));
+    send.await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(WAIT, ready.recv()).await.unwrap(),
+        Some(peer.clone())
+    );
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn one_notification_when_a_sync_dial_is_admitted() {
+    let a = endpoint(Relays::Disabled, true).await;
+    let b = endpoint(Relays::Disabled, true).await;
+    let peer = b.peer_id();
+    a.add_peer(&local(&b)).unwrap();
+    let (send, mut ready) = tokio::sync::mpsc::channel(2);
+    let at = std::time::Instant::now();
+    assert!(!a.connect_for_sync(&peer, at, 60, &send));
+    assert!(!a.connect_for_sync(&peer, at, 60, &send));
+    assert_eq!(
+        tokio::time::timeout(WAIT, ready.recv()).await.unwrap(),
+        Some(peer.clone())
+    );
+    assert!(a.peer_connection(&peer).is_some());
+    assert!(a.connect_for_sync(&peer, at, 60, &send));
+    assert!(ready.try_recv().is_err());
     a.close().await;
     b.close().await;
 }
@@ -575,6 +670,28 @@ async fn nothing_arrives(transport: &Transport) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn peer_state_tracks_pin_changes_on_the_same_connection() {
+    let (a, _) = authenticating(b"reader", false).await;
+    let (b, key) = authenticating(b"remote", false).await;
+    let peer = b.peer_id();
+    a.add_peer(&local(&b)).unwrap();
+    a.send(&peer, b"connected").await.unwrap();
+    next(&b).await;
+    assert_eq!(peer_auth(&a, &peer).await, PeerAuth::Unpinned(key.clone()));
+    let state = || a.peer_state(&peer).0.unwrap();
+    let before = state();
+    assert_eq!(before.key_exchange.as_deref(), Some("X25519MLKEM768"));
+    a.set_pins([(peer.clone(), key.clone())]);
+    let pinned = state();
+    assert_eq!(pinned.key_exchange, before.key_exchange);
+    assert_eq!(pinned.peer_auth, Some(PeerAuth::Authenticated(key)));
+    a.set_pins([]);
+    assert_eq!(state(), before);
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pinned_keys_authenticate_both_ends_in_required_mode() {
     let (a, key_a) = authenticating(b"peer auth a", true).await;
     let (b, key_b) = authenticating(b"peer auth b", true).await;
@@ -588,7 +705,7 @@ async fn pinned_keys_authenticate_both_ends_in_required_mode() {
         .expect("transport is open");
     assert_eq!(datagram.from, a.peer_id());
     assert_eq!(datagram.to, b.peer_id());
-    assert_eq!(datagram.bytes, b"ping");
+    assert_eq!(datagram.bytes.as_ref(), b"ping");
     assert_eq!(proof.as_ref(), Some(&key_a));
     b.send(&a.peer_id(), b"pong").await.unwrap();
     assert_eq!(next(&a).await, (b.peer_id(), b"pong".to_vec()));
@@ -650,7 +767,7 @@ async fn an_unpinned_key_is_reported_and_a_wrong_pin_is_refused_in_required_mode
             && let Ok(Some(datagram)) =
                 tokio::time::timeout(Duration::from_millis(500), strict.recv()).await
         {
-            assert_eq!(datagram.bytes, b"admitted");
+            assert_eq!(datagram.bytes.as_ref(), b"admitted");
             break;
         }
         assert!(tokio::time::Instant::now() < deadline, "not admitted");

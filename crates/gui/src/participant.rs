@@ -13,6 +13,7 @@ use egui::{
 
 use crate::icons::Icon;
 use crate::people::People;
+use crate::reference::card;
 use crate::theme::{self, MUTED, WARNING, accent, caption, literal, short};
 use crate::widgets;
 
@@ -34,26 +35,63 @@ pub(crate) fn glance(ui: &mut Ui, identity: &str, name: Option<&str>) {
     let people = People::get(ui.ctx());
     let glance = people.glances.get(identity).cloned().unwrap_or_default();
     let name = glance.name.as_deref().or(name);
-    ui.set_max_width(280.0);
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        crate::people::paint(ui, rect, people.faces.get(identity), identity, name);
-        ui.vertical(|ui| {
-            ui.label(RichText::new(theme::display_name(name, identity)).strong());
+    card::header(ui, |ui| {
+        ui.label(card::bold("Participant"));
+        if let Some(channel) = &people.group {
+            ui.label(card::meta(ui, people.location(channel, None)));
+        }
+    });
+    card::body(ui, |ui| {
+        card::person(ui, &people, identity, name, |ui| {
+            card::prose(ui, theme::display_name(name, identity), true);
+            let mut facts = Vec::new();
             if let Some(kind) = glance.kind {
-                ui.label(caption(kind_label(kind)));
+                facts.push(kind_label(kind).to_owned());
+            }
+            if let Some(role) = people.roles.get(identity) {
+                facts.push((*role).to_owned());
+            }
+            if let Some(owner) = &glance.owner {
+                facts.push(format!("Owner {}", literal(owner, false)));
+            }
+            if !facts.is_empty() {
+                ui.label(card::meta(ui, facts.join(" · ")));
+            }
+            let full = literal(identity, false);
+            let abbreviated = if full.len() > 16 && full.is_ascii() {
+                format!("{}…{}", &full[..9], &full[full.len() - 4..])
+            } else {
+                full.clone()
+            };
+            ui.label(card::code(ui, abbreviated).color(theme::PROSE))
+                .on_hover_text(full);
+            if !glance.about.is_empty() {
+                card::prose(ui, literal(&glance.about, false), false);
+            }
+            let now = airc_api::text::now_ms();
+            if let Some(status) = people.statuses.get(identity)
+                && status.until_ms.is_none_or(|ms| ms > now)
+            {
+                let mut label = "Published status".to_owned();
+                if let Some(ms) = status.until_ms {
+                    label.push_str(&format!(" · Until {}", crate::time::utc_time(ms)));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(ms - now));
+                }
+                card::excerpt(ui, &label, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(emoji) = &status.emoji {
+                            let (rect, _) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
+                            crate::emoji::paint(ui, rect, emoji, theme::TEXT);
+                        }
+                        if !status.text.is_empty() {
+                            card::prose(ui, literal(&status.text, false), false);
+                        }
+                    });
+                });
             }
         });
     });
-    if let Some(status) = people.statuses.get(identity) {
-        status_row(ui, status);
-    }
-    if !glance.about.is_empty() {
-        ui.label(literal(&glance.about, false));
-    }
-    if let Some(owner) = &glance.owner {
-        ui.label(caption(format!("Agent of {}", literal(owner, false))));
-    }
 }
 
 /// The participant pane's state.
@@ -75,6 +113,7 @@ impl ParticipantView {
 
 /// What the pane asks for.
 pub(crate) enum PaneAction {
+    Introduce(String),
     Close,
     /// Opens the profile of another participant.
     Open(String),
@@ -157,10 +196,7 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
         ui.add_space(4.0);
         status_row(ui, status);
         if let Some(until) = status.until_ms {
-            ui.label(caption(format!(
-                "Until {}",
-                theme::time(until, "%Y-%m-%d %H:%M UTC")
-            )));
+            ui.label(caption(format!("Until {}", crate::time::utc_minute(until))));
         }
     }
     if profile.unknown() {
@@ -187,6 +223,15 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
                 profile.identity.clone(),
                 name.map(str::to_owned),
             ));
+        }
+        if ui
+            .add_sized(
+                [ui.available_width(), 28.0],
+                egui::Button::new("Introduce to…"),
+            )
+            .clicked()
+        {
+            action = Some(PaneAction::Introduce(profile.identity.clone()));
         }
     }
 
@@ -226,8 +271,8 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
                 ui.label(RichText::new(short(&profile.owner)).monospace());
             }
         }
-        if let Some(kind) = &profile.kind {
-            ui.label(caption(format!("Delegated as {}", literal(kind, false))));
+        if let Some(kind) = profile.kind {
+            ui.label(caption(format!("Delegated as {}", kind.as_str())));
         }
         if let Some(issuer) = &profile.issuer {
             heading(ui, "Sub-identity of");
@@ -237,7 +282,7 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
             if let Some(until) = profile.expires_ms {
                 ui.label(caption(format!(
                     "Member until {} unless renewed",
-                    theme::time(until, "%Y-%m-%d %H:%M UTC")
+                    crate::time::utc_minute(until)
                 )));
             }
         }
@@ -278,7 +323,7 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
             let title = theme::display_name(sub.name.as_deref(), &sub.identity);
             let channel = theme::channel_label(sub.channel_name.as_deref(), &sub.channel);
             let summary = match sub.expires_ms {
-                Some(until) => format!("{channel} · until {}", theme::time(until, "%d %b %H:%M")),
+                Some(until) => format!("{channel} · until {}", crate::time::utc_minute(until)),
                 None => channel,
             };
             if row(ui, &title, &summary) {

@@ -1,22 +1,10 @@
 --- a/crates/node/src/node/history_keys.rs
 +++ b/crates/node/src/node/history_keys.rs
-@@ -61,7 +61,6 @@
-         recipient: &PublicKey,
-         now_ms: u64,
-     ) -> crate::Result<Vec<MsgId>> {
+@@ -302,7 +302,6 @@
+     /// The undisputed cutover for a history request on a source that has
+     /// not been deleted.
+     fn cutover_parts(&self, source: &ChannelId) -> crate::Result<CutoverParts> {
 -        self.require_not_deleted(source)?;
-         let CutoverParts {
-             id: migration,
-             roster,
---- a/crates/node/src/node/authoring.rs
-+++ b/crates/node/src/node/authoring.rs
-@@ -283,9 +283,6 @@
-         idem: Option<IdemKey>,
-         now_ms: u64,
-     ) -> crate::Result<Incoming> {
--        if let Body::HistoryKeys { source, .. } = &body {
--            self.require_not_deleted(source)?;
--        }
-         let version = body.version();
-         let body = self.seal_body(me, channel, draft.seq, body)?;
-         self.own_key(me, channel, &draft.auth)?;
+         self.cutovers
+             .undisputed(source)
+             .cloned()

@@ -67,19 +67,19 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     let quiet = owner_api.create("Quiet");
     owner_api.share(&friend_api, &shared);
     owner_api
-        .call(&Request::ProfileSet {
+        .call(&Request::ProfileSet(api::op::ProfileSet {
             card: card("Olive"),
-        })
+        }))
         .unwrap();
     friend_api
-        .call(&Request::ProfileSet {
+        .call(&Request::ProfileSet(api::op::ProfileSet {
             card: card("Frank"),
-        })
+        }))
         .unwrap();
     owner_api.until(
-        &Request::CardList {
+        &Request::CardList(api::op::CardList {
             channel: shared.clone(),
-        },
+        }),
         "the friend's card did not sync",
         |value| {
             value["cards"]
@@ -113,13 +113,13 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     // An edit that no longer mentions the owner takes the unread row and
     // its notification back.
     friend_api
-        .call(&Request::MessageEdit {
+        .call(&Request::MessageEdit(api::op::MessageEdit {
             channel: shared.clone(),
             message: edited.0.clone(),
             text: "final text".into(),
             mentions: Vec::new(),
             idem: None,
-        })
+        }))
         .unwrap();
     withdrawn(&mut screen, &edited.1);
 
@@ -128,7 +128,7 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     let event = owner_api.mention_event(&retracted);
     notified(&mut screen, &event);
     friend_api
-        .call(&Request::MessageRetract {
+        .call(&Request::MessageRetract(api::op::MessageRetract {
             channel: shared.clone(),
             message: retracted,
             visibility: api::Visibility::Shown,
@@ -136,7 +136,7 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
             reason_text: None,
             public: false,
             idem: None,
-        })
+        }))
         .unwrap();
     withdrawn(&mut screen, &event);
 
@@ -224,9 +224,9 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     screen.until("Removed by moderator Olive");
 
     let direct = friend_api
-        .call_as::<api::Channel>(&Request::ChannelDirect {
+        .call_as::<api::Channel>(&Request::ChannelDirect(api::op::ChannelDirect {
             identity: owner_key.clone(),
-        })
+        }))
         .unwrap()
         .channel;
     let mut author = Screen::new(&friend);
@@ -262,9 +262,9 @@ fn an_advertised_name_is_unverified_until_a_shared_channel_holds_the_card() {
     let owner_api = fixture.start_with(&owner, true);
     let friend_api = fixture.start_with(&friend, true);
     friend_api
-        .call(&Request::ProfileSet {
+        .call(&Request::ProfileSet(api::op::ProfileSet {
             card: card("Frank"),
-        })
+        }))
         .unwrap();
     let status: api::Status = friend_api.call_as(&Request::Status).unwrap();
     let mut address = airc_api::text::parse_peer_addr(&status.addr).unwrap();
@@ -277,9 +277,9 @@ fn an_advertised_name_is_unverified_until_a_shared_channel_holds_the_card() {
         *route = std::net::SocketAddr::new(ip, route.port());
     }
     owner_api
-        .call(&Request::PeerAdd {
+        .call(&Request::PeerAdd(api::op::PeerAdd {
             addr: airc_api::text::peer_addr(&address),
-        })
+        }))
         .unwrap();
     owner_api.until(
         &Request::PeerList,
@@ -388,4 +388,455 @@ fn the_update_question_is_asked_once_and_a_newer_release_shows_in_the_daemon_win
     screen.until("Release page");
     screen.until("Restart needed: /Users/me/.local/bin/airc now holds AiRC 9.9.9.");
     owner_api.call(&Request::Stop).unwrap();
+}
+
+/// Replay the explicit-fetch fallback with IDs absent from local history.
+/// The shared card lookup and the rendered text use the live screen.
+fn jump_to_detached(screen: &mut Screen, direct: &str, mut message: api::Message, serial: u64) {
+    use crate::app::{JumpSource, PendingJump};
+    use crate::daemon::{Anchor, Event, Target};
+
+    message.position = 0;
+    message.id = format!("msg:0120{serial:064x}");
+    let anchor = Anchor::Detached(message.id.clone());
+    screen.chat.app.pending_jump = Some(PendingJump {
+        serial,
+        source: JumpSource::Search,
+    });
+    screen.chat.handle(Event::Jump(
+        serial,
+        Target {
+            channel: direct.into(),
+            message: message.id.clone(),
+            fetch: true,
+            activity: None,
+        },
+        Ok(api::MessageContext {
+            sub: None,
+            activity: Vec::new(),
+            page: api::HistoryPage {
+                items: vec![message],
+                omitted: 0,
+                cursor: 0,
+                older: false,
+            },
+            newer: false,
+        }),
+    ));
+    let key = screen.chat.app.page_key().unwrap();
+    assert_eq!(key.anchor, anchor);
+    screen.chat.handle(Event::Page(
+        key,
+        Err(airc_api::client::Error::Api(api::Error::new(
+            "not_found",
+            "No local context",
+        ))),
+    ));
+}
+
+#[test]
+fn dm_references_recheck_shared_membership_for_sends_and_edits() {
+    let fixture = Fixture::new(4);
+    let alice = fixture.state("alice");
+    let bob = fixture.state("bob");
+    let charlie = fixture.state("charlie");
+    let a = fixture.start(&alice);
+    let b = fixture.start(&bob);
+    let c = fixture.start(&charlie);
+    let bob_key = Keys::public(&bob).unwrap().identity.to_string();
+    let charlie_key = Keys::public(&charlie).unwrap().identity.to_string();
+    let mut older = a.call(&Request::Status).unwrap();
+    assert_eq!(
+        older
+            .as_object_mut()
+            .unwrap()
+            .remove("private_dm_references"),
+        Some(true.into())
+    );
+    let mut automatic = vec![charlie_key.clone()];
+    crate::daemon::protect_dm_references(&serde_json::from_value(older).unwrap(), &mut automatic);
+    assert!(automatic.is_empty());
+    let ab = a.create("Alice and Bob");
+    a.share(&b, &ab);
+    let synced = |group: &str, text: &str| {
+        a.until(
+            &Request::MessageHistory(api::op::MessageHistory {
+                channel: group.into(),
+                sub: None,
+                before: None,
+                include_ignored: false,
+                limit: Some(20),
+            }),
+            text,
+            |page| {
+                page["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["text"] == text)
+            },
+        );
+    };
+    b.send(&ab, "Bob joined", &[]);
+    synced(&ab, "Bob joined");
+    let ac = a.create("Alice and Charlie");
+    a.share(&c, &ac);
+    c.send(&ac, "Charlie joined", &[]);
+    synced(&ac, "Charlie joined");
+    let direct = a
+        .call_as::<api::Channel>(&Request::ChannelDirect(api::op::ChannelDirect {
+            identity: bob_key.clone(),
+        }))
+        .unwrap()
+        .channel;
+    let message = a.send(&direct, "Ask @Charlie", &[&charlie_key, &bob_key]);
+    let activity = Request::IntroductionActivity(api::op::IntroductionActivity { after: None });
+    let view = |api: &super::fixture::FixtureApi<'_>| {
+        api.call_as::<api::IntroductionActivity>(&activity).unwrap()
+    };
+    assert_eq!(
+        view(&a).suggestion,
+        Some([charlie_key.clone(), bob_key.clone()])
+    );
+    assert!(view(&b).suggestion.is_none() && view(&c).requests.is_empty());
+    let mut suggestion = Screen::new(&alice);
+    suggestion.until("Connected");
+    suggestion.chat.select(Stream::main(direct.clone()));
+    suggestion.until("Request introduction");
+    suggestion.click("Just mention");
+    a.until(&activity, "saved dismissal", |v| {
+        v.get("suggestion").is_none()
+    });
+    drop(suggestion);
+    let revisions = Request::MessageRevisions(api::op::MessageRevisions {
+        channel: direct.clone(),
+        message: message.clone(),
+    });
+    let edit = |text: &str| {
+        a.call(&Request::MessageEdit(api::op::MessageEdit {
+            channel: direct.clone(),
+            message: message.clone(),
+            text: text.into(),
+            mentions: vec![charlie_key.clone()],
+            idem: None,
+        }))
+        .unwrap();
+    };
+    edit("Check with @Charlie");
+    let wait = |count| {
+        b.until(&revisions, "Bob's decrypted revisions", |reply| {
+            reply["items"]
+                .as_array()
+                .is_some_and(|items| items.len() == count)
+        })
+    };
+    wait(2);
+    let decoded: api::Revisions = b.call_as(&revisions).unwrap();
+    assert_eq!(decoded.items[0].mentions, std::slice::from_ref(&bob_key));
+    assert!(decoded.items[1].mentions.is_empty());
+    assert_eq!(decoded.items[1].text, "Check with @Charlie");
+    let mut reader = Screen::new(&bob);
+    reader.until("Connected");
+    reader.chat.select(Stream::main(direct.clone()));
+    reader.until("Check with @Charlie");
+    a.share(&c, &ab);
+    c.send(&ab, "All three", &[]);
+    synced(&ab, "All three");
+    edit("Late card for @Charlie");
+    wait(3);
+    reader.until("Late card for @Charlie");
+    assert!(
+        !reader
+            .highlighted
+            .iter()
+            .any(|(line, _)| line.contains("Late card for @Charlie"))
+    );
+    c.call(&Request::ProfileSet(api::op::ProfileSet {
+        card: card("Charlie"),
+    }))
+    .unwrap();
+    for daemon in [&a, &b] {
+        daemon.until(
+            &Request::CardList(api::op::CardList {
+                channel: ab.clone(),
+            }),
+            "shared Charlie card",
+            |page| {
+                page["cards"].as_array().unwrap().iter().any(|card| {
+                    card["identity"] == charlie_key && card["display_name"] == "Charlie"
+                })
+            },
+        );
+    }
+    reader.wait_for("a card arriving after the DM", |screen| {
+        screen
+            .highlighted
+            .iter()
+            .any(|(line, word)| line.contains("Late card for @Charlie") && word == "@Charlie")
+            .then_some(())
+    });
+    c.call(&Request::Stop).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while airc_api::local::claim_stopped_daemon(&charlie).is_err() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    edit("Now ask @Charlie");
+    wait(4);
+    let decoded: api::Revisions = b.call_as(&revisions).unwrap();
+    assert_eq!(
+        decoded.items[3].mentions,
+        std::slice::from_ref(&charlie_key)
+    );
+    reader.until("Now ask @Charlie");
+    let shared = a.send(&direct, "Update from @Charlie", &[&charlie_key]);
+    reader.until("Update from @Charlie");
+    let latest: api::Revisions = b
+        .call_as(&Request::MessageRevisions(api::op::MessageRevisions {
+            channel: direct.clone(),
+            message: shared.clone(),
+        }))
+        .unwrap();
+    assert_eq!(latest.items[0].mentions, std::slice::from_ref(&charlie_key));
+    let highlighted = |screen: &Screen, text: &str| {
+        screen
+            .highlighted
+            .iter()
+            .any(|(body, word)| body.contains(text) && word == "@Charlie")
+    };
+    let mut sender = Screen::new(&alice);
+    sender.until("Connected");
+    assert!(!sender.chat.app.direct_names().contains_key(&charlie_key));
+    let mut detached = reader.chat.app.timeline.item(&shared).unwrap().clone();
+    jump_to_detached(&mut sender, &direct, detached.clone(), 1);
+    assert!(sender.chat.app.references.is_some());
+    sender.wait_for("the detached signed reference", |screen| {
+        highlighted(screen, &detached.text).then_some(())
+    });
+
+    detached.mentions.clear();
+    jump_to_detached(&mut sender, &direct, detached.clone(), 2);
+    sender.until(&detached.text);
+    assert!(!highlighted(&sender, &detached.text));
+    assert!(sender.chat.app.references.is_none());
+
+    // Both screens must resolve the signed reference from their own
+    // daemon, even if the shared group has never been opened here.
+    sender.chat.history(crate::daemon::Anchor::Latest);
+    sender.until("Update from @Charlie");
+    for screen in [&mut reader, &mut sender] {
+        screen.wait_for(
+            "the signed reference to be highlighted while Charlie is offline",
+            |screen| highlighted(screen, "Update from @Charlie").then_some(()),
+        );
+    }
+    // Both keys are eligible, but the name alone selects neither.
+    let duplicate_names = |screen: &mut Screen| {
+        for key in [&bob_key, &charlie_key] {
+            screen.chat.app.names.insert(key.clone(), "Charlie".into());
+        }
+    };
+    duplicate_names(&mut sender);
+    let destination = crate::attachment::Destination {
+        stream: Stream::main(direct.clone()),
+        reply_to: None,
+    };
+    sender
+        .chat
+        .app
+        .drafts
+        .entry(destination.clone())
+        .or_default()
+        .text = "Ambiguous @Charlie".into();
+    sender
+        .chat
+        .compose(destination, crate::composer::Action::Send);
+    reader.until("Ambiguous @Charlie");
+    let ambiguous = reader
+        .chat
+        .app
+        .timeline
+        .page
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find(|item| item.text == "Ambiguous @Charlie")
+        .unwrap();
+    assert!(ambiguous.mentions.is_empty());
+    let id = ambiguous.id.clone();
+    sender.until("Ambiguous @Charlie");
+    duplicate_names(&mut sender);
+    sender
+        .chat
+        .act(Action::Message(message::Action::Edit(id.clone())));
+    sender.until("Edit message");
+    let Content::Edit(form) = &mut sender.chat.app.modal.as_mut().unwrap().content else {
+        panic!("expected edit")
+    };
+    form.text = "Still ambiguous @Charlie".into();
+    sender.click("Save edit");
+    reader.until("Still ambiguous @Charlie");
+    let edits: api::Revisions = b
+        .call_as(&Request::MessageRevisions(api::op::MessageRevisions {
+            channel: direct.clone(),
+            message: id,
+        }))
+        .unwrap();
+    assert_eq!(edits.items.len(), 2);
+    assert!(edits.items.iter().all(|item| item.mentions.is_empty()));
+
+    a.call(&Request::ChannelRevoke(api::op::ChannelRevoke {
+        channel: ab,
+        identity: charlie_key.clone(),
+        idem: None,
+    }))
+    .unwrap();
+    edit("Ask @Charlie later");
+    wait(5);
+    let decoded: api::Revisions = b.call_as(&revisions).unwrap();
+    assert!(decoded.items[4].mentions.is_empty());
+    reader.until("Ask @Charlie later");
+    assert!(!highlighted(&reader, "Ask @Charlie later"));
+    assert!(highlighted(&reader, "Update from @Charlie"));
+    let c = fixture.start(&charlie);
+    c.call(&Request::PeerAdd(api::op::PeerAdd {
+        addr: a.call_as::<api::Status>(&Request::Status).unwrap().addr,
+    }))
+    .unwrap();
+    let barrier = a.send(&ac, "Back online", &[&charlie_key]);
+    c.mention_event(&barrier);
+    let activity: api::ActivityPage = c
+        .call_as(&Request::ActivityList(api::op::ActivityList {
+            include_mutes: false,
+            kind: None,
+            unread_only: false,
+            query: None,
+            before: None,
+            limit: Some(100),
+        }))
+        .unwrap();
+    assert!(
+        !activity
+            .items
+            .iter()
+            .any(|item| item.target.message == message || item.target.message == shared)
+    );
+    drop(sender);
+    a.call(&Request::Stop).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while airc_api::local::claim_stopped_daemon(&alice).is_err() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let a = fixture.start(&alice);
+    let reverse = a
+        .call_as::<api::Channel>(&Request::ChannelDirect(api::op::ChannelDirect {
+            identity: charlie_key.clone(),
+        }))
+        .unwrap()
+        .channel;
+    a.send(&reverse, "Ask @Bob", &[&bob_key]);
+    assert!(view(&a).suggestion.is_none());
+    let mut sender = Screen::new(&alice);
+    sender.until("Connected");
+    sender.chat.act(Action::Participant(
+        crate::participant::PaneAction::Introduce(charlie_key),
+    ));
+    sender.until("Choose a participant");
+}
+
+#[test]
+fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
+    let fixture = Fixture::new(4);
+    let alice = fixture.state("alice");
+    let bob = fixture.state("bob");
+    let charlie = fixture.state("charlie");
+    let a = fixture.start(&alice);
+    let b = fixture.start(&bob);
+    let c = fixture.start(&charlie);
+    let key = |who: &super::fixture::FixtureApi<'_>| {
+        who.call_as::<api::Status>(&Request::Status)
+            .unwrap()
+            .identity
+    };
+    let (bob_key, charlie_key) = (key(&b), key(&c));
+    for (name, guest) in [("Bob", &b), ("Charlie", &c)] {
+        let group = a.create(name);
+        a.share(guest, &group);
+        let written = guest.send(&group, "joined", &[]);
+        a.until(
+            &Request::MessageHistory(api::op::MessageHistory {
+                channel: group,
+                sub: None,
+                before: None,
+                limit: Some(20),
+                include_ignored: false,
+            }),
+            "join converged",
+            |v| {
+                v["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|i| i["id"] == written)
+            },
+        );
+    }
+    let direct = a
+        .call_as::<api::Channel>(&Request::ChannelDirect(api::op::ChannelDirect {
+            identity: bob_key.clone(),
+        }))
+        .unwrap()
+        .channel;
+    a.send(&direct, "Ask @Charlie", &[&charlie_key]);
+    let mut sender = Screen::new(&alice);
+    sender.until("Connected");
+    sender.chat.select(Stream::main(direct));
+    sender.click("Request introduction");
+    sender.until("Introductions");
+    let list = Request::IntroductionRequests(api::op::IntroductionRequests { after: None });
+    let mut declining = Screen::new(&charlie);
+    declining.click("Introductions (1)");
+    declining.click("Decline");
+    sender.until("An introduction was declined.");
+    assert!(
+        b.call_as::<api::IntroductionPage>(&list)
+            .unwrap()
+            .requests
+            .is_empty()
+    );
+    drop(declining);
+    a.call(&Request::IntroductionStart(api::op::IntroductionStart {
+        first: charlie_key,
+        second: bob_key,
+    }))
+    .unwrap();
+    let accept = |paths: &airc_daemon::state::Paths, api: &super::fixture::FixtureApi<'_>| {
+        let mut screen = Screen::new(paths);
+        screen.click("Introductions (1)");
+        screen.until("A dishonest introducer could substitute keys.");
+        screen.click("Accept with primary identity");
+        assert_eq!(api.call(&list).unwrap()["requests"][0]["approved"], false);
+        screen.click("Trust this introducer to confirm keys for this exchange only");
+        screen.click("Accept with primary identity");
+        screen.wait_for("approved or already delivered", |s| {
+            let page = s.chat.app.workspace.as_ref()?.introductions.as_ref()?;
+            (page.requests.iter().any(|r| r.approved)
+                || !page.handoffs.is_empty()
+                || !page.outcomes.is_empty())
+            .then_some(())
+        });
+        screen
+    };
+    let mut first = accept(&charlie, &c);
+    let mut second = accept(&bob, &b);
+    first.until("Contact received");
+    second.until("Contact received");
+    second.until("Copy endpoint");
+    second.click("New direct message");
+    second.until("New direct message");
+    for api in [&a, &b, &c] {
+        api.call(&Request::Stop).unwrap();
+    }
 }

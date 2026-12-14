@@ -165,12 +165,9 @@ pub(crate) fn left(at_ms: u64, now_ms: u64) -> String {
 /// The line under a countdown message: the time left, and the time it
 /// ends by the reader's clock.
 pub(crate) fn line(ctx: &egui::Context, at_ms: u64, now_ms: u64) -> String {
-    let clock = crate::preferences::Preferences::get(ctx).time_format();
-    let ends = crate::theme::timestamp(at_ms).map_or_else(String::new, |at| {
-        at.to_zoned_datetime(jiff::tz::TimeZone::system())
-            .strftime(&format!("%b %-d, {clock}"))
-            .to_string()
-    });
+    let ends = crate::time::Local::of(ctx)
+        .date_time(at_ms)
+        .unwrap_or_default();
     format!("{} · {ends}", left(at_ms, now_ms))
 }
 
@@ -230,7 +227,14 @@ impl Watch {
         self.counted.retain(|(counted, _)| counted != countdown);
     }
 
-    /// Forgets live and ending countdowns of the retired local groups.
+    pub(crate) fn channels(&self) -> impl Iterator<Item = &str> {
+        self.counted
+            .iter()
+            .chain(&self.ending)
+            .filter_map(|(item, _)| item.channel.as_deref())
+    }
+
+    /// Forgets live and ending countdowns of the retired groups.
     pub(crate) fn forget_channels(&mut self, is_deleted: impl Fn(&str) -> bool) {
         let keep = |(countdown, _): &(Countdown, bool)| {
             !countdown.channel.as_deref().is_some_and(&is_deleted)
@@ -397,6 +401,15 @@ impl List {
         Self {
             rows: rows.collect(),
             chosen: None,
+        }
+    }
+
+    pub(crate) fn forget_channels(&mut self, deleted: impl Fn(&str) -> bool) {
+        let count = self.rows.len();
+        self.rows
+            .retain(|(item, _, _)| !item.channel.as_deref().is_some_and(&deleted));
+        if self.rows.len() != count {
+            self.chosen = None;
         }
     }
 

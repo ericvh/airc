@@ -120,3 +120,8 @@ fn lifecycle_proof(
     .to_bytes(registry)
     .unwrap()
 }
+
+/// Minimum journal tail length for a periodic checkpoint in driver scenarios.
+pub const CHECKPOINT_INTERVAL: usize = crate::journal::CHECKPOINT_INTERVAL;
+/// Divisor used to size a periodic checkpoint interval for a large replica.
+pub const CHECKPOINT_FRACTION: usize = crate::journal::CHECKPOINT_FRACTION;

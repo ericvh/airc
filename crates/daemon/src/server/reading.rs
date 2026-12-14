@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use super::ignores::ChannelIgnores;
 use super::waiting::{self, Wait};
-use super::{Answer, Core, DEFAULT_LIMIT, Shared, api, encoded, now, page_limit, result, text};
+use super::{Answer, Core, Shared, api, encoded, now, page_limit, read_limit, result, text};
 
 pub(super) struct ReadOptions {
     pub(super) after: Option<u64>,
@@ -36,9 +36,7 @@ impl Shared {
             include_ignored,
         } = options;
         let me = &self.me;
-        if limit == Some(0) {
-            return Err(api::Error::argument("limit"));
-        }
+        let limit = read_limit(limit)?;
         let deadline = waiting::deadline(wait_ms);
         let changes = if wait_ms == 0 {
             self.changed.subscribe()
@@ -49,9 +47,7 @@ impl Shared {
             let mut core = self.core();
             let ignores = self.channel_ignores(&core, id);
             let from = after.unwrap_or_else(|| core.node.cursor_in(me, id, sub));
-            let read = core
-                .node
-                .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT));
+            let read = core.node.read_in(me, id, sub, from, limit);
             if wait_ms != 0
                 && matches!(
                     &read,
@@ -186,11 +182,8 @@ impl Shared {
         wait_ms: u64,
         limit: Option<usize>,
     ) -> Result<Value, api::Error> {
+        let limit = read_limit(limit)?;
         let deadline = waiting::deadline(wait_ms);
-        let limit = limit.unwrap_or(DEFAULT_LIMIT);
-        if limit == 0 {
-            return Err(api::Error::argument("limit"));
-        }
         let changes = if wait_ms == 0 {
             self.changed.subscribe()
         } else {

@@ -7,8 +7,17 @@
 //! position in the author's log.
 
 mod body;
+mod content;
+mod delegation;
+mod introduction;
 mod lifecycle;
 mod lifecycle_proof;
+mod revisions;
+mod runs;
+mod sealing;
+mod signing;
+#[path = "../support/mod.rs"]
+mod support;
 
 use airc_proto::Error;
 use cucumber::{World, given, then, when};
@@ -18,8 +27,16 @@ use cucumber::{World, given, then, when};
 #[derive(Debug, Default, World)]
 struct Protocol {
     case: Option<body::Case>,
+    signing: Option<signing::Case>,
+    sealing: Option<airc_crypto::SuiteId>,
+    wrap: Option<Box<sealing::Wrapped>>,
+    revisions: Option<Box<revisions::Setup>>,
+    runs: Option<runs::Case>,
+    introduction: Option<Box<introduction::Case>>,
+    digest: Option<airc_crypto::Digest>,
     lifecycle: Option<lifecycle::Case>,
     proof: Option<lifecycle_proof::Case>,
+    principal: Option<Result<airc_proto::Principal, Error>>,
     outcome: Option<Result<(), Error>>,
 }
 

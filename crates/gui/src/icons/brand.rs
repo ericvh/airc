@@ -1,5 +1,6 @@
 //! The folded Ai mark on a 32-unit grid. The bubble shares the right diagonal.
-use egui::{Color32, Painter, Pos2, Shape, Stroke, vec2};
+use super::outlined::Surface;
+use egui::{Color32, Pos2, Shape, Stroke, vec2};
 
 /// The tip and lower edge of the speech bubble in study 19.
 #[derive(Clone, Copy, PartialEq)]
@@ -32,7 +33,14 @@ impl Fold {
         }
     }
 
-    pub(super) fn paint(self, p: &Painter, at: Pos2, size: f32, light: Color32, surface: Color32) {
+    pub(super) fn paint(
+        self,
+        p: &dyn Surface,
+        at: Pos2,
+        size: f32,
+        light: Color32,
+        surface: Color32,
+    ) {
         let dark = surface.lerp_to_gamma(light, 0.18);
         let scale = size / 32.;
         let fill = |points: &[(f32, f32)], color| {

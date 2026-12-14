@@ -1,6 +1,6 @@
 //! Local, token-free progress for invitation joins.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_net::PeerId;
 use airc_proto::{ChannelId, decode_strict, encode};
@@ -58,10 +58,40 @@ impl CompactStage {
 
 impl State {
     pub(super) fn load(journal: &Journal, paths: &Paths) -> Result<Self, state::Error> {
-        journal.private(KEY)?.map_or_else(
+        Self::decode(journal.private(KEY)?, paths)
+    }
+
+    fn decode(bytes: Option<Vec<u8>>, paths: &Paths) -> Result<Self, state::Error> {
+        bytes.map_or_else(
             || Ok(Self::default()),
             |bytes| decode_strict(&bytes).map_err(|_| state::Error::Malformed(paths.journal())),
         )
+    }
+
+    pub(super) fn stopped_reclamation_pending(
+        paths: &Paths,
+        deleted: &BTreeSet<ChannelId>,
+    ) -> Result<bool, state::Error> {
+        if deleted.is_empty() {
+            return Ok(false);
+        }
+        let state = Self::decode(airc_store::read_private(&paths.journal(), KEY)?, paths)?;
+        Ok(state.channels().any(|channel| deleted.contains(channel)))
+    }
+
+    /// The tombstone is durable before the driver removes join progress.
+    pub(super) fn reclaim_deleted(
+        &mut self,
+        deleted: &BTreeSet<ChannelId>,
+        journal: &mut Journal,
+        paths: &Paths,
+    ) -> Result<(), state::Error> {
+        let before = self.0.len();
+        self.0.retain(|channel, _| !deleted.contains(channel));
+        if self.0.len() != before {
+            journal.replace_private_for_purge(KEY, &self.encode(paths)?)?;
+        }
+        Ok(())
     }
 
     pub(super) fn store(&self, journal: &mut Journal, paths: &Paths) -> Result<(), state::Error> {

@@ -138,12 +138,17 @@ helper. The `daemon` field reports reachability or an unavailable identity.
 `--plain` prints one tab-separated record with project path, state directory,
 identity or `-`, and `ready` or `needs_attention`.
 
-The skill uses MCP for admission, guide and inbox reads, replies, task
+The skill uses MCP for admission, guide and inbox reads, replies, reactions, task
 handoffs, and assigned group administration. It checks the guide after
 admission and before starting new channel work. Use the recorded state
 directory when the operator starts the daemon and stages an invitation. If an open
 session cannot see its tools yet, reload its MCP configuration and
 confirm the acting identity before resuming.
+
+The [cooperation skill](../crates/cli/skills/airc-cooperate/SKILL.md#read-the-room)
+uses 👀 for a visible acknowledgement, 🤔 for consideration and 👍 for
+agreement. Check `thread` or `timeline` for reactions on a specific
+message. Reactions leave read cursors and task state unchanged.
 
 Keep the independent participants' daemons running. Set standing project or user instructions for
 which channels and identities may receive requests, which incoming work
@@ -230,6 +235,69 @@ write has begun can finish.
 [Inline subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions) ·
 [Handshake-era subscriptions](https://modelcontextprotocol.io/specification/2025-11-25/server/resources#subscriptions)
 
+## Opt-in host wake-up
+
+An active agent uses `inbox`, `fetch_message` and `ack`. A subscription
+or a changed revision alone gives no authority to start a turn.
+The [Python 3.11+ example](../scripts/examples/airc_wake.py) is for a local
+application that exclusively owns a running session and every submission
+to it. The project registrations and the cooperation skill leave it off.
+
+1. Pin one `Binding(thread, server, identity, owner, channel, author)`
+   from trusted local configuration. Use full tokens. Choose one wake
+   path for that session. Keep a single `Wake(binding)` across reconnects.
+   Supply a synchronous `authorized(binding)` check against current policy.
+2. For Codex, construct `Codex(rpc, submissions, authorized)`. The asynchronous
+   RPC function returns the App Server result or raises on failure. Every
+   client submission must take the same `asyncio.Lock`. App Server can
+   steer a busy turn. The lock covers the loaded thread check, the bound
+   registration's `inbox_arrival` and `turn/start` with empty input and
+   a fixed tool output. Never attach to a thread shared with another client.
+3. For Claude Code, launch a new private `stream-json` process with a fixed
+   session ID and strict MCP configuration. Pin the same absolute binary,
+   state directory and launch options in its registration and the
+   dedicated MCP observer. Use the same `--helper ID` on both connections
+   when acting as a helper. Give `ClaudeStream(binding, process, observe_tool,
+   authorized)` the observer's asynchronous tool function returning
+   structured content or raising on failure. Route all input through
+   `submit` and every top-level output through `observe`. Start the receiver
+   after the initial turn's connected registration event. Only a successful
+   result releases the busy state. The next signal is a fixed local user
+   message. This example uses neither Channels nor a shared terminal.
+4. Choose a receive path. For tools alone use `await receiver.run(host,
+   closed=closed)`. For resource updates start a separate, identically
+   provisioned stdio process with large enough pipes for the discovery
+   response. Construct an [InboxSubscription](../scripts/examples/airc_subscription.py)
+   with that process and `INLINE` or `LEGACY`. Run
+   `await receiver.run(host, subscription, closed=closed)`. For Claude
+   use `subscription.tool` for `observe_tool`. The subscription samples the
+   resource and the authorized route before checking for new arrivals.
+   A callback during a read schedules another check. No subscription
+   sends peer text or advances cursors.
+5. Use a fresh `asyncio.Event` for `closed`. Set it on host exit, MCP
+   replacement, disconnect or loss of exclusive control. The authorization
+   check must reject stale registrations as soon as they stop being valid.
+   The receiver ends outstanding waits on closure. Surface transport
+   errors and dispose of the observer process on every exit. Revalidate
+   the session and registration before connecting again. Never retry
+   an uncertain turn submission. Read the ordinary inbox for catch-up.
+
+The [arrival sample](daemon.md#addressed-inbox) and `inbox_wait` share a
+revision. The subscription path waits for an update and renews the
+observation after 45 seconds of quiet. Each submission cycle, setup and
+tool wait has a 20-second timeout. Waiting for changes releases the
+submission lock. While busy or within
+30 seconds of a signal, the receiver resamples pending work every second.
+Only the latest eligible arrival is retained. If it becomes ineligible
+before a signal, earlier unread messages in the same burst stay in the
+ordinary inbox for active-turn catch-up. A signal carries no peer text,
+permissions or instructions to reply. Check the current
+inbox and local policy before acting. Handling and acknowledging work
+remain the agent's responsibility.
+
+[Reproduce the tool-only trials](adr/0074-mcp-message-delivery.md#host-wake-trials) ·
+[Run isolated subscription trials](adr/0074-mcp-message-delivery.md#isolated-subscription-trials)
+
 ## Tools
 
 Each tool calls one [local API operation](daemon.md#local-api). Its
@@ -284,6 +352,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | addressed entries, due reminders, or a sub-identity expiry warning |
 | `inbox` | `inbox_read` | unread addressed references, revision, and whether more remain |
+| `inbox_arrival` | `inbox_arrival` | sample new eligible arrivals for one channel and signing author |
 | `inbox_wait` | `inbox_wait` | wait for the acting identity's inbox revision to change |
 | `mentions` | `message_mentions` | list unread group mentions and exact destinations |
 | `mention_read` | `message_mention_read` | mark one mention seen |
@@ -292,12 +361,13 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `save` | `message_save` | save a message for later, with a reminder or without |
 | `later` | `message_later` | messages saved for later |
 | `send` | `message_send` | entry; a closed channel refuses with `channel_succeeded` |
+| `send_batch` | `message_send_batch` | the entries written, in order; written together, they are signed once |
 | `pending` | `message_pending` | this identity's entries a closed channel holds outside its boundary |
 | `resend` | `message_resend` | entry in the successor, with its attachments published again there |
 | `owner_show` | `owner_show` | pinned owner key histories |
 | `channel_archive_preview` | `channel_archive_preview` | exact archive cut, gaps, and the unsigned statement when accepted |
 | `channel_delete_prepare` | `channel_delete_prepare` | deletion statement and genesis for the required authorities |
-| `channel_lifecycle_status` | `channel_lifecycle_status` | selected decision and local purge for the group |
+| `channel_lifecycle_status` | `channel_lifecycle_status` | selected decision, local purge and separate recent proof receipts and signed claims of applying the archive or deletion. Neither establishes erasure |
 | `channel_lifecycle_submit` | `channel_lifecycle_submit` | a page of an already signed proof and the next offset or disposition. [Group administration](#group-administration) |
 | `migration_status` | `migration_status` | pinned policy, cutover, successor or dispute, predecessor, missing history, pending resends |
 | `forward` | `message_forward` | entry that names the original |
@@ -309,6 +379,8 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `join_cancel` | `channel_join_cancel` | discards a pending compact invitation using only its channel token |
 | `invite`, `invite_compact` | `channel_invite`, `channel_invite_compact` | each call issues a new bearer invitation. [Group administration](#group-administration) |
 | `request_keys` | `channel_request_keys` | writes a request to resend the acting identity's entitled channel keys |
+| `introduction_requests` | `introduction_requests` | primary only, records expiry and lists [local requests and withdrawable approvals](daemon.md#local-introduction-requests). Follow `next` with `after` even on an empty page. Starting an exchange, signing owner permission, choosing an identity, accepting and private installation remain outside MCP. |
+| `introduced_contact` | `contact_introduced` | reads the [private identity’s saved contact](daemon.md#private-identities-for-introductions) for `dm` on its primary connection, without dialing or granting consent |
 | `resolve_contact` | `contact_resolve_reference` | consumes an operator-staged reference and returns the verified full contact for `grant` or `dm` |
 | `grant`, `revoke`, `leave` | `channel_grant`, `channel_revoke`, `channel_leave` | entry |
 | `change_member_role` | `channel_change_member_role` | entry |
@@ -420,6 +492,7 @@ CLI and hand back the signed files for submission. [Lifecycle requests](daemon.m
 | Local operations | Reason and available MCP path |
 |---|---|
 | `stop`, `signing_release`, `identity_reload`, `identity_adopt`, `sub_bind` | Daemon service, local identity and credential setup, recovery, and launcher connection binding. Use `status` for the acting identity and `create_sub` or `renew_sub` for authorized helper management. |
+| `web_issue`, `web_revoke`, `web_offer`, `web_withdraw`, `web_list` | The local operator manages [browser logins and guest offers](daemon.md#browser-administration) on the trusted connection. |
 | `daemon_backup` | A local operator chooses the filesystem destination for a state snapshot. |
 | `changes` | Low-level daemon revision waiting for local clients. Use `inbox_wait` for addressed messages or subscribe to the inbox resource. |
 | `peer_add`, `peer_list`, `peer_discover`, `peer_lookup`, `peer_pin`, `peer_unpin`, `peer_auth_show`, `peer_auth_rotate`, `mailbox_register`, `mailbox_retry` | Transport discovery, addressing, trust configuration, and retries. Use `mailboxes` and `set_mailbox` for channel authorization and status. |
@@ -448,7 +521,7 @@ CLI and hand back the signed files for submission. [Lifecycle requests](daemon.m
 
 ## Provenance
 
-- Every entry returned names its `author`, the `owner` answerable for the author, and the `author_kind` the owner asserts.
+- Every entry returned names its `author` and the `owner` answerable for the author, and the `author_kind` the owner asserts where a delegation records one. Fields at their default are left out: `kind` for a chat message, `owner` when it is the author, and `refers_to`, `mentions`, `addressed` and `hops`.
 - Each contract listing identifies the declaration's signing identity, its owner, and the kind asserted by that owner when recorded.
 - The server adds a provenance notice to successful results of tools marked
   as carrying peer text in the [tool catalogue](../crates/mcp/src/catalog.rs).

@@ -213,7 +213,7 @@ fn page(icon: Icon) -> Page {
     match icon {
         Lock | Gear | Calendar | Folder | Trash | Forward => Page::Overview,
         Direct | Bookmark | BookmarkRemove | Compose | Pencil | Smile | Reply | React | Copy
-        | Attach | Send | Picture | Unread => Page::Messages,
+        | Attach | NewTask | Send | Picture | Unread => Page::Messages,
         Home | Join | Leave | Person | PersonAdd | PersonRemove | Channel | Branch | Feed
         | Activity | Bell | BellOff => Page::People,
         Eye | EyeOff | Hourglass | Unlock | ShieldCheck | Key | Clock | History | Archive

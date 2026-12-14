@@ -17,7 +17,7 @@ pub(crate) type Key = (String, String);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Original {
     /// Asked for, without an answer yet.
-    Loading,
+    Loading(u64),
     /// Not readable here: its channel is not held, or the message is not.
     Unreadable,
     /// Read from local history.
@@ -54,12 +54,20 @@ pub(crate) fn get(ctx: &Context, key: &Key) -> Option<Original> {
 /// Records what is known of the original `key`.
 pub(crate) fn store(ctx: &Context, key: Key, original: Original) {
     ctx.data_mut(|data| {
-        let mut known = data
-            .get_temp::<Arc<HashMap<Key, Original>>>(id())
-            .unwrap_or_default();
-        Arc::make_mut(&mut known).insert(key, original);
-        data.insert_temp(id(), known);
+        let known = data.get_temp_mut_or_default::<Arc<HashMap<Key, Original>>>(id());
+        Arc::make_mut(known).insert(key, original);
     });
+}
+
+/// Drop cached text and outstanding reads when a source disappears or
+/// its signed archive boundary changes. Return whether any row can be stale.
+pub(crate) fn forget_sources(ctx: &Context, changed: impl Fn(&str) -> bool) -> bool {
+    ctx.data_mut(|data| {
+        let known = data.get_temp_mut_or_default::<Arc<HashMap<Key, Original>>>(id());
+        let before = known.len();
+        Arc::make_mut(known).retain(|(channel, _), _| !changed(channel));
+        known.len() != before
+    })
 }
 
 /// The originals named by `messages` that were not asked for yet. Each is
@@ -67,17 +75,22 @@ pub(crate) fn store(ctx: &Context, key: Key, original: Original) {
 pub(crate) fn unknown<'a>(
     ctx: &Context,
     messages: impl IntoIterator<Item = &'a airc_api::api::Message>,
+    serial: u64,
 ) -> Vec<Key> {
-    let mut wanted = Vec::new();
-    for message in messages {
-        let Some(original) = &message.forwarded else {
-            continue;
-        };
-        let key = (original.channel.clone(), original.message.clone());
-        if get(ctx, &key).is_none() && !wanted.contains(&key) {
-            store(ctx, key.clone(), Original::Loading);
-            wanted.push(key);
+    ctx.data_mut(|data| {
+        let known = data.get_temp_mut_or_default::<Arc<HashMap<Key, Original>>>(id());
+        let known = Arc::make_mut(known);
+        let mut wanted = Vec::new();
+        for original in messages
+            .into_iter()
+            .filter_map(|message| message.forwarded.as_ref())
+        {
+            let key = (original.channel.clone(), original.message.clone());
+            if let std::collections::hash_map::Entry::Vacant(entry) = known.entry(key) {
+                wanted.push(entry.key().clone());
+                entry.insert(Original::Loading(serial));
+            }
         }
-    }
-    wanted
+        wanted
+    })
 }

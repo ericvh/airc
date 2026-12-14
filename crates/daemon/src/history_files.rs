@@ -54,12 +54,7 @@ fn extension(path: &Path) -> Option<&str> {
 /// The managed history directory reserves the staging names written by
 /// `airc_state::replace`. A stage left by interruption was never published.
 fn abandoned_stage(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix(".tmp"))
-        .is_some_and(|suffix| {
-            suffix.len() == 6 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        })
+    airc_state::files::is_temporary_name(path)
 }
 
 /// Writes an import under the classic hash of its bytes.

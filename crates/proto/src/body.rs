@@ -8,6 +8,7 @@ use crate::{
 };
 
 mod validate;
+pub use validate::validate_text;
 
 const GENESIS_DOMAIN: &str = "airc/channel/v1";
 const ATTACHMENT_DOMAIN: &[u8] = b"airc/attachment/v1";
@@ -669,8 +670,9 @@ pub enum Body {
         /// Signed addressees of the tagged entry: one or more.
         targets: Vec<MentionTarget>,
     },
-    /// An owner-counted vote or quorum contract move.
-    Quorum(QuorumOp),
+    /// An owner-counted vote or quorum contract move. Boxed, as the largest
+    /// body would otherwise set the size of every held envelope.
+    Quorum(Box<QuorumOp>),
     /// A content-addressed attachment piece, sealed in the message's stream.
     BlobChunk(BlobChunk),
     /// Sets or clears one emoji by this signing identity on a message in the same stream.
@@ -801,6 +803,9 @@ impl Body {
     /// The version used when writing an envelope for this body.
     pub fn version(&self) -> u8 {
         match self {
+            Self::Acl(op) if op.keys().is_some_and(crate::KeyUpdate::is_named) => {
+                crate::NAMED_RECIPIENTS_ENVELOPE_VERSION
+            }
             Self::Chat { .. }
             | Self::Reaction { .. }
             | Self::BlobChunk(_)

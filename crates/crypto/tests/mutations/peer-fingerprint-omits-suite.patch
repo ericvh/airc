@@ -1,0 +1,9 @@
+--- a/crates/crypto/src/fingerprint.rs
++++ b/crates/crypto/src/fingerprint.rs
+@@ -24,5 +24,5 @@
+         Self::of(
+             "airc/peer-auth-key-fingerprint/v1",
+-            &[&key.suite.0.to_be_bytes(), &key.bytes],
++            &[&key.bytes],
+         )
+     }

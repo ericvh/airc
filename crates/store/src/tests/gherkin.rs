@@ -9,7 +9,7 @@
 mod journal;
 mod upgrade;
 
-use crate::{Contents, Error, Log, StateAndTail};
+use crate::{Contents, Error, Log, RowReader, StateAndTail};
 use cucumber::World;
 use rusqlite::Connection;
 use std::collections::BTreeMap;
@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 /// What the last operation on a file gave.
 #[derive(Debug)]
 enum Outcome {
+    Replaced(bool),
     /// The result of appending journal records and private updates together.
     Appended(Result<(), Error>),
     /// [`Log::open`] or [`Log::open_upgrading`].
@@ -55,6 +56,9 @@ pub(super) struct Journal {
     written: Option<Vec<u8>>,
     /// The body that a record or a row holds, for the erasure observation.
     body: Option<Vec<u8>>,
+    /// A row reader of the open log, and what it last read.
+    row_reader: Option<RowReader>,
+    row: Option<Result<Option<Vec<u8>>, Error>>,
 }
 
 impl fmt::Debug for Journal {
@@ -84,6 +88,8 @@ impl Journal {
             without_row: None,
             written: None,
             body: None,
+            row_reader: None,
+            row: None,
         }
     }
 

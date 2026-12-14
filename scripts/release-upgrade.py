@@ -52,9 +52,11 @@ class Peer:
         return replies if data is not None else replies[0]["result"]
 
     def start(self):
+        home = self.directory.parent
+        env = dict(ENV, HOME=home, XDG_STATE_HOME=home, APPDATA=home)
         with self.log.open("w") as log:
             self.process = subprocess.Popen(self.command("daemon", "run", "--no-relay", "--loopback"),
-                                            env=ENV, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+                                            env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 
         def ready():
             require(self.process.poll() is None, "Daemon exited during startup.")
@@ -92,7 +94,8 @@ class Peer:
 
     def history(self, channel):
         page = self.call("message", "read", channel, "--after", "0", "--limit", "1000")
-        return [item["text"] for item in page["items"] if item["kind"] == "chat"]
+        # A chat message leaves its kind out in API version 2.
+        return [item["text"] for item in page["items"] if item.get("kind", "chat") == "chat"]
 
     def noticed(self, remote):
         return any(item["peer"] == remote["endpoint"] and item["layer"] == "sync"
@@ -100,7 +103,53 @@ class Peer:
                    for item in self.call("daemon", "status").get("version_notices", []))
 
 
-def rehearse(alice, bob, candidate, mixed):
+def rehearse_restore(alice, bob, channel, expected, before):
+    """Restore an older stopped copy after its author has written another entry."""
+    restored = alice.directory.with_name("restored")
+    alice.stop()
+    subprocess.run(["rsync", "-a", f"{alice.directory}/", restored], check=True, timeout=30)
+    alice.start()
+    alice.call("peer", "add", bob.call("daemon", "status")["addr"])
+    alice.call("message", "send", channel, "signed after the copy")
+    latest = [*expected, "signed after the copy"]
+    wait_for(lambda: bob.history(channel) == latest, "the entry missing from the copy")
+    alice.stop()
+    bob.stop()
+
+    # Keep the original offline. No peer can fill the gap before the first read.
+    alice.directory = restored
+    status = alice.start()
+    for key in ("identity", "endpoint"):
+        require(status[key] == before[key], f"Restore changed Alice's {key}.")
+    held = [{"identity": before["identity"], "channel": channel}]
+    require(status["signing_hold"]["reason"] == "moved" and status["signing_hold"]["held"] == held,
+            "The copied journal did not place the expected signing hold.")
+    require(alice.history(channel) == expected, "The copied history changed before reconnect.")
+
+    def check_refusal():
+        refusal = subprocess.run(alice.command("message", "send", channel, "must not be signed"),
+                                 env=ENV, text=True, capture_output=True, timeout=15)
+        require(refusal.returncode == 1 and json.loads(refusal.stdout)["error"]["code"] == "signing_held",
+                "The restored author did not refuse a write with signing_held.")
+
+    check_refusal()
+    alice.stop()
+    require(alice.start()["signing_hold"]["held"] == held, "Restart lost the hold.")
+    check_refusal()
+    alice.call("peer", "add", bob.start()["addr"])
+    wait_for(lambda: alice.history(channel) == latest, "the restored author's missing entry")
+    # This group has just one other endpoint. Only the fixture knows the entire log.
+    require(alice.call("daemon", "status")["signing_hold"]["held"] == held,
+            "One group peer released a moved journal.")
+    check_refusal()
+    release = alice.call("daemon", "release-signing", "--channel", channel)
+    require(release == {"released": held, "ended": False}, "Unexpected channel release.")
+    alice.call("message", "send", channel, "after restore")
+    wait_for(lambda: bob.history(channel) == [*latest, "after restore"], "delivery after restore")
+    print("Verified stale rsync restore, signing refusal, restart, catch-up and channel release.")
+
+
+def rehearse(alice, bob, candidate, mixed, restore_rsync):
     old_alice, old_bob = alice.start(), bob.start()
     alice.call("peer", "add", old_bob["addr"])
     channel = alice.call("channel", "create", "release-smoke")["channel"]
@@ -137,6 +186,8 @@ def rehearse(alice, bob, candidate, mixed):
     alice.call("message", "send", channel, "after both upgrades")
     expected.append("after both upgrades")
     wait_for(lambda: bob.history(channel) == expected, "post-upgrade live delivery")
+    if restore_rsync:
+        rehearse_restore(alice, bob, channel, expected, old_alice)
     alice.stop()
     bob.stop()
     print(f"Verified {len(expected)} messages, identity and endpoint continuity, and post-upgrade delivery.")
@@ -148,6 +199,8 @@ def cli():
     parser.add_argument("--candidate", type=Path, required=True, help="Extracted CLI from the candidate release zip")
     parser.add_argument("--mixed", choices=("compatible", "incompatible"), required=True,
                         help="Expected replication when only one daemon has upgraded")
+    parser.add_argument("--restore-rsync", action="store_true",
+                        help="Also restore a stale rsync copy and verify the Unix signing hold")
     args = parser.parse_args()
     try:
         # A short path leaves room for the Unix socket on macOS.
@@ -156,7 +209,7 @@ def cli():
             alice = Peer(directory / "alice", args.previous.resolve())
             bob = Peer(directory / "bob", args.previous.resolve())
             try:
-                rehearse(alice, bob, args.candidate.resolve(), args.mixed)
+                rehearse(alice, bob, args.candidate.resolve(), args.mixed, args.restore_rsync)
             except (RehearsalError, OSError, subprocess.SubprocessError, ValueError, KeyError):
                 for peer in (alice, bob):
                     if peer.log.is_file():

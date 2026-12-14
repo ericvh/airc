@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::{Core, Held, Shared, channel, idem, identity_arg, now, result, subscriptions};
-use crate::api::{self, Request};
+use crate::api::{self};
 use crate::identity::Identity;
-use crate::state::SubRecord;
+use crate::state::{NewSub, SubRecord};
 use crate::text;
 
 /// The validity window of the last link of `chain`, in milliseconds.
@@ -103,7 +103,12 @@ impl Shared {
         let Some(given) = given else {
             return Ok(Arc::clone(self));
         };
-        let unknown = || api::Error::new("unknown_identity", "this daemon holds no such identity");
+        let unknown = || {
+            api::Error::new(
+                api::code::UNKNOWN_IDENTITY,
+                "this daemon holds no such identity",
+            )
+        };
         let identity = text::parse_identity(given).ok_or_else(unknown)?;
         if identity == self.main {
             return Ok(Arc::clone(self));
@@ -126,9 +131,9 @@ impl Shared {
     }
 
     pub(super) fn held_sub<'a>(&self, core: &'a Core) -> Result<&'a Held, api::Error> {
-        core.subs
-            .get(&self.me)
-            .ok_or_else(|| api::Error::new("unknown_identity", "the sub-identity was removed"))
+        core.subs.get(&self.me).ok_or_else(|| {
+            api::Error::new(api::code::UNKNOWN_IDENTITY, "the sub-identity was removed")
+        })
     }
 
     pub(super) fn active_helper<'a>(&self, core: &'a mut Core) -> Result<&'a Held, api::Error> {
@@ -142,7 +147,7 @@ impl Shared {
             })
             .ok_or_else(|| {
                 api::Error::new(
-                    "unknown_identity",
+                    api::code::UNKNOWN_IDENTITY,
                     "this daemon holds no active helper with that identity",
                 )
             })
@@ -230,6 +235,7 @@ impl Shared {
         }
         let tokens: Vec<String> = gone.iter().map(text::identity).collect();
         for (identity, token) in gone.iter().zip(&tokens) {
+            core.arrivals.forget(identity);
             core.subs.remove(identity);
             core.node.remove_identity(identity);
             core.saved.subs.remove(token);
@@ -248,7 +254,7 @@ impl Shared {
         core.store_saved_or_warn(&self.paths, "removed helper read positions");
     }
 
-    fn record(
+    pub(super) fn record(
         &self,
         core: &mut Core,
         channel: &ChannelId,
@@ -268,7 +274,10 @@ impl Shared {
             .node
             .helper_admission(channel, &granted.subject, &self.me)
             .ok_or_else(|| {
-                api::Error::new("unknown_identity", "the helper has no current admission")
+                api::Error::new(
+                    api::code::UNKNOWN_IDENTITY,
+                    "the helper has no current admission",
+                )
             })?;
         let expires_ms = end.min(granted.expires_ms);
         let admission = match core.subs.remove(&granted.subject) {
@@ -279,7 +288,10 @@ impl Shared {
                 previous.admission.send_replace(expires_ms);
                 previous.admission
             }
-            _ => watch::Sender::new(expires_ms),
+            _ => {
+                core.arrivals.forget(&granted.subject);
+                watch::Sender::new(expires_ms)
+            }
         };
         core.subs.insert(
             granted.subject.clone(),
@@ -302,25 +314,34 @@ impl Shared {
         Ok(())
     }
 
-    pub(super) fn handle_sub(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::SubCreate {
-                channel,
-                role,
-                kind,
-                ttl_ms,
-                subscribe,
-                idem,
-            } => self.sub_create(&channel, role, kind, ttl_ms, subscribe, idem.as_deref()),
-            Request::SubRenew {
-                channel,
-                identity,
-                ttl_ms,
-                idem,
-            } => self.sub_renew(&channel, &identity, ttl_ms, idem.as_deref()),
-            Request::SubList => self.sub_list(),
-            _ => unreachable!("only sub-identity requests are routed here"),
-        }
+    pub(super) fn handle_sub_create(
+        &self,
+        api::op::SubCreate {
+            channel,
+            role,
+            kind,
+            ttl_ms,
+            subscribe,
+            idem,
+        }: api::op::SubCreate,
+    ) -> Result<Value, api::Error> {
+        self.sub_create(&channel, role, kind, ttl_ms, subscribe, idem.as_deref())
+    }
+
+    pub(super) fn handle_sub_renew(
+        &self,
+        api::op::SubRenew {
+            channel,
+            identity,
+            ttl_ms,
+            idem,
+        }: api::op::SubRenew,
+    ) -> Result<Value, api::Error> {
+        self.sub_renew(&channel, &identity, ttl_ms, idem.as_deref())
+    }
+
+    pub(super) fn handle_sub_list(&self) -> Result<Value, api::Error> {
+        self.sub_list()
     }
 
     fn sub_create(
@@ -391,22 +412,20 @@ impl Shared {
             .map_err(super::node_error)?;
         if granted.subject != public {
             return Err(api::Error::new(
-                "not_found",
+                api::code::NOT_FOUND,
                 "the sub-identity this retry key created is no longer held",
             ));
         }
         // The keys are on disk before the grant leaves this daemon.
         // If they cannot be written, the admission is withdrawn.
-        let written = core.store.put(
-            &self.paths,
-            text::identity(&public),
-            text::channel(&id),
-            text::delegation(&granted.chain),
-            retry,
-            granted.expires_ms,
-            &stored.0,
-            &stored.1,
-        );
+        let sub = NewSub {
+            identity: text::identity(&public),
+            channel: text::channel(&id),
+            chain: text::delegation(&granted.chain),
+            idem: retry,
+            expires_ms: granted.expires_ms,
+        };
+        let written = core.store.put(&self.paths, sub, &stored.0, &stored.1);
         if let Err(error) = written {
             let withdrawn = idem(None).and_then(|key| {
                 core.node
@@ -448,7 +467,7 @@ impl Shared {
             .map(|held| held.identity.kem.clone())
             .ok_or_else(|| {
                 api::Error::new(
-                    "not_found",
+                    api::code::NOT_FOUND,
                     "no such sub-identity of this identity in the channel",
                 )
             })?;

@@ -55,3 +55,70 @@ fn a_checkpoint_preserves_attachments_without_exposing_the_plaintext_digest() {
         bytes
     );
 }
+
+#[test]
+fn an_incomplete_attachment_waits_for_a_late_piece_but_refuses_a_detached_header() {
+    let mut world = World::new(903);
+    let (peer, owner) = world.add("owner");
+    let node = world.node(&peer);
+    let channel = node
+        .create_channel(&owner, "pieces", &[], idem(1), NOW)
+        .unwrap();
+    let bytes = vec![42; airc_proto::limits::BLOB_CHUNK_BYTES + 1];
+    let message = node
+        .attach(
+            &owner,
+            &channel,
+            AttachmentUpload {
+                sub: None,
+                reply_to: None,
+                content: Content::text("two pieces"),
+                bytes: &bytes,
+                media_type: "application/octet-stream".into(),
+                name: None,
+                idem: idem(2),
+            },
+            NOW,
+        )
+        .unwrap();
+    let items = node.read(&owner, &channel, 0, 10).unwrap();
+    let reference = &items
+        .iter()
+        .find(|item| item.id == message)
+        .unwrap()
+        .body
+        .content()
+        .unwrap()
+        .attachments[0];
+    let records = node.take_stored();
+    for detached in [false, true] {
+        let (mut reader, _) = world.detached_node("owner", "owner", "late");
+        let mut late = None;
+        for record in &records {
+            if let Some(signed) = record.envelope() {
+                let id = Envelope::open(signed, &world.registry).unwrap().id;
+                if id == reference.pieces[1] {
+                    late = Some(record);
+                    continue;
+                }
+                if detached && id == reference.pieces[0] {
+                    reader
+                        .restore(Stored::Envelope(Envelope::detach(signed).unwrap()))
+                        .unwrap();
+                    continue;
+                }
+            }
+            reader.restore(record.clone()).unwrap();
+        }
+        reader.restored();
+        let read = |node: &mut Node| node.attachment(&owner, &channel, &message, &reference.hash);
+        if detached {
+            assert!(matches!(read(&mut reader), Err(Error::UnknownAttachment)));
+        } else {
+            assert!(matches!(read(&mut reader), Err(Error::NotSynced)));
+            reader.restore(late.unwrap().clone()).unwrap();
+            reader.restored();
+            assert_eq!(read(&mut reader).unwrap().bytes, bytes);
+        }
+    }
+}

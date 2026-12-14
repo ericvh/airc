@@ -60,33 +60,3 @@ impl Default for Registry {
         registry
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::suites::{Classic, Hybrid, PostQuantum, insecure::Insecure};
-
-    #[test]
-    fn default_registry_has_only_production_suites() {
-        let registry = Registry::default();
-        assert_eq!(
-            registry.ids().collect::<Vec<_>>(),
-            vec![Classic::ID, PostQuantum::ID, Hybrid::ID]
-        );
-        assert_eq!(
-            registry.get(Insecure::ID).err(),
-            Some(Error::UnknownSuite(Insecure::ID))
-        );
-    }
-
-    #[test]
-    fn register_rejects_duplicates() {
-        let mut registry = Registry::default();
-        registry.register(Arc::new(Insecure)).unwrap();
-        assert_eq!(
-            registry.register(Arc::new(Insecure)),
-            Err(Error::DuplicateSuite(Insecure::ID))
-        );
-        assert_eq!(registry.get(Insecure::ID).unwrap().id(), Insecure::ID);
-    }
-}

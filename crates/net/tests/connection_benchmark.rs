@@ -1,7 +1,5 @@
-//! Release benchmark of connection setup on the loopback interface: the
-//! time from the first send to a new endpoint until the datagram arrives,
-//! with `airc/1` and with `airc/2` peer authentication. Prints one line per
-//! mode with the median and 90th percentile in milliseconds.
+//! Release benchmarks for connection setup and established peer traffic
+//! on the loopback interface.
 
 mod common;
 
@@ -127,4 +125,169 @@ async fn benchmark_connection_setup() {
             millis(later[index][runs / 2]),
         );
     }
+}
+
+/// Measures connected peers after setup. The phase markers let an external
+/// sampler read process counters without instrumenting the transport.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "release benchmark of established connections"]
+async fn benchmark_connected_transport() {
+    let count = 16;
+    let hub = bind(Mode::Unpinned, 0).await;
+    let mut peers = Vec::new();
+    for seed in 1..=count {
+        let peer = bind(Mode::Unpinned, seed).await;
+        let addr = local(&peer);
+        hub.add_peer(&addr).unwrap();
+        hub.send(&addr.peer, b"ready").await.unwrap();
+        receive(&peer).await;
+        peers.push((addr.peer, peer));
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(hub.proven_peer_keys().len(), peers.len());
+    let seconds: u64 = std::env::var("AIRC_BENCH_IDLE_SECONDS").map_or(12, |s| s.parse().unwrap());
+    println!("phase=idle peers={count}");
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+    assert_eq!(hub.connected().len(), peers.len());
+
+    // Model periodic traffic separately from QUIC keep-alives. Both ends
+    // send one small frame per round, with no node or journal work.
+    println!("phase=periodic");
+    let start = tokio::time::Instant::now();
+    let hub_id = hub.peer_id();
+    for second in (0..seconds).step_by(6) {
+        tokio::time::sleep_until(start + Duration::from_secs(second)).await;
+        for (id, peer) in &peers {
+            hub.send(id, &[1; 512]).await.unwrap();
+            receive(peer).await;
+            peer.send(&hub_id, &[2; 512]).await.unwrap();
+            receive(&hub).await;
+        }
+    }
+    tokio::time::sleep_until(start + Duration::from_secs(seconds)).await;
+
+    // A counter reader can acknowledge each boundary on stdin. Keep
+    // sampler startup and the wait for acknowledgement out of latency.
+    let wait = std::env::var_os("AIRC_BENCH_WAIT").is_some();
+    let boundary = |phase: &str| {
+        println!("phase={phase}");
+        if wait {
+            assert!(std::io::stdin().read_line(&mut String::new()).unwrap() > 0);
+        }
+    };
+    boundary("state");
+    let start = Instant::now();
+    let rounds = 5000;
+    for _ in 0..rounds {
+        for (id, _) in &peers {
+            let (connection, contact) = hub.peer_state(id);
+            assert!(connection.unwrap().peer_auth.is_some());
+            assert!(contact.connected_ms.is_some());
+        }
+    }
+    println!(
+        "state_calls={} elapsed_us={}",
+        rounds * count,
+        start.elapsed().as_micros()
+    );
+
+    let payload = [42; 512];
+    let mut latency = Vec::with_capacity(8192);
+    boundary("delivery");
+    let start = Instant::now();
+    tokio::time::timeout(WAIT, async {
+        for (id, peer) in peers.iter().cycle().take(8192) {
+            let sent = Instant::now();
+            hub.send(id, &payload).await.unwrap();
+            let (frame, key) = peer.recv_with_peer_key().await.unwrap();
+            assert_eq!(frame.bytes.as_ref(), payload);
+            assert!(key.is_some());
+            peer.charge(&frame.from, Duration::from_micros(10));
+            latency.push(sent.elapsed());
+        }
+    })
+    .await
+    .expect("all datagrams arrive");
+    let elapsed = start.elapsed();
+    boundary("done");
+    latency.sort_unstable();
+    println!(
+        "datagrams={} elapsed_us={} p50_ns={} p99_ns={}",
+        latency.len(),
+        elapsed.as_micros(),
+        latency[latency.len() / 2].as_nanos(),
+        latency[latency.len() * 99 / 100].as_nanos(),
+    );
+    hub.close().await;
+    for (_, peer) in peers {
+        peer.close().await;
+    }
+}
+
+/// Model one cached hybrid binding reused for four sync pages, then measure
+/// delivery separately so that QUIC scheduling cannot hide encoding costs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "release benchmark of sync encoding and delivery"]
+async fn benchmark_sync_buffers() {
+    use airc_crypto::Registry;
+    use airc_net::{Datagram, DatagramPermit};
+    use airc_proto::{Signed, TransportBinding, TransportKind, Wire};
+
+    let hub = bind(Mode::Unpinned, 101).await;
+    let peer = bind(Mode::Unpinned, 102).await;
+    let to = local(&peer);
+    hub.add_peer(&to).unwrap();
+    hub.send(&to.peer, b"ready").await.unwrap();
+    receive(&peer).await;
+    let (secret, identity) = Hybrid
+        .sig_keygen(&mut SeededEntropy::new(b"sync buffers"))
+        .unwrap();
+    let binding = TransportBinding {
+        identity,
+        transport: TransportKind::Iroh,
+        node_id: vec![1; 32],
+        not_after_ms: 1_800_000_000_000,
+    };
+    let cached = Signed::seal(&binding, &secret, &Registry::default()).unwrap();
+    let encode = || {
+        let bindings = [cached.clone()];
+        std::array::from_fn::<_, 4, _>(|index| {
+            Wire::Sync {
+                bindings: bindings.to_vec(),
+                summaries: Vec::new(),
+                reply: index != 0,
+            }
+            .to_bytes()
+            .unwrap()
+        })
+    };
+    let [payload, ..] = encode();
+    let boundary = |phase: &str| {
+        println!("phase={phase}");
+        if std::env::var_os("AIRC_BENCH_WAIT").is_some() {
+            assert!(std::io::stdin().read_line(&mut String::new()).unwrap() > 0);
+        }
+    };
+    let permit = DatagramPermit::default();
+    boundary("encode");
+    for _ in 0..50_000 {
+        std::hint::black_box(encode());
+    }
+    for (phase, bytes) in [("small", vec![42; 512]), ("hybrid", payload)] {
+        let frame = Datagram {
+            from: hub.peer_id(),
+            to: to.peer.clone(),
+            bytes: bytes.into(),
+        };
+        println!("bytes={}", frame.bytes.len());
+        boundary(phase);
+        for _ in 0..4096 {
+            hub.send_datagram(&frame, None, &permit).await.unwrap();
+            let received = peer.recv().await.unwrap();
+            assert_eq!(received.bytes, frame.bytes);
+        }
+    }
+    boundary("done");
+    hub.close().await;
+    peer.close().await;
 }

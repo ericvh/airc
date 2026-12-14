@@ -185,7 +185,7 @@ changes to their channel, author, log position or recipient. One signed
 256-recipient fresh epoch update fits the envelope limit. Simulated direct
 peers exchange messages, and offline group members recover messages and
 epochs through a keyless mailbox.
-[Interoperability fixtures](../../crates/crypto/tests/fixtures/hybrid/README.md) · [Protocol tests](../../crates/proto/tests/hybrid.rs) · [Replica tests](../../crates/node/tests/sim.rs) · [Mailbox tests](../../crates/node/tests/sim/mailbox.rs)
+[Interoperability fixtures](../../crates/crypto/tests/fixtures/hybrid/README.md) · [Protocol tests](../../crates/proto/tests/features/keys/sealing.feature) · [Replica tests](../../crates/node/tests/sim.rs) · [Mailbox tests](../../crates/node/tests/sim/mailbox.rs)
 
 The signer emits only low-S ECDSA, and a high-S re-encoding of each of 32
 signatures verifies. Decapsulation refuses a low-order X25519 share. A signed

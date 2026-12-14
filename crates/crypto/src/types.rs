@@ -42,19 +42,57 @@ pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, bytes: &[u8]) -> fmt::Result
     Ok(())
 }
 
+/// Whether two holders of bytes share one allocation.
+trait SharedBytes {
+    fn same(&self, other: &Self) -> bool;
+}
+
+impl SharedBytes for Arc<[u8]> {
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(self, other)
+    }
+}
+
+impl SharedBytes for Vec<u8> {
+    fn same(&self, _: &Self) -> bool {
+        false
+    }
+}
+
 macro_rules! public_bytes {
     ($(#[$meta:meta])* $name:ident) => {
         public_bytes!($(#[$meta])* $name, Vec<u8>, "crate::bytes");
     };
     ($(#[$meta:meta])* $name:ident, $held:ty, $with:literal) => {
         $(#[$meta])*
-        #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub struct $name {
             /// Suite this value belongs to.
             pub suite: SuiteId,
             /// Suite-defined encoding.
             #[serde(with = $with)]
             pub bytes: $held,
+        }
+
+        /// By suite, then by bytes. Two keys that share their bytes are
+        /// equal without comparing them: an index keyed by a 2 KB key
+        /// would otherwise compare all of it on every hit.
+        impl Ord for $name {
+            fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+                self.suite.cmp(&other.suite).then_with(|| {
+                    if SharedBytes::same(&self.bytes, &other.bytes) {
+                        std::cmp::Ordering::Equal
+                    } else {
+                        self.bytes[..].cmp(&other.bytes[..])
+                    }
+                })
+            }
+        }
+
+        impl PartialOrd for $name {
+            fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+                Some(self.cmp(other))
+            }
         }
 
         impl $name {
@@ -234,21 +272,3 @@ secret_bytes!(
     /// AEAD key or KEM shared secret.
     SymmetricKey
 );
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn display_writes_each_byte_as_two_lowercase_digits() {
-        for len in [0, 1, 32, 63, 64, 65, 2049] {
-            let bytes: Vec<u8> = (0..len).map(|i| (i * 37 % 256) as u8).collect();
-            let mut expected = String::new();
-            for byte in &bytes {
-                fmt::Write::write_fmt(&mut expected, format_args!("{byte:02x}")).unwrap();
-            }
-            let key = PublicKey::new(SuiteId(3), bytes);
-            assert_eq!(key.to_string(), format!("0003:{expected}"));
-        }
-    }
-}

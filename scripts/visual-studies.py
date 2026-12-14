@@ -49,6 +49,7 @@ MONOGRAM = Study(
     (*BOTH, "-mint"), (("Bubble", ""), ("Ai", "-ai"), ("Letterforms", "-stem")),
 )
 FOLDED = Study("Folded Ai", "airc-folded", "icons::brand_study::monogram::folded_ai", (*BOTH, "-mint"))
+PREVIEWS = Study("Reference previews", "airc-previews", "forge::preview::study::reference_previews")
 STUDIES = [
     OUTLINED,
     Study("Icon styles", "duotone-styles", "icons::duotone::duotone_styles", BOTH),
@@ -69,6 +70,7 @@ STUDIES = [
     BRAND,
     MONOGRAM,
     FOLDED,
+    PREVIEWS,
 ]
 
 
@@ -124,6 +126,8 @@ def main():
                         help="only the monogram refinements")
     single.add_argument("--folded", dest="only", action="store_const", const=FOLDED,
                         help="only the folded Ai study")
+    single.add_argument("--previews", dest="only", action="store_const", const=PREVIEWS,
+                        help="only the desktop reference previews")
     args = parser.parse_args()
     selection = [args.only] if args.only else STUDIES
     output = args.output.resolve()
@@ -141,6 +145,7 @@ def main():
     filename = {
         OUTLINED: "outlined.html", REFINEMENT: "refinement.html",
         BRAND: "brand.html", MONOGRAM: "monogram.html", FOLDED: "folded.html",
+        PREVIEWS: "previews.html",
     }
     path = output / filename.get(args.only, "index.html")
     path.write_text(html, encoding="utf-8")

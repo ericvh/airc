@@ -661,7 +661,10 @@ mod tests {
     fn the_version_check_is_repeated_after_the_daemon_goes_away() {
         let server = Server::new(Paths::at("/nonexistent")).handler;
         server.checked.store(true, Ordering::SeqCst);
-        server.forget(&client::Error::Api(api::Error::new("not_found", "x")));
+        server.forget(&client::Error::Api(api::Error::new(
+            airc_api::api::code::NOT_FOUND,
+            "x",
+        )));
         assert!(server.checked.load(Ordering::SeqCst), "a refusal keeps it");
         server.forget(&client::Error::NotRunning("/nonexistent".into()));
         assert!(!server.checked.load(Ordering::SeqCst));

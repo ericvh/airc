@@ -48,56 +48,28 @@ const fn desktop(
     }
 }
 
-/// The commands, in the order the composer lists them.
+/// The commands in alphabetical order, as listed in the composer.
 pub(crate) const COMMANDS: &[Slash] = &[
     desktop(
-        "join",
-        Some("token"),
-        "Join a channel by invitation or token",
-        Command::Join,
-        Icon::Join,
-    ),
-    desktop(
-        "new",
-        Some("name"),
-        "Create a channel",
-        Command::NewChannel,
-        Icon::Channel,
-    ),
-    desktop(
-        "dm",
-        Some("contact"),
-        "Start a direct conversation",
-        Command::NewDirect,
-        Icon::Direct,
-    ),
-    desktop(
-        "invite",
+        "attach",
         None,
-        "Invite participants to this channel",
-        Command::Invite,
-        Icon::PersonAdd,
+        "Attach a file",
+        Command::Attach,
+        Icon::Picture,
     ),
+    Slash {
+        name: "countdown",
+        argument: Some("time text"),
+        summary: "Count down to a time; alone, list countdowns",
+        run: Run::Countdown,
+        icon: Icon::Hourglass,
+    },
     desktop(
-        "leave",
+        "daemon",
         None,
-        "Leave this channel",
-        Command::Leave,
-        Icon::Leave,
-    ),
-    desktop(
-        "follow",
-        None,
-        "Choose the sub-channels to follow",
-        Command::Follow,
-        Icon::Feed,
-    ),
-    desktop(
-        "search",
-        Some("words"),
-        "Search readable messages",
-        Command::Search,
-        Icon::Search,
+        "Show the daemon",
+        Command::Daemon,
+        Icon::Terminal,
     ),
     desktop(
         "details",
@@ -107,40 +79,48 @@ pub(crate) const COMMANDS: &[Slash] = &[
         Icon::Details,
     ),
     desktop(
-        "read",
-        None,
-        "Mark this conversation as read",
-        Command::MarkRead,
-        Icon::Check,
+        "dm",
+        Some("contact"),
+        "Start a direct conversation",
+        Command::NewDirect,
+        Icon::Direct,
     ),
     desktop(
-        "attach",
+        "follow",
         None,
-        "Attach a file",
-        Command::Attach,
-        Icon::Picture,
+        "Choose the sub-channels to follow",
+        Command::Follow,
+        Icon::Feed,
+    ),
+    desktop("help", None, "Open the guide", Command::Help, Icon::Help),
+    desktop(
+        "invite",
+        None,
+        "Invite participants to this channel",
+        Command::Invite,
+        Icon::PersonAdd,
     ),
     desktop(
-        "token",
-        None,
-        "Copy the channel token",
-        Command::CopyChannel,
-        Icon::Copy,
+        "join",
+        Some("token"),
+        "Join a channel by invitation or token",
+        Command::Join,
+        Icon::Join,
     ),
-    Slash {
-        name: "status",
-        argument: Some("text"),
-        summary: "Set your status text",
-        run: Run::Status,
-        icon: Icon::Smile,
-    },
-    Slash {
-        name: "countdown",
-        argument: Some("time text"),
-        summary: "Count down to a time; alone, list countdowns",
-        run: Run::Countdown,
-        icon: Icon::Hourglass,
-    },
+    desktop(
+        "leave",
+        None,
+        "Leave this channel",
+        Command::Leave,
+        Icon::Leave,
+    ),
+    desktop(
+        "new",
+        Some("name"),
+        "Create a channel",
+        Command::NewChannel,
+        Icon::Channel,
+    ),
     desktop(
         "profile",
         None,
@@ -149,20 +129,40 @@ pub(crate) const COMMANDS: &[Slash] = &[
         Icon::Person,
     ),
     desktop(
+        "read",
+        None,
+        "Mark this conversation as read",
+        Command::MarkRead,
+        Icon::Check,
+    ),
+    desktop(
+        "search",
+        Some("words"),
+        "Search readable messages",
+        Command::Search,
+        Icon::Search,
+    ),
+    desktop(
         "settings",
         None,
         "Open the settings",
         Command::Settings,
         Icon::Gear,
     ),
+    Slash {
+        name: "status",
+        argument: Some("text"),
+        summary: "Set your status text",
+        run: Run::Status,
+        icon: Icon::Smile,
+    },
     desktop(
-        "daemon",
+        "token",
         None,
-        "Show the daemon",
-        Command::Daemon,
-        Icon::Terminal,
+        "Copy the channel token",
+        Command::CopyChannel,
+        Icon::Copy,
     ),
-    desktop("help", None, "Open the guide", Command::Help, Icon::Help),
 ];
 
 /// How a draft is to be sent.
@@ -241,11 +241,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_are_unique_lower_case_letters() {
-        for (index, slash) in COMMANDS.iter().enumerate() {
+    fn names_are_lowercase_and_strictly_alphabetical() {
+        assert!(COMMANDS.is_sorted_by(|a, b| a.name < b.name));
+        for slash in COMMANDS {
             assert!(!slash.name.is_empty());
             assert!(slash.name.chars().all(|c| c.is_ascii_lowercase()));
-            assert!(COMMANDS[..index].iter().all(|e| e.name != slash.name));
         }
     }
 
@@ -292,7 +292,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(names("/").len(), COMMANDS.len());
-        assert_eq!(names("/S"), ["search", "status", "settings"]);
+        assert_eq!(names("/S"), ["search", "settings", "status"]);
         assert_eq!(names("/join"), ["join"]);
         assert!(names("/join ").is_empty());
         assert!(names("/zz").is_empty());

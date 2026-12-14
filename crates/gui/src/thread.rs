@@ -43,6 +43,19 @@ pub(crate) enum Action {
     Composer(composer::Action),
 }
 
+/// What the reader may do in an open thread.
+#[derive(Clone, Copy)]
+pub(crate) struct Access<'a> {
+    /// Whether the reader may write in the thread's conversation.
+    pub can_write: bool,
+    /// Whether a write is in progress.
+    pub pending: bool,
+    /// A settings window currently blocks the message buttons.
+    pub toolbar_blocked: bool,
+    /// The ignore rules when the app is ready to change them.
+    pub ignores: Option<&'a airc_api::api::Ignores>,
+}
+
 impl Thread {
     pub fn new(stream: Stream, message: String, focus: bool, activity: Option<String>) -> Self {
         Self {
@@ -64,7 +77,11 @@ impl Thread {
         }
     }
 
-    pub fn accept(&mut self, page: ThreadPage) {
+    pub fn accept(&mut self, ctx: &egui::Context, page: ThreadPage) {
+        // The previous timeline includes the root even before the first reply.
+        if !page.newer && self.timeline.advances(page.replies.last()) {
+            crate::forge::preview::github::activity(ctx, &self.key.stream);
+        }
         let initial = self.root.is_none();
         self.root = Some(page.root.id.clone());
         self.newer = page.newer;
@@ -104,18 +121,37 @@ impl Thread {
         Some((self.root.as_deref()?, self.watched?))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// A missing position can be an unread reply in a different thread.
+    /// Only advance over consecutive replies on the displayed latest page.
+    pub fn read_through(&self, mut position: u64) -> u64 {
+        if self.timeline.watched
+            && let Some(page) = &self.timeline.page
+        {
+            for reply in page.items.iter().skip(1) {
+                if reply.position > position.saturating_add(1) {
+                    break;
+                }
+                position = position.max(reply.position);
+            }
+        }
+        position
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
         names: &HashMap<String, String>,
         people: &crate::mention::People,
         draft: Option<&mut Draft>,
-        can_write: bool,
-        pending: bool,
-        ignores: Option<&airc_api::api::Ignores>,
+        access: Access<'_>,
         cache: &mut previews::Cache,
     ) -> Option<Action> {
+        let Access {
+            can_write,
+            pending,
+            toolbar_blocked,
+            ignores,
+        } = access;
         let watched = self.watch_target().map(|(_, watched)| watched);
         let heading = ui
             .horizontal(|ui| {
@@ -175,14 +211,18 @@ impl Thread {
                     if focus {
                         self.focus = false;
                     }
+                    let writing = composer::Writing {
+                        can_write,
+                        pending,
+                        channel_tasks: false,
+                        hint: "Reply in thread",
+                        reason: "This thread is read only.",
+                    };
                     action = composer::show(
                         ui,
                         draft,
                         people,
-                        can_write && !pending,
-                        can_write,
-                        "Reply in thread",
-                        "This thread is read only.",
+                        writing,
                         focus,
                         Id::unique("send-thread-reply"),
                     );
@@ -224,12 +264,15 @@ impl Thread {
                 return page_action;
             }
             ui.add_space(4.0);
-            self.timeline
+            let action = self
+                .timeline
                 .show(
                     ui,
                     names,
                     message::Permissions {
+                        toolbar_blocked,
                         write: can_write && !pending,
+                        request_task: can_write && !pending && watched.is_some(),
                         watch: watched.is_some(),
                         unread: true,
                         revising: self.revise,
@@ -244,7 +287,13 @@ impl Thread {
                         channel: &self.key.stream.channel,
                     }),
                 )
-                .map(Action::Message)
+                .map(Action::Message);
+            self.timeline.watched = self.error.is_none()
+                && !self.newer
+                && self.key.before.is_none()
+                && self.key.after.is_none()
+                && self.timeline.at_end;
+            action
         } else if self.error.is_none() {
             ui.spinner();
             None

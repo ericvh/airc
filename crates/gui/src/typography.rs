@@ -73,7 +73,12 @@ mod scale {
 }
 
 const LATO: &[u8] = include_bytes!("../assets/fonts/Lato-Regular.ttf");
+const LATO_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Lato-SemiBold.ttf");
 const LATO_BOLD: &[u8] = include_bytes!("../assets/fonts/Lato-Bold.ttf");
+
+fn semibold_family() -> FontFamily {
+    FontFamily::Name("message-semibold".into())
+}
 
 /// The family of bold proportional text.
 pub(crate) fn bold_family() -> FontFamily {
@@ -128,9 +133,14 @@ impl Typography {
     pub(crate) fn fonts(&self) -> FontDefinitions {
         let mut fonts = FontDefinitions::default();
         let mut bold = fonts.families[&FontFamily::Proportional].clone();
+        let mut semibold = bold.clone();
         match self.font {
             Face::Lato => {
-                for (name, bytes) in [("lato", LATO), ("lato-bold", LATO_BOLD)] {
+                for (name, bytes) in [
+                    ("lato", LATO),
+                    ("lato-semibold", LATO_SEMIBOLD),
+                    ("lato-bold", LATO_BOLD),
+                ] {
                     fonts
                         .font_data
                         .insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
@@ -141,10 +151,12 @@ impl Typography {
                     .or_default()
                     .insert(0, "lato".to_owned());
                 bold.insert(0, "lato-bold".to_owned());
+                semibold.insert(0, "lato-semibold".to_owned());
             }
             Face::Ubuntu => {}
         }
         fonts.families.insert(bold_family(), bold);
+        fonts.families.insert(semibold_family(), semibold);
         // egui centres each face in the line by its own ascent and descent,
         // which leaves the monospaced face above the baseline of the text
         // around it. The shift is the difference between the two centres,
@@ -169,9 +181,38 @@ impl Typography {
         self.set(FontId::proportional(self.size), color)
     }
 
-    /// Bold message text.
+    /// Use the same pill for signed mentions and linked participant names.
+    pub(crate) fn mention(&self, style: TextFormat) -> TextFormat {
+        TextFormat {
+            color: crate::theme::on_selected(),
+            background: crate::theme::selected_fill(),
+            background_margin: self.mention_margin(style.font_id.size),
+            background_corner_radius: egui::CornerRadius::same(style.font_id.size as u8),
+            expand_bg: 0.0,
+            ..style
+        }
+    }
+
+    /// Centre the pill on the ink of an @name. Its centre sits below
+    /// egui's font box centre by a fraction of the face's size.
+    fn mention_margin(&self, size: f32) -> egui::Margin {
+        let shift = match self.font {
+            Face::Lato => 0.12,
+            Face::Ubuntu => 0.10,
+        };
+        let down = (size * shift).round() as i8;
+        let side = (size / 3.0).round() as i8;
+        egui::Margin {
+            left: side,
+            right: side,
+            top: 1 - down,
+            bottom: 1 + down,
+        }
+    }
+
+    /// Strong emphasis within a paragraph.
     pub(crate) fn strong(&self, color: Color32) -> TextFormat {
-        self.set(FontId::new(self.size, bold_family()), color)
+        self.set(FontId::new(self.size, semibold_family()), color)
     }
 
     /// A heading of message text. Levels past the third are set as the
@@ -289,6 +330,43 @@ mod tests {
     }
 
     #[test]
+    fn mention_pills_centre_the_ink_without_moving_the_baseline() {
+        for font in [Face::Lato, Face::Ubuntu] {
+            for size in [10.0, 13.0, 15.0, 16.0, 18.0, 22.0, 28.0] {
+                let typography = Typography {
+                    font,
+                    size,
+                    ..Typography::default()
+                };
+                with_ui(typography, |ui| {
+                    let (job, _) = crate::markdown::layout_addressed(
+                        "@Hugo here",
+                        400.0,
+                        &typography,
+                        &["@Hugo".into()],
+                    );
+                    let margin = job.sections[0].format.background_margin;
+                    let galley = ui.painter().layout_job(job);
+                    let glyphs = &galley.rows[0].glyphs;
+                    let mut ink = egui::Rect::NOTHING;
+                    for glyph in &glyphs[..5] {
+                        assert_eq!(glyph.pos.y, glyphs[6].pos.y);
+                        ink = ink.union(egui::Rect::from_min_size(
+                            glyph.pos + glyph.uv_rect.offset,
+                            glyph.uv_rect.size,
+                        ));
+                    }
+                    let pill = glyphs[0].font_rect() + margin;
+                    let offset = ink.center().y - pill.center().y;
+                    // The vertical margins are integral points. Allow for
+                    // rounding them and rasterising the glyphs at 2×.
+                    assert!(offset.abs() <= 0.65, "{font:?} at {size}: {offset} pt");
+                });
+            }
+        }
+    }
+
+    #[test]
     fn code_stands_on_the_baseline_of_the_text_around_it() {
         for font in [Face::Lato, Face::Ubuntu] {
             for size in [13.0, 15.0, 16.0, 18.0, 22.0] {
@@ -319,19 +397,32 @@ mod tests {
     #[test]
     fn lines_and_paragraphs_follow_the_spacing() {
         let typography = Typography::default();
-        let height = |text: &'static str| {
-            with_ui(typography, move |ui| {
-                let job = crate::markdown::layout(text, 600.0, &typography);
+        with_ui(typography, |ui| {
+            let height = |text: &str, width| {
+                let job = crate::markdown::layout(text, width, &typography);
                 ui.painter().layout_job(job).size().y
-            })
-        };
-        let one = height("one");
-        let leading = typography.leading();
-        assert!((one - leading).abs() <= 1.0, "{one}");
-        assert!((height("one\ntwo") - 2.0 * leading).abs() <= 1.0);
-        let gap = height("one\n\ntwo") - 2.0 * leading;
-        let expected = (leading * typography.paragraph_gap).round();
-        assert!((gap - expected).abs() <= 1.0, "{gap} for {expected}");
+            };
+            let leading = typography.leading();
+            assert!((height("one", 600.0) - leading).abs() <= 1.0);
+            assert!((height("one two", 40.0) - 2.0 * leading).abs() <= 1.0);
+            for text in [
+                "one  \ntwo",
+                "- one\n  two",
+                "> one\n> two",
+                "[one\ntwo](https://example.com)",
+            ] {
+                assert!(
+                    (height(text, 600.0) - 2.0 * leading).abs() <= 1.0,
+                    "{text:?}"
+                );
+            }
+            let heading = typography.heading(1, Color32::WHITE).line_height.unwrap();
+            assert!((height("one\ntwo\n===", 600.0) - 2.0 * heading).abs() <= 1.0);
+            for text in ["one\ntwo", "one\n\ntwo"] {
+                let gap = height(text, 600.0) - 2.0 * leading;
+                assert!((gap - leading * 0.5).abs() <= 1.0, "{text:?} gap was {gap}");
+            }
+        });
     }
 
     #[test]

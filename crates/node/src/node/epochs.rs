@@ -176,6 +176,10 @@ impl Node {
         } else {
             None
         };
+        // A group channel's key updates name their recipients, whose keys
+        // its membership holds (envelope version 22); a direct channel's
+        // carry them, as they tell each party the other's key.
+        let named = !slot.channel.is_direct();
         recipients.sort_by(|a, b| a.identity.cmp(&b.identity));
         let mut wraps = Vec::with_capacity(recipients.len());
         for Recipient {
@@ -190,13 +194,14 @@ impl Node {
             };
             wraps.push(Wrap::seal(
                 slot,
-                &identity,
+                airc_proto::Recipient::of(&identity, named),
                 &kem_key,
                 &bundle,
                 &self.registry,
                 &mut *self.entropy,
             )?);
         }
+        wraps.sort_by(|a, b| a.recipient.cmp(&b.recipient));
         Ok(KeyUpdate { fresh, wraps })
     }
 
@@ -207,12 +212,13 @@ impl Node {
     /// The first admin by key order acts at once. Any other admin acts once
     /// the channel has been without a usable epoch for [`REKEY_DELAY_MS`], so
     /// that an absent first admin does not block the channel.
-    pub(super) fn maintain(&mut self, now_ms: u64) {
+    pub(super) fn maintain(&mut self, now_ms: u64) -> bool {
         self.settle_signing_hold();
+        let mut active = false;
         let channels: Vec<ChannelId> = self.lifecycle_open_channels().cloned().collect();
         for channel in &channels {
             self.request_failed(channel, now_ms);
-            self.answer_requests(channel, now_ms);
+            active |= self.answer_requests(channel, now_ms);
         }
         self.key_recovery
             .answered_at
@@ -231,6 +237,7 @@ impl Node {
             let Some((me, first)) = local_responder(&members, &self.locals) else {
                 continue;
             };
+            active = true;
             let since = *self
                 .key_recovery
                 .keyless_since
@@ -242,6 +249,7 @@ impl Node {
             // A failure leaves the channel keyless until the next call.
             let _ = self.rekey(&me, &channel, now_ms);
         }
+        active
     }
 
     /// Writes a key request for each wrap that did not open for a local
@@ -282,19 +290,20 @@ impl Node {
     /// the request has been open for [`REKEY_DELAY_MS`]. One member is
     /// answered at most once per [`KEY_REQUEST_INTERVAL_MS`]; requests in
     /// between are dropped.
-    fn answer_requests(&mut self, channel: &ChannelId, now_ms: u64) {
+    fn answer_requests(&mut self, channel: &ChannelId, now_ms: u64) -> bool {
         let replica = self.channels.get_mut(channel).expect("listed");
         let open = replica.open_requests();
         self.key_recovery
             .requested_since
             .retain(|(c, id), _| c != channel || open.iter().any(|(held, _)| held == id));
         if open.is_empty() {
-            return;
+            return false;
         }
         let members = replica.members();
         let Some((me, first)) = local_responder(&members, &self.locals) else {
-            return;
+            return false;
         };
+        let mut pending = false;
         for (id, requester) in open {
             let since = *self
                 .key_recovery
@@ -306,6 +315,7 @@ impl Node {
                 continue;
             };
             if !first && now_ms.saturating_sub(since) < REKEY_DELAY_MS {
+                pending = true;
                 continue;
             }
             self.close(channel, &id);
@@ -325,6 +335,7 @@ impl Node {
             // A failure leaves the request to other responders.
             let _ = self.deliver(&me, channel, &requester, &kem_key, keys, now_ms);
         }
+        pending
     }
 
     fn close(&mut self, channel: &ChannelId, request: &MsgId) {

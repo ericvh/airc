@@ -1,7 +1,7 @@
 //! Commands for the acting identity's private chat filters.
 
 use airc_api::{
-    api::{IgnoreScope, Ignores, Request},
+    api::{IgnoreScope, Ignores, Request, op},
     text,
 };
 
@@ -11,14 +11,14 @@ use crate::output::{Failure, Output, typed, usage};
 
 pub(super) fn execute(command: IgnoreCommand, session: &Session) -> Result<Output, Failure> {
     let request = match command {
-        IgnoreCommand::Add(args) => Request::IgnoreSet {
+        IgnoreCommand::Add(args) => Request::IgnoreSet(op::IgnoreSet {
             scope: scope(args)?,
             active: true,
-        },
-        IgnoreCommand::Remove(args) => Request::IgnoreSet {
+        }),
+        IgnoreCommand::Remove(args) => Request::IgnoreSet(op::IgnoreSet {
             scope: scope(args)?,
             active: false,
-        },
+        }),
         IgnoreCommand::List => Request::IgnoreList,
     };
     let value = session.call(request)?;

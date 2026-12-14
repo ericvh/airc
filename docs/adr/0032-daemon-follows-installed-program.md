@@ -189,6 +189,17 @@ Implemented and tested:
   property list byte for byte. Unit tests cover the desktop command
   selection and refusal of an incompatible journal or mismatched build.
 
+- On 2026-12-12, Homebrew installed the tap's 0.2.5 formula and
+  upgraded it to 0.3.0 in a temporary prefix. A disposable
+  `service run --no-relay --loopback` used the prefix's `bin/airc`
+  symlink and an identity created with `init --credential-store`.
+  Launchd restarted it with a new PID and the new version. Its identity
+  and endpoint matched, and the same group contained messages written
+  before and after replacement. A separate temporary cask upgrade
+  changed the bundle version from 0.2.5 to 0.3.0. Both bundles passed
+  `codesign --verify --deep --strict`. Gatekeeper rejected the upgraded
+  app at assessment, so the desktop restart was not verified.
+
 Not run:
 
 - The manual checks on macOS: `brew upgrade airc` with a service started

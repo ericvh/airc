@@ -5,7 +5,7 @@ fn mailbox(name: &str) -> (PeerId, Node) {
     mailbox_with_registry(name, Registry::default())
 }
 
-fn mailbox_with_registry(name: &str, registry: Registry) -> (PeerId, Node) {
+pub(super) fn mailbox_with_registry(name: &str, registry: Registry) -> (PeerId, Node) {
     let peer = PeerId(name.as_bytes().to_vec());
     let node = Node::new_mailbox(
         registry,
@@ -28,7 +28,7 @@ fn channel_authorization_identifies_a_mailbox_before_a_compatible_sync() {
     let frame = airc_net::Datagram {
         from: m.clone(),
         to: a.clone(),
-        bytes: vec![airc_proto::WIRE_VERSION + 1, 0],
+        bytes: vec![airc_proto::WIRE_VERSION + 1, 0].into(),
     };
     world.node(&a).handle(&frame, NOW);
     assert_eq!(world.node(&a).version_observations().count(), 0);
@@ -141,8 +141,10 @@ fn mailbox_exchange(mut world: World) {
         },
     );
     assert!(world.node(&m).take_outbox().iter().all(|packet| {
-        matches!(Wire::from_bytes(&packet.bytes).unwrap(),
-            Wire::Sync { summaries, .. } if summaries.is_empty())
+        Wire::from_bytes(&packet.bytes)
+            .unwrap()
+            .sync_parts()
+            .is_some_and(|sync| sync.channels.is_empty())
     }));
 
     let offline_alice = world.nodes.remove(&a).unwrap();
@@ -258,7 +260,7 @@ fn history_cutoff_omits_old_epochs_but_can_fetch_a_single_older_entry() {
     let requests = world.node(&b).take_outbox();
     let mut batches = Vec::new();
     for packet in requests {
-        if let Wire::Sync {
+        if let Wire::NamedSync {
             bindings,
             mut summaries,
             ..
@@ -271,7 +273,7 @@ fn history_cutoff_omits_old_epochs_but_can_fetch_a_single_older_entry() {
             world.inject(
                 &b,
                 &a,
-                &Wire::Sync {
+                &Wire::NamedSync {
                     bindings,
                     summaries,
                     reply: true,

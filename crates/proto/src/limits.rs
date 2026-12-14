@@ -24,10 +24,18 @@ pub const MAX_BLOB_BYTES: usize = 4 * 1024 * 1024;
 pub const BLOB_CHUNK_BYTES: usize = 32 * 1024;
 /// Maximum causal parents of one envelope.
 pub const MAX_PARENTS: usize = 16;
+
+/// Most entries one signature covers as a run (ADR 0090).
+pub const MAX_RUN_ENTRIES: usize = 64;
 /// Maximum ACL references of one envelope.
 pub const MAX_AUTH: usize = 8;
-/// Maximum envelopes in one sync message.
+/// Maximum envelopes in one sync message, and since sync 11 maximum
+/// signatures one batch holds to verify, a run's signature counted once:
+/// it bounds the work of one datagram (ADR 0038, ADR 0090).
 pub const MAX_BATCH: usize = 8;
+/// Maximum envelopes in one sync 11 batch: a run's entries travel
+/// together (ADR 0090).
+pub const MAX_BATCH_ENTRIES: usize = MAX_RUN_ENTRIES;
 /// Maximum recipients of one key update.
 pub const MAX_WRAPS: usize = 256;
 /// Maximum observers of a channel.
@@ -40,6 +48,10 @@ pub const MAX_SCOPE_CHANNELS: usize = 64;
 pub const MAX_LIFECYCLE_STATEMENT_BYTES: usize = 1024;
 /// Maximum signed payload size of one lifecycle approval.
 pub const MAX_LIFECYCLE_APPROVAL_BYTES: usize = 8 * 1024;
+/// Signed lifecycle application claim including signer and signature.
+pub const MAX_LIFECYCLE_CLAIM_BYTES: usize = 16 * 1024;
+/// Deletion claims use the same bound as archive claims.
+pub const MAX_DELETION_CLAIM_BYTES: usize = MAX_LIFECYCLE_CLAIM_BYTES;
 /// Largest detached lifecycle approval file including its signature.
 pub const MAX_LIFECYCLE_APPROVAL_FILE_BYTES: usize = 2 * MAX_LIFECYCLE_APPROVAL_BYTES;
 /// Maximum encoded size of a detached lifecycle transfer with both signatures.
@@ -201,3 +213,9 @@ pub const MAX_SUBCHANNEL_PATTERNS: usize = 64;
 pub const EDIT_WINDOW_MS: u64 = 300_000;
 /// Text of a retraction or moderation notice reason, in bytes of UTF-8.
 pub const MAX_REASON_BYTES: usize = 512;
+
+/// Upper bound on each detached introduction payload or committed contact.
+pub const MAX_INTRODUCTION_BYTES: usize = 16 * 1024;
+
+/// One encrypted control including a relay, nested signatures and encapsulation.
+pub const MAX_INTRODUCTION_FRAME_BYTES: usize = 4 * MAX_INTRODUCTION_BYTES;

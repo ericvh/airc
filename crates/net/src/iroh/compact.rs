@@ -22,7 +22,7 @@ use airc_proto::{decode_strict, encode};
 use n0_future::{StreamExt, stream};
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::DatagramPermit;
+use crate::{Bytes, DatagramPermit};
 
 use super::rate::RateBudget;
 use super::{Error, PeerAddr, PeerId, Shared, Transport, endpoint_id, peer_auth, relay_url, tls};
@@ -269,13 +269,13 @@ impl Session {
     async fn write(
         &self,
         send: &mut SendStream,
-        bytes: &[u8],
+        bytes: Bytes,
         key: KeyFingerprint,
         needs_pin: bool,
         expires_ms: Option<u64>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {
-        let mut write = pin!(send.write_all(bytes));
+        let mut write = pin!(send.write_chunk(bytes));
         // A pending write can resume only under the same policy that began it.
         poll_fn(|context| {
             let state = self.shared.compact.lock().expect("lock");
@@ -333,8 +333,18 @@ struct Reply {
     lifecycle: Option<LifecycleTransfer>,
 }
 
+// The node already owns the proof. Let QUIC retain slices of that same
+// allocation until acknowledged, without copying each page.
+struct Proof(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Proof {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 struct LifecycleTransfer {
-    bytes: Arc<Vec<u8>>,
+    bytes: Bytes,
     expires_ms: u64,
     permit: DatagramPermit,
 }
@@ -379,7 +389,7 @@ impl IncomingCompact {
         let _ = self.reply.send(Reply {
             message: ExchangeReply::Lifecycle(proof),
             lifecycle: Some(LifecycleTransfer {
-                bytes,
+                bytes: Bytes::from_owner(Proof(bytes)),
                 expires_ms,
                 permit,
             }),
@@ -461,7 +471,7 @@ impl Shared {
                 session
                     .write(
                         &mut send,
-                        &bytes,
+                        bytes.into(),
                         fingerprint,
                         self.require_peer_auth,
                         expires_ms,
@@ -478,7 +488,7 @@ impl Shared {
                         session
                             .write(
                                 &mut proof_stream,
-                                page,
+                                transfer.bytes.slice_ref(page),
                                 fingerprint,
                                 self.require_peer_auth,
                                 expires_ms,
@@ -836,7 +846,14 @@ impl Transport {
             return Err(Error::CompactExchange);
         }
         session
-            .write(&mut send, &bytes, expected, false, Some(expires_ms), None)
+            .write(
+                &mut send,
+                bytes.into(),
+                expected,
+                false,
+                Some(expires_ms),
+                None,
+            )
             .await?;
         send.finish().map_err(|_| Error::CompactExchange)?;
         let bytes = recv

@@ -6,8 +6,9 @@
 //! rows are opaque here: the daemon stores the canonical encoding of what its
 //! node accepted, its replica state, and one row per held entry. SQLite
 //! supplies atomic, durable appends and the recovery of an interrupted one.
-//! The checkpoint value is stored compressed with zstd; rows and records
-//! are stored as given. Deleted content is overwritten with zeros
+//! The checkpoint value is stored as given, or compressed with zstd where
+//! that saves at least an eighth of it, tagged with its encoding; rows and
+//! records are stored as given. Deleted content is overwritten with zeros
 //! (`secure_delete`), so a body a checkpoint replaces leaves the file once
 //! the checkpoint and the following compaction are written.
 
@@ -22,12 +23,18 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 34;
+pub const VERSION: u32 = 40;
 
 const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
     key BLOB PRIMARY KEY,
     value BLOB NOT NULL
 ) STRICT;";
+
+// SQLite specialises a bare LIMIT parameter and recompiles the cached
+// statement after bindings are cleared. The limit is already a u16.
+const PRIVATE_PAGE: &str = "SELECT key, CASE WHEN length(value) <= ?4 THEN value END
+    FROM private_state WHERE key > ?1 AND length(key) = ?2
+    ORDER BY key LIMIT CAST(?3 AS INTEGER)";
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -42,6 +49,17 @@ const WAL_LIMIT: u64 = 1 << 20;
 
 /// zstd level of the checkpoint value.
 const LEVEL: i32 = 3;
+
+/// The encoding of a checkpoint value stored as given.
+const RAW: i64 = 0;
+/// The encoding of a checkpoint value stored as a zstd frame: every value
+/// before version 39.
+const ZSTD: i64 = 1;
+
+/// The length from which a checkpoint value is offered to zstd. A value
+/// that zstd does not shrink by an eighth is stored as given, and the next
+/// value is offered once it is twice as long.
+pub const COMPRESS_FROM: usize = 4096;
 
 /// Storage failure.
 #[derive(Debug, thiserror::Error)]
@@ -109,7 +127,16 @@ pub struct Contents {
     pub records: Vec<Vec<u8>>,
 }
 
-/// A change a checkpoint makes to one row.
+/// A candidate from a bounded private-state scan.
+pub struct PrivateRow<const WIDTH: usize> {
+    /// Opaque key, also the exclusive cursor for the next page.
+    pub key: [u8; WIDTH],
+    /// Absent when the value exceeds the scan budget. The row still
+    /// exists and counts toward the page limit.
+    pub value: Option<Vec<u8>>,
+}
+
+/// A change a checkpoint or an append makes to one row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change<'a> {
     /// Stores the value under the key, replacing any earlier one.
@@ -122,11 +149,58 @@ pub enum Change<'a> {
 pub struct Log {
     path: PathBuf,
     connection: Connection,
+    /// The compressor of checkpoints and its output, kept between
+    /// checkpoints while compression saves enough: allocating and freeing
+    /// a buffer of the compressed state at each one leaves the freed memory
+    /// with the allocator (ADR 0089).
+    compressor: Option<zstd::bulk::Compressor<'static>>,
+    compressed: Vec<u8>,
+    /// The length from which the next checkpoint value is offered to zstd.
+    compress_from: usize,
 }
 
 /// The contents of a database of version `from`, rewritten for the next
 /// version by [`Log::open_upgrading`]'s caller, or why they cannot be.
 pub type Upgrade<'a> = &'a mut dyn FnMut(u32, Contents) -> Result<Contents, String>;
+
+/// The page cache of a [`RowReader`]'s connection, in KiB.
+pub const ROW_READER_CACHE_KIB: i32 = 256;
+
+/// Reads checkpoint rows by key, from [`Log::row_reader`].
+pub struct RowReader {
+    path: PathBuf,
+    /// The connection, and whether its cache is limited yet.
+    connection: std::sync::Mutex<(Connection, bool)>,
+}
+
+impl RowReader {
+    /// The value of the row `key` in the latest committed checkpoint, if
+    /// there is one.
+    pub fn row(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+        // A panic while the lock was held leaves the connection usable.
+        let mut guard = self
+            .connection
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (connection, limited) = &mut *guard;
+        // Reads by key touch a few pages each, which the system's file
+        // cache holds as well: SQLite's default cache of 2 MiB would hold
+        // the pages of every row read, as much as the entries themselves.
+        // Set at the first read: a statement attaches the connection to
+        // the write-ahead log, which a writer that closes first then
+        // leaves in place.
+        if !*limited {
+            connection
+                .pragma_update(None, "cache_size", -ROW_READER_CACHE_KIB)
+                .map_err(sqlite_at(&self.path))?;
+            *limited = true;
+        }
+        connection
+            .prepare_cached("SELECT value FROM rows WHERE key = ?1")
+            .and_then(|mut statement| statement.query_row([key], |row| row.get(0)).optional())
+            .map_err(sqlite_at(&self.path))
+    }
+}
 
 /// Suffix of the copy [`Log::open_upgrading`] keeps of a database of
 /// version `from` before it changes it: `.v` and the version.
@@ -333,6 +407,39 @@ fn step(
         // 34 checkpoints can retain tombstone routing without retired rows.
         // Version 33 remains readable and its next checkpoint writes version 16.
         33 => Ok(()),
+        // 35 admits sealed introduction state in private_state. An absent
+        // value means no exchanges. Version 34 checkpoint and tail bytes
+        // retain their meaning, as do the existing private rows.
+        34 => Ok(()),
+        // 36 adds refusal receipts and retains the issued second request
+        // digest on closure. Both are new sealed state variants. Existing
+        // encrypted rows, replica checkpoints and records need no rewrite.
+        35 => Ok(()),
+        // 37: an append can put rows, and a record can name an entry by
+        // the row its append put. Existing checkpoints, rows and records
+        // keep their meaning and need no rewrite.
+        36 => Ok(()),
+        // 38: an entry's row can leave out its author's key, which a row of
+        // its own holds once per channel. Rows of earlier versions keep
+        // their meaning and need no rewrite.
+        37 => Ok(()),
+        // 39: the checkpoint value is tagged with its encoding, and stored
+        // as given unless zstd shrinks it enough. The value of 38 is a zstd
+        // frame, which the column's default names.
+        38 => {
+            if has_encoding(transaction).map_err(sqlite)? {
+                return Ok(());
+            }
+            transaction
+                .execute_batch(
+                    "ALTER TABLE checkpoint ADD COLUMN encoding INTEGER NOT NULL DEFAULT 1",
+                )
+                .map_err(sqlite)
+        }
+        // 40: an entry's row can leave out its run's signature, which a row
+        // of its own holds once per run (ADR 0090). Rows of earlier
+        // versions keep their meaning and need no rewrite.
+        39 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }
@@ -401,12 +508,19 @@ pub fn read_private(path: &Path, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
 
 fn private_value(connection: &Connection, key: &[u8]) -> rusqlite::Result<Option<Vec<u8>>> {
     connection
-        .query_row(
-            "SELECT value FROM private_state WHERE key = ?1",
-            [key],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT value FROM private_state WHERE key = ?1")?
+        .query_row([key], |row| row.get(0))
         .optional()
+}
+
+/// Whether the checkpoint table tags its value with an encoding, as it
+/// does since version 39.
+fn has_encoding(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT count(*) FROM pragma_table_info('checkpoint') WHERE name = 'encoding'",
+        [],
+        |row| row.get(0),
+    )
 }
 
 fn read_head(connection: &Connection, path: &Path) -> Result<StateAndTail, Error> {
@@ -420,14 +534,25 @@ fn read_head(connection: &Connection, path: &Path) -> Result<StateAndTail, Error
             .map_err(sqlite)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
     };
-    let compressed: Option<Vec<u8>> = connection
-        .query_row("SELECT contents FROM checkpoint WHERE id = 1", [], |row| {
-            row.get(0)
+    // Decode while SQLite still owns the blob so the compressed checkpoint
+    // never needs a second allocation. Before version 39 the table has no
+    // encoding, and every value is a zstd frame.
+    let select = if has_encoding(connection).map_err(sqlite)? {
+        "SELECT contents, encoding FROM checkpoint WHERE id = 1"
+    } else {
+        "SELECT contents, 1 FROM checkpoint WHERE id = 1"
+    };
+    let checkpoint = connection
+        .query_row(select, [], |row| {
+            let contents = row.get_ref(0)?.as_blob()?;
+            Ok(match row.get::<_, i64>(1)? {
+                RAW => Ok(contents.to_vec()),
+                ZSTD => zstd::decode_all(contents),
+                other => Err(std::io::Error::other(format!("encoding {other}"))),
+            })
         })
         .optional()
-        .map_err(sqlite)?;
-    let checkpoint = compressed
-        .map(|bytes| zstd::decode_all(bytes.as_slice()))
+        .map_err(sqlite)?
         .transpose()
         .map_err(|error| Error::Damaged {
             path: path.to_owned(),
@@ -453,7 +578,8 @@ impl Log {
     /// an interrupted upgrade is reused; a conflicting copy stops the
     /// upgrade and leaves the database and the copy unchanged. A matching
     /// copy is a regular file, readable by the user only, that is not the
-    /// database itself and has its version, checkpoint, rows, and records.
+    /// database itself and has its version, checkpoint, rows, records and,
+    /// from version 32 onward, all its private state.
     /// The copy is never removed here.
     pub fn open_upgrading(path: &Path, upgrade: Upgrade<'_>) -> Result<(Self, Contents), Error> {
         let sqlite = sqlite_at(path);
@@ -496,20 +622,32 @@ impl Log {
         }
         let mut connection = connect(path, true).map_err(sqlite)?;
         // A file that is no database fails here.
-        if let Some(found) = format_version(&connection).map_err(sqlite)? {
+        let version = format_version(&connection).map_err(sqlite)?;
+        if let Some(found) = version {
             check_version(path, found, VERSION..=VERSION)?;
+        }
+        // Setting either persistent pragma to its existing value still
+        // writes the header page and forces a durable commit on reopen.
+        const INCREMENTAL: u32 = 2;
+        let vacuum: u32 = connection
+            .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+            .map_err(sqlite)?;
+        if vacuum != INCREMENTAL {
+            connection
+                .execute_batch("PRAGMA auto_vacuum = INCREMENTAL")
+                .map_err(sqlite)?;
         }
         // A commit returns once the record is on the device.
         connection
             .execute_batch(&format!(
-                "PRAGMA auto_vacuum = INCREMENTAL;
-                 PRAGMA journal_mode = WAL;
+                "PRAGMA journal_mode = WAL;
                  PRAGMA journal_size_limit = {WAL_LIMIT};
                  PRAGMA synchronous = FULL;
                  PRAGMA secure_delete = ON;
                  CREATE TABLE IF NOT EXISTS checkpoint (
                      id INTEGER PRIMARY KEY CHECK (id = 1),
-                     contents BLOB NOT NULL
+                     contents BLOB NOT NULL,
+                     encoding INTEGER NOT NULL DEFAULT 1
                  ) STRICT;
                  CREATE TABLE IF NOT EXISTS rows (
                      key BLOB PRIMARY KEY,
@@ -519,9 +657,22 @@ impl Log {
                      position INTEGER PRIMARY KEY AUTOINCREMENT,
                      record BLOB NOT NULL
                  ) STRICT;
-                 {PRIVATE_TABLE}
-                 PRAGMA user_version = {VERSION};"
+                 {PRIVATE_TABLE}"
             ))
+            .map_err(sqlite)?;
+        if version.is_none() {
+            connection
+                .pragma_update(None, "user_version", VERSION)
+                .map_err(sqlite)?;
+        }
+        // The integrity check and sequential scan stream historical pages
+        // that the node will hold in memory. Limit SQLite's cache to 256 KiB
+        // during startup, then restore its usual budget for writes.
+        let normal_cache: i32 = connection
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .map_err(sqlite)?;
+        connection
+            .pragma_update(None, "cache_size", -256)
             .map_err(sqlite)?;
         quick_check(&connection, path)?;
         let transaction = connection.transaction().map_err(sqlite)?;
@@ -529,19 +680,28 @@ impl Log {
             checkpoint,
             records,
         } = read_head(&transaction, path)?;
-        let rows = {
+        let mut rows = {
             let mut statement = transaction
-                .prepare("SELECT key, value FROM rows ORDER BY key")
+                .prepare("SELECT key, value FROM rows")
                 .map_err(sqlite)?;
             let rows = statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .query_map([], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get(1)?)))
                 .map_err(sqlite)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
         };
         transaction.commit().map_err(sqlite)?;
+        connection
+            .pragma_update(None, "cache_size", normal_cache)
+            .map_err(sqlite)?;
+        // Scan sequentially instead of seeking from the index into the table
+        // for every entry. Sort the unique keys after releasing the snapshot.
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let log = Self {
             path: path.to_owned(),
             connection,
+            compressor: None,
+            compressed: Vec::new(),
+            compress_from: COMPRESS_FROM,
         };
         Ok((
             log,
@@ -565,10 +725,47 @@ impl Log {
         records: impl IntoIterator<Item = &'a [u8]>,
         private: impl IntoIterator<Item = Change<'state>>,
     ) -> Result<(), Error> {
-        let path = self.path.clone();
-        let sqlite = sqlite_at(&path);
+        self.append_with_rows(records, None, private)
+    }
+
+    /// Appends records, applies row changes and private state changes in
+    /// the same transaction. A row put here is kept by later checkpoints
+    /// that do not name it, and read by [`Log::row_reader`] once the
+    /// transaction commits, so that a record can name it instead of
+    /// holding its value.
+    pub fn append_with_rows<'a, 'row, 'state>(
+        &mut self,
+        records: impl IntoIterator<Item = &'a [u8]>,
+        rows: impl IntoIterator<Item = Change<'row>>,
+        private: impl IntoIterator<Item = Change<'state>>,
+    ) -> Result<(), Error> {
+        let sqlite = sqlite_at(&self.path);
+        let mut records = records.into_iter().peekable();
+        let mut rows = rows.into_iter().peekable();
+        let mut private = private.into_iter().peekable();
+        if records.peek().is_none() && rows.peek().is_none() && private.peek().is_none() {
+            return Ok(());
+        }
         let transaction = self.connection.transaction().map_err(&sqlite)?;
-        {
+        if rows.peek().is_some() {
+            let mut put = transaction
+                .prepare_cached(
+                    "INSERT INTO rows (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                )
+                .map_err(&sqlite)?;
+            let mut delete = transaction
+                .prepare_cached("DELETE FROM rows WHERE key = ?1")
+                .map_err(&sqlite)?;
+            for change in rows {
+                match change {
+                    Change::Put(key, value) => put.execute([key, value]),
+                    Change::Delete(key) => delete.execute([key]),
+                }
+                .map_err(&sqlite)?;
+            }
+        }
+        if records.peek().is_some() {
             let mut insert = transaction
                 .prepare_cached("INSERT INTO records (record) VALUES (?1)")
                 .map_err(&sqlite)?;
@@ -578,14 +775,17 @@ impl Log {
         }
         for change in private {
             match change {
-                Change::Put(key, value) => transaction.execute(
-                    "INSERT INTO private_state (key, value) VALUES (?1, ?2)
+                Change::Put(key, value) => transaction
+                    .prepare_cached(
+                        "INSERT INTO private_state (key, value) VALUES (?1, ?2)
                      ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    [key, value],
-                ),
-                Change::Delete(key) => {
-                    transaction.execute("DELETE FROM private_state WHERE key = ?1", [key])
-                }
+                    )
+                    .map_err(sqlite)?
+                    .execute([key, value]),
+                Change::Delete(key) => transaction
+                    .prepare_cached("DELETE FROM private_state WHERE key = ?1")
+                    .map_err(sqlite)?
+                    .execute([key]),
             }
             .map_err(&sqlite)?;
         }
@@ -597,6 +797,93 @@ impl Log {
         private_value(&self.connection, key).map_err(sqlite_at(&self.path))
     }
 
+    /// Atomically replaces a local value if it still matches the caller’s
+    /// previous read. An absent expectation inserts only when the key is
+    /// missing. A stale writer receives false and changes nothing.
+    pub fn compare_exchange_private(
+        &mut self,
+        key: &[u8],
+        expected: Option<&[u8]>,
+        value: &[u8],
+    ) -> Result<bool, Error> {
+        self.commit_private(key, expected, Some(value), None)
+    }
+
+    /// Confirm a previously read value, optionally replacing it, only
+    /// while a separate blocking key is absent. Both comparisons and
+    /// the optional update use a single SQLite statement. A retry with
+    /// no replacement never rewrites the row.
+    pub fn commit_private(
+        &mut self,
+        key: &[u8],
+        expected: Option<&[u8]>,
+        value: Option<&[u8]>,
+        unless: Option<&[u8]>,
+    ) -> Result<bool, Error> {
+        let sqlite = sqlite_at(&self.path);
+        let Some(value) = value else {
+            return self
+                .connection
+                .prepare_cached(
+                    "SELECT (SELECT value FROM private_state WHERE key = ?1) IS ?2
+                 AND NOT EXISTS (SELECT 1 FROM private_state WHERE key = ?3)",
+                )
+                .map_err(sqlite)?
+                .query_row([Some(key), expected, unless], |row| row.get(0))
+                .map_err(sqlite);
+        };
+        let changed = match expected {
+            Some(old) => self
+                .connection
+                .prepare_cached(
+                    "UPDATE private_state SET value = ?2 WHERE key = ?1 AND value = ?3
+                 AND NOT EXISTS (SELECT 1 FROM private_state WHERE key = ?4)",
+                )
+                .map_err(sqlite)?
+                .execute([Some(key), Some(value), Some(old), unless]),
+            None => self
+                .connection
+                .prepare_cached(
+                    "INSERT INTO private_state (key, value) SELECT ?1, ?2
+                 WHERE NOT EXISTS (SELECT 1 FROM private_state WHERE key = ?3)
+                 ON CONFLICT(key) DO NOTHING",
+                )
+                .map_err(sqlite)?
+                .execute([Some(key), Some(value), unless]),
+        }
+        .map_err(sqlite)?;
+        Ok(changed == 1)
+    }
+
+    /// Read at most `limit` rows with nonempty private keys of this
+    /// width, in byte order strictly after the optional cursor. Oversized
+    /// values stay on disk. Each call observes its own snapshot. Restart
+    /// from the beginning to see concurrent inserts behind the cursor.
+    pub fn private_page<const WIDTH: usize>(
+        &self,
+        after: Option<&[u8; WIDTH]>,
+        limit: u16,
+        max_bytes: u32,
+    ) -> Result<Vec<PrivateRow<WIDTH>>, Error> {
+        let sqlite = sqlite_at(&self.path);
+        let mut statement = self
+            .connection
+            .prepare_cached(PRIVATE_PAGE)
+            .map_err(sqlite)?;
+        let lower = after.map_or(&[][..], |key| &key[..]);
+        let width = i64::try_from(WIDTH).unwrap_or(i64::MAX);
+        statement
+            .query_map(rusqlite::params![lower, width, limit, max_bytes], |row| {
+                Ok(PrivateRow {
+                    key: row.get(0)?,
+                    value: row.get(1)?,
+                })
+            })
+            .map_err(sqlite)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(sqlite)
+    }
+
     /// Replaces the checkpoint value, applies `changes` to its rows in
     /// order, and discards the tail, in one durable transaction. The caller
     /// supplies a checkpoint that already includes the tail. Rows that
@@ -606,15 +893,20 @@ impl Log {
         bytes: &[u8],
         changes: impl IntoIterator<Item = Change<'a>>,
     ) -> Result<(), Error> {
-        let path = self.path.clone();
-        let sqlite = sqlite_at(&path);
-        let compressed = zstd::bulk::compress(bytes, LEVEL).map_err(io_at(&path))?;
+        let compressed = self.compress(bytes)?;
+        let sqlite = sqlite_at(&self.path);
+        let (stored, encoding) = if compressed {
+            (&self.compressed[..], ZSTD)
+        } else {
+            (bytes, RAW)
+        };
         let transaction = self.connection.transaction().map_err(&sqlite)?;
         transaction
             .execute(
-                "INSERT INTO checkpoint (id, contents) VALUES (1, ?1)
-             ON CONFLICT(id) DO UPDATE SET contents = excluded.contents",
-                [compressed],
+                "INSERT INTO checkpoint (id, contents, encoding) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET contents = excluded.contents,
+                 encoding = excluded.encoding",
+                rusqlite::params![stored, encoding],
             )
             .map_err(&sqlite)?;
         {
@@ -639,6 +931,44 @@ impl Log {
             .execute("DELETE FROM records", [])
             .map_err(&sqlite)?;
         transaction.commit().map_err(&sqlite)
+    }
+
+    /// Compresses `bytes` into the kept output when it is long enough to be
+    /// offered and zstd shrinks it by an eighth: whether it did. Otherwise
+    /// the compressor and its output are released, and the next value is
+    /// offered once it is twice as long.
+    fn compress(&mut self, bytes: &[u8]) -> Result<bool, Error> {
+        if bytes.len() < self.compress_from {
+            return Ok(false);
+        }
+        let compressor = match &mut self.compressor {
+            Some(compressor) => compressor,
+            empty => empty.insert(zstd::bulk::Compressor::new(LEVEL).map_err(io_at(&self.path))?),
+        };
+        self.compressed.clear();
+        self.compressed
+            .reserve(zstd::zstd_safe::compress_bound(bytes.len()));
+        compressor
+            .compress_to_buffer(bytes, &mut self.compressed)
+            .map_err(io_at(&self.path))?;
+        if self.compressed.len() <= bytes.len() - bytes.len() / 8 {
+            return Ok(true);
+        }
+        self.compressor = None;
+        self.compressed = Vec::new();
+        self.compress_from = bytes.len().saturating_mul(2);
+        Ok(false)
+    }
+
+    /// A reader of this log's checkpoint rows on a connection of its own,
+    /// so that its reads wait neither for appends nor for compaction. It
+    /// reads the rows of the latest committed checkpoint.
+    pub fn row_reader(&self) -> Result<RowReader, Error> {
+        let connection = connect(&self.path, false).map_err(sqlite_at(&self.path))?;
+        Ok(RowReader {
+            path: self.path.clone(),
+            connection: std::sync::Mutex::new((connection, false)),
+        })
     }
 
     /// Reclaims unused database pages and truncates its write-ahead log.

@@ -166,7 +166,13 @@ Recorded on 2026-12-09 after an independent review:
   the marker is written.
   [Signing marker](../../crates/daemon/tests/features/signing/marker.feature)
 
-Not yet checked: a restore from a Time Machine or `rsync` copy, and a move
-to another machine, by hand.
+The [upgrade rehearsal](../../scripts/release-upgrade.py) with
+`--restore-rsync` passed on macOS using the 0.3.0 universal CLI and a
+development build. Two loopback peers retained 264 messages and their
+identities and endpoints. Restoring an older stopped copy on the same
+machine refused signing across restart. Catch-up from one group peer left
+the hold in place. Releasing only the fixture channel restored delivery.
+
+Time Machine and a restore on another machine remain unverified.
 
 [State directory](../daemon.md#state-directory) · [Signing hold](../daemon.md#signing-hold) · [Certified channel cutover](../identity-recovery.md#certified-channel-cutover)

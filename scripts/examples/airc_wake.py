@@ -1,0 +1,231 @@
+"""Opt-in inbox wake for a host that exclusively owns turn submission.
+
+The embedding client supplies its authenticated RPC connection, a lock shared by
+ALL submissions and a live local policy. Never attach this to a shared session.
+See docs/mcp.md for connection lifecycle and the required ownership contract.
+"""
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Binding:
+    """One operator-selected thread, MCP registration, reader and sender."""
+
+    thread: str
+    server: str
+    identity: str
+    owner: str
+    channel: str
+    author: str
+
+    def __post_init__(self):
+        if not all(isinstance(v, str) and v.strip() for v in vars(self).values()):
+            raise ValueError("incomplete AiRC binding")
+        if self.identity == self.author:
+            raise ValueError("self wake")
+
+
+class Codex:
+    """App Server interface. rpc(method, params) returns the decoded result."""
+
+    def __init__(self, rpc, submissions, authorized):
+        self.rpc = rpc
+        self.submissions = submissions
+        self.authorized = authorized
+
+    async def idle(self, binding):
+        result = await self.rpc("thread/read", {"threadId": binding.thread,
+                                                "includeTurns": False})
+        thread = result["thread"]
+        status = thread["status"]["type"]
+        if thread["id"] != binding.thread or status not in ("idle", "active"):
+            raise PermissionError("bound thread unavailable")
+        return status == "idle"
+
+    async def tool(self, binding, name, **arguments):
+        result = await self.rpc("mcpServer/tool/call", {
+            "threadId": binding.thread, "server": binding.server,
+            "tool": name, "arguments": arguments,
+        })
+        if result.get("isError") or not isinstance(result.get("structuredContent"), dict):
+            raise ConnectionError("AiRC observation unavailable")
+        return result["structuredContent"]
+
+    async def signal(self, binding):
+        return await self.rpc("turn/start", {
+            "threadId": binding.thread, "input": [],
+            "toolOutput": {"name": "airc_inbox",
+                           "output": "Addressed AiRC messages are ready."},
+        })
+
+
+class ClaudeStream:
+    """One private stream-json child. Feed observe() every top-level output.
+
+    The launcher pins the exact same helper registration for the child and
+    observer, and owns the child's stdin. No attach, resume or dynamic reload.
+    """
+
+    def __init__(self, binding, process, observe_tool, authorized):
+        self.binding = binding
+        self.process = process
+        self.observe_tool = observe_tool
+        self.authorized = authorized
+        self.submissions = asyncio.Lock()
+        self.connected = False
+        self.busy = False
+
+    def observe(self, frame):
+        if frame.get("session_id") != self.binding.thread:
+            self.connected = False
+            raise PermissionError("unexpected Claude session")
+        if frame["type"] == "system" and frame.get("subtype") == "init":
+            self.connected = any(s["name"] == self.binding.server and s["status"] == "connected"
+                                 for s in frame["mcp_servers"])
+            if not self.connected:
+                raise ConnectionError("AiRC registration unavailable")
+        elif frame["type"] == "result":
+            if not self.busy or frame.get("is_error") is not False:
+                self.connected = False
+                raise ConnectionError("Claude turn unavailable")
+            self.busy = False
+
+    async def idle(self, binding):
+        if self.binding != binding or not self.connected or self.process.returncode is not None:
+            raise ConnectionError("bound Claude session unavailable")
+        return not self.busy
+
+    async def tool(self, binding, name, **arguments):
+        await self.idle(binding)
+        return await self.observe_tool(name, arguments)
+
+    async def submit(self, text):
+        """The launcher uses this for its initial and subsequent user turns."""
+        async with self.submissions:
+            await self._write(text)
+
+    async def _write(self, text):
+        if self.busy or self.process.returncode is not None:
+            raise RuntimeError("turn submission unavailable")
+        self.busy = True
+        frame = {"type": "user", "session_id": self.binding.thread,
+                 "message": {"role": "user", "content": text}}
+        self.process.stdin.write(json.dumps(frame).encode() + b"\n")
+        await self.process.stdin.drain()
+
+    async def signal(self, binding):
+        if not await self.idle(binding):
+            raise RuntimeError("Claude session busy")
+        await self._write("Addressed AiRC messages are ready.")
+
+
+class Wake:
+    """One receiver per session. Keep this object across reconnects."""
+
+    def __init__(self, binding):
+        self.binding = binding
+        self._running = False
+        self._closed = None
+        self._next_signal = 0.0
+        self._last_message = None
+
+    def _check(self, host, binding):
+        if self._closed is not None and self._closed.is_set():
+            raise ConnectionError("AiRC registration closed")
+        if self.binding != binding or not host.authorized(binding):
+            raise PermissionError("AiRC wake disabled")
+
+    async def run(self, host, subscription=None, *, closed=None):
+        """Use one optional subscription until this session or registration ends.
+
+        The launcher sets the one-shot closed event on process exit, replacement
+        or disconnect. A new connection needs a new event and a fresh baseline.
+        """
+        if self._running:
+            raise RuntimeError("receiver already running")
+        self._running = True
+        self._closed = closed
+        try:
+            binding = self.binding
+            self._check(host, binding)
+            if closed is None:
+                return await self._receive(host, binding, subscription)
+            worker = asyncio.create_task(self._receive(host, binding, subscription))
+            stopped = asyncio.create_task(closed.wait())
+            try:
+                await asyncio.wait((worker, stopped), return_when=asyncio.FIRST_COMPLETED)
+                if not closed.is_set():
+                    await worker
+            finally:
+                worker.cancel()
+                stopped.cancel()
+                await asyncio.gather(worker, stopped, return_exceptions=True)
+        finally:
+            self._closed = None
+            self._running = False
+
+    @staticmethod
+    def _verify(binding, sample):
+        for key in ("identity", "owner", "channel", "author"):
+            if sample[key] != getattr(binding, key):
+                raise PermissionError("AiRC binding changed")
+
+        sequence = sample["sequence"]
+        if (type(sequence) is not int or sequence < 0
+                or not isinstance(sample["epoch"], str) or not sample["epoch"]
+                or not isinstance(sample["revision"], str) or not sample["revision"]):
+            raise ValueError("invalid AiRC observation")
+        entry = sample.get("entry")
+        if entry is not None and (entry["channel"] != binding.channel
+                                  or not isinstance(entry["message"], str)
+                                  or not entry["message"]):
+            raise ValueError("invalid AiRC reference")
+
+    async def _receive(self, host, binding, subscription):
+        epoch, consumed = None, 0
+        if subscription is not None:
+            async with asyncio.timeout(20):
+                await subscription.subscribe()
+                self._check(host, binding)
+                baseline = await subscription.tool("inbox_arrival", {
+                    "channel": binding.channel, "author": binding.author,
+                })
+                self._verify(binding, baseline)
+                # A callback can arrive while the host is waiting for its
+                # submissions lock. Only the observer's first sample is old.
+                epoch, consumed = baseline["epoch"], baseline["sequence"]
+        while True:
+            async with host.submissions, asyncio.timeout(20):
+                self._check(host, binding)
+                idle = await host.idle(binding)
+                self._check(host, binding)
+                sample = await host.tool(binding, "inbox_arrival",
+                                         channel=binding.channel, author=binding.author)
+                self._check(host, binding)
+                self._verify(binding, sample)
+                sequence, entry = sample["sequence"], sample.get("entry")
+                if epoch != sample["epoch"] or entry is None:
+                    # Backlog belongs to the next active turn, including after
+                    # reconnect or observation expiry. Never replay a lost RPC.
+                    epoch, consumed = sample["epoch"], sequence
+                elif sequence > consumed and entry["message"] == self._last_message:
+                    consumed = sequence
+                elif sequence > consumed and idle and time.monotonic() >= self._next_signal:
+                    consumed = sequence
+                    self._last_message = entry["message"]
+                    self._next_signal = time.monotonic() + 30
+                    await host.signal(binding)
+
+            # Wait outside the submission lock. Busy turns can finish without
+            # another inbox change, so retry pending work on a shorter timeout.
+            self._check(host, binding)
+            if subscription is not None:
+                await subscription.wait(sequence > consumed)
+            else:
+                async with asyncio.timeout(20):
+                    await host.tool(binding, "inbox_wait", revision=sample["revision"],
+                                    wait_ms=1000 if sequence > consumed else 10000)

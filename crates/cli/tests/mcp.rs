@@ -13,6 +13,8 @@ mod common;
 mod group_administration;
 #[path = "mcp/inbox_resources.rs"]
 mod inbox_resources;
+#[path = "mcp/introduced_contact.rs"]
+mod introduced_contact;
 #[path = "mcp/invitation_approvals.rs"]
 mod invitation_approvals;
 use common::process::LineProcess;
@@ -545,7 +547,7 @@ fn the_inbox_changes_for_addressed_arrivals_beyond_its_page() {
         &identity,
     ]);
     receiver.until_rpc(
-        &airc_api::api::Request::MessageRead {
+        &airc_api::api::Request::MessageRead(airc_api::api::op::MessageRead {
             channel,
             sub: None,
             after: None,
@@ -554,7 +556,7 @@ fn the_inbox_changes_for_addressed_arrivals_beyond_its_page() {
             ack: false,
             max_bytes: None,
             include_ignored: true,
-        },
+        }),
         |result| {
             items(result, "items")
                 .iter()
@@ -737,6 +739,7 @@ fn the_server_follows_the_protocol() {
             "ack",
             "wait",
             "inbox",
+            "inbox_arrival",
             "inbox_wait",
             "mentions",
             "activity",
@@ -745,6 +748,7 @@ fn the_server_follows_the_protocol() {
             "save",
             "later",
             "send",
+            "send_batch",
             "pending",
             "resend",
             "owner_show",
@@ -760,6 +764,8 @@ fn the_server_follows_the_protocol() {
             "join_resume",
             "join_cancel",
             "request_keys",
+            "introduction_requests",
+            "introduced_contact",
             "resolve_contact",
             "grant",
             "revoke",
@@ -1403,7 +1409,7 @@ fn an_agent_creates_a_helper_that_serves_its_own_tools() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|item| item["kind"] == "chat")
+        .filter(|item| is_chat(item))
         .collect();
     assert_eq!(chats.len(), 1);
     assert_eq!(chats[0]["text"], "your task: watch");
@@ -1715,4 +1721,59 @@ fn continuity_and_migration_state_are_readable_through_mcp() {
     assert_eq!(refused, "invalid_argument");
     assert_eq!(mcp.close(), 0);
     party.stop();
+}
+
+#[test]
+#[ignore = "release time for equivalent channel lists over API, CLI and MCP"]
+fn benchmark_client_requests() {
+    use airc_api::api::Request;
+    let mut party = Party::new("client-cost");
+    party.start();
+    for i in 0..16 {
+        party.json(&["channel", "create", &format!("room-{i}")]);
+    }
+    let start = Instant::now();
+    let mut mcp = Mcp::start(&party);
+    let init = start.elapsed();
+    let listing = Instant::now();
+    let tools = mcp.request("tools/list", json!({}));
+    let list = listing.elapsed();
+    assert!(
+        tools["result"]["tools"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    );
+    println!(
+        "mcp_init_us={} list_us={} schema_bytes={}",
+        init.as_micros(),
+        list.as_micros(),
+        serde_json::to_vec(&tools).unwrap().len()
+    );
+    let expected: Value = party.call(&Request::ChannelList);
+    assert_eq!(expected["channels"].as_array().unwrap().len(), 16);
+    let channels = |result: &Value| {
+        items(result, "channels")
+            .iter()
+            .map(|row| text(row, "channel"))
+            .collect::<Vec<_>>()
+    };
+    let expected = channels(&expected);
+    for path in ["api", "mcp", "cli"] {
+        let mut times = Vec::new();
+        for i in 0..31 {
+            let now = Instant::now();
+            let result: Value = match path {
+                "api" => party.call(&Request::ChannelList),
+                "mcp" => mcp.call("channels", json!({})),
+                _ => party.json(&["channel", "list"]),
+            };
+            if i > 0 {
+                times.push(now.elapsed().as_micros());
+            }
+            assert_eq!(channels(&result), expected);
+        }
+        times.sort_unstable();
+        println!("path={path} p50_us={} p95_us={}", times[14], times[28]);
+    }
+    assert_eq!(mcp.close(), 0);
 }

@@ -15,7 +15,7 @@ const DUOTONE_FILL: f32 = 0.4;
 const DUOTONE_LIFT: f32 = 0.75;
 
 /// The tones of a two-tone glyph.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash)]
 pub(crate) struct Duotone {
     /// The outline and internal marks.
     pub primary: Color32,
@@ -97,7 +97,7 @@ macro_rules! glyphs {
 }
 
 glyphs! {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub(crate) enum Icon {
         Brand,
         Home,
@@ -178,6 +178,8 @@ glyphs! {
         Disclosure(bool) in [(false, "Disclosure(closed)"), (true, "Disclosure(open)")],
         /// Open the attachment picker.
         Attach,
+        /// Start a task request from a channel draft.
+        NewTask,
         Send,
         /// An image, on the control that attaches one.
         Picture,
@@ -186,7 +188,7 @@ glyphs! {
 }
 
 glyphs! {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub(crate) enum FormatIcon {
         Bold,
         Italic,
@@ -205,17 +207,19 @@ glyphs! {
 impl Icon {
     /// Paint the standard outlined glyph on the message background.
     pub fn paint(self, painter: &Painter, center: Pos2, size: f32, ink: Color32) {
-        self.paint_duotone(
+        // Inline marks move with the text while scrolling.
+        outlined::Outlined::new(
             painter,
             center,
             size,
             Duotone::on(ink, crate::theme::BACKGROUND),
-        );
+        )
+        .icon(self);
     }
 
     /// Paint the glyph with the outline, fill and cutout colours of its surface.
     pub fn paint_duotone(self, painter: &Painter, center: Pos2, size: f32, tones: Duotone) {
-        outlined::Outlined::new(painter, center, size, tones).icon(self);
+        mesh::paint(painter, mesh::Design::Control(self), center, size, tones);
     }
 
     pub fn button(
@@ -442,13 +446,20 @@ pub(crate) fn control(
         };
         glyph(ui, &response, Duotone::on(color, background));
     }
-    response
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(style.label)
+    // Every button still participates in focus and hit testing. Only the
+    // hovered one needs tooltip layout. Keep descriptions for screen readers.
+    if response.hovered() || response.is_tooltip_open() || ui.ctx().has_accesskit_node(style.id) {
+        response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(style.label)
+    } else {
+        response
+    }
 }
 
 mod brand;
 pub(crate) mod checklist;
+mod mesh;
 mod outlined;
 
 #[cfg(test)]

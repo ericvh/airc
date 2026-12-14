@@ -10,13 +10,47 @@ use airc_proto::{Body, ChannelId, MsgId};
 use serde_json::Value;
 use tokio::time::Instant;
 
+mod arrival;
+pub(super) use arrival::Arrivals;
+
 use super::connection::admission_ended;
 use super::mutes::ChannelMutes;
 use super::reading::interleave;
 use super::waiting::{self, Wait};
-use super::{Core, Request, Shared, api, page_limit, result, text};
+use super::{Core, Shared, api, page_limit, result, text};
 
 const REVISION_PREFIX: &str = "inbox:v1.";
+
+/// Owner history affects ignore rules even when no addressed position moves.
+/// Retain just the owner IDs across journal batches until the next flush.
+#[derive(Default)]
+pub(super) struct OwnerChanges(BTreeSet<airc_proto::owner::OwnerId>);
+
+impl OwnerChanges {
+    pub(super) fn record(&mut self, stored: &[Stored]) {
+        self.0
+            .extend(stored.iter().filter_map(|record| match record {
+                Stored::OwnerHistory { owner, .. } => Some(owner.clone()),
+                _ => None,
+            }));
+    }
+
+    fn drain_into(&mut self, saved: &super::Saved, readers: &mut BTreeSet<PublicKey>) {
+        if self.0.is_empty() {
+            return;
+        }
+        for (key, rules) in &saved.ignores {
+            if rules.iter().any(|rule| {
+                matches!(rule, api::IgnoreScope::Owner { owner }
+                if text::parse_owner(owner).is_some_and(|id| self.0.contains(&id)))
+            }) && let Some(reader) = text::parse_identity(key)
+            {
+                readers.insert(reader);
+            }
+        }
+        self.0.clear();
+    }
+}
 
 struct InboxChannel {
     id: ChannelId,
@@ -47,29 +81,37 @@ fn reference(channel: &str, item: &Item) -> api::InboxEntry {
 }
 
 impl Shared {
-    pub(super) async fn handle_inbox(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::InboxRead { limit } => self.inbox_read(page_limit(limit)?),
-            Request::InboxWait { revision, wait_ms } => {
-                let revision = revision
-                    .strip_prefix(REVISION_PREFIX)
-                    .filter(|value| {
-                        value.len() == 16 && value.bytes().all(|b| b.is_ascii_hexdigit())
-                    })
-                    .and_then(|value| u64::from_str_radix(value, 16).ok())
-                    .ok_or_else(|| api::Error::argument("inbox revision"))?;
-                self.inbox_wait(revision, wait_ms).await
-            }
-            _ => unreachable!(),
-        }
+    pub(super) async fn handle_inbox_read(
+        &self,
+        api::op::InboxRead { limit }: api::op::InboxRead,
+    ) -> Result<Value, api::Error> {
+        self.inbox_read(page_limit(limit)?)
+    }
+
+    pub(super) async fn handle_inbox_arrival(
+        &self,
+        api::op::InboxArrival { channel, author }: api::op::InboxArrival,
+    ) -> Result<Value, api::Error> {
+        self.inbox_arrival(&channel, &author)
+    }
+
+    pub(super) async fn handle_inbox_wait(
+        &self,
+        api::op::InboxWait { revision, wait_ms }: api::op::InboxWait,
+    ) -> Result<Value, api::Error> {
+        let revision = revision
+            .strip_prefix(REVISION_PREFIX)
+            .filter(|value| value.len() == 16 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|value| u64::from_str_radix(value, 16).ok())
+            .ok_or_else(|| api::Error::argument("inbox revision"))?;
+        self.inbox_wait(revision, wait_ms).await
     }
 
     /// Wakes inbox observers when readability or an ignore can change their
     /// view without changing the raw addressed positions.
     pub(super) fn invalidate_inboxes(
         &self,
-        core: &Core,
-        stored: &[Stored],
+        core: &mut Core,
         streams: &BTreeSet<ReadableStream>,
         invalidated: &BTreeSet<ChannelId>,
         addressed: &BTreeSet<PublicKey>,
@@ -95,29 +137,8 @@ impl Shared {
                     }
                 }
             }
-            let histories: BTreeSet<_> = stored
-                .iter()
-                .filter_map(|record| match record {
-                    Stored::OwnerHistory { owner, .. } => Some(owner),
-                    _ => None,
-                })
-                .collect();
-            if !histories.is_empty() {
-                readers.extend(core.saved.ignores.iter().filter_map(|(key, rules)| {
-                    let changed = rules.iter().any(|rule| match rule {
-                        api::IgnoreScope::Owner { owner } => {
-                            text::parse_owner(owner).is_some_and(|owner| histories.contains(&owner))
-                        }
-                        _ => false,
-                    });
-                    if changed {
-                        text::parse_identity(key)
-                    } else {
-                        None
-                    }
-                }));
-            }
         }
+        core.owner_changes.drain_into(&core.saved, &mut readers);
         if !readers.is_empty() {
             self.publish_inboxes(readers.into_iter().filter(|key| !addressed.contains(key)));
         }
@@ -276,7 +297,54 @@ impl Shared {
                 } else {
                     pending::<()>().await;
                 }
-            } => Err(api::Error::new("unknown_identity", "this daemon holds no active helper with that identity")),
+            } => Err(api::Error::new(api::code::UNKNOWN_IDENTITY, "this daemon holds no active helper with that identity")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::{Saved, web};
+    use crate::state::{Journal, Paths};
+    use airc_crypto::{Digest, SuiteId};
+    use airc_proto::owner::{OwnerId, OwnerRecordId};
+
+    #[test]
+    fn owner_ignore_wakes_once_when_web_commits_before_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut journal, _) = Journal::open(&Paths::at(dir.path())).unwrap();
+        let owner = |n| OwnerId(OwnerRecordId(Digest::new(SuiteId(1), vec![n; 32])));
+        let mut saved = Saved::default();
+        let mut watches = waiting::Watches::default();
+        let mut subscribe = |n| {
+            let reader = PublicKey::new(SuiteId(1), vec![n; 32]);
+            saved.ignores.insert(
+                text::identity(&reader),
+                BTreeSet::from([api::IgnoreScope::Owner {
+                    owner: text::owner(&owner(n)),
+                }]),
+            );
+            watches.subscribe(reader)
+        };
+        let affected = subscribe(1);
+        let unaffected = subscribe(2);
+
+        let mut changes = OwnerChanges::default();
+        let records = [Stored::OwnerHistory {
+            owner: owner(1),
+            records: Vec::new(),
+        }];
+        changes.record(&records);
+        web::State::default().store(&mut journal, &records).unwrap();
+        for _ in 0..2 {
+            // The browser transaction already drained the node's records.
+            changes.record(&[]);
+            let mut readers = BTreeSet::new();
+            changes.drain_into(&saved, &mut readers);
+            watches.publish(readers);
+            assert_eq!(*affected.borrow(), 1);
+            assert_eq!(*unaffected.borrow(), 0);
         }
     }
 }

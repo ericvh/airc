@@ -8,10 +8,10 @@ use std::path::Path;
 use super::{
     Mapping, Upgrade, Value, decode, document, encode, read, refused, try_write_lock, write,
 };
-use crate::{Error, Paths, io_at};
+use crate::{Error, Paths, files, io_at, staging};
 
 /// Current version of `gui.yaml`.
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 16;
 
 const KEEP: Upgrade = |_| {};
 
@@ -37,6 +37,8 @@ pub const UPGRADES: &[Upgrade] = &[
     KEEP,
     KEEP,
     KEEP,
+    KEEP,
+    KEEP, // Optional GitHub preview preferences.
 ];
 
 /// Records local tombstones and removes the desktop records whose channel
@@ -48,6 +50,7 @@ pub fn reclaim(
 ) -> Result<(), Error> {
     let path = paths.gui_settings();
     let _lock = try_write_lock(&path)?;
+    staging::discard(files::parent(&path), staging::DESKTOP)?;
     let file = read(&path, VERSION, UPGRADES)?;
     let mut settings: Mapping = decode(&path, file.as_ref(), VERSION, UPGRADES)?;
     let mut changed = remove_history(&mut settings, &paths.dir, &is_deleted)
@@ -88,6 +91,9 @@ pub fn snapshot(
     is_deleted: impl Fn(&str) -> bool,
 ) -> Result<Snapshot, Error> {
     let path = paths.gui_settings();
+    if check_deletion && !staging::pending(files::parent(&path), staging::DESKTOP)?.is_empty() {
+        return Ok(Snapshot::Pending);
+    }
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Snapshot::Ready(None)),

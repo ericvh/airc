@@ -24,6 +24,9 @@ struct Row {
 }
 
 impl Table {
+    pub(super) fn each_cell(&mut self, f: impl FnMut(&mut Text)) {
+        self.rows.iter_mut().flat_map(|r| &mut r.cells).for_each(f);
+    }
     pub(super) fn new(ui: &Ui, table: markdown::Table, width: f32, leading: f32) -> Self {
         let min_column = leading * 2.0 + 2.0 * HORIZONTAL_PADDING;
         let mut columns = vec![min_column; table.alignments.len()];

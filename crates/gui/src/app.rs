@@ -24,14 +24,25 @@ use crate::widgets;
 use airc_api::connection::Target;
 
 mod actions;
+mod alerts;
 mod compose;
+mod connection;
 mod connections;
 mod drop;
 mod events;
+mod feeds;
+mod ignoring;
+mod introductions;
 mod lifecycle;
+mod media;
+mod members;
 mod menu;
+mod messages;
 mod mutes;
+mod navigation;
 mod notify;
+mod paging;
+mod sources;
 mod view;
 mod workspace;
 mod writes;
@@ -64,6 +75,8 @@ pub struct Chat {
     now: Instant,
     workspace_poll: Poll,
     group_poll: Poll,
+    reference_poll: Poll,
+    source_poll: Poll,
     page_poll: Poll,
     detail_poll: Poll,
     lookup_serial: u64,
@@ -112,6 +125,7 @@ struct PendingJump {
 
 #[derive(Default)]
 struct App {
+    introductions: introductions::Panel,
     workspace: Option<Workspace>,
     online: bool,
     connection_error: Option<String>,
@@ -120,9 +134,10 @@ struct App {
     include_ignored: bool,
     ignores: Option<Result<airc_api::api::Ignores, crate::settings_window::IgnoreListError>>,
     ignore_owners: Option<Result<Vec<airc_api::api::OwnerHistory>, String>>,
-    newer: bool,
     group: Option<Group>,
     names: HashMap<String, String>,
+    references: Option<std::sync::Arc<crate::daemon::References>>,
+    reference_names: HashMap<String, String>,
     /// Every display name read from a group channel since the client
     /// started, by identity. A direct channel publishes no names of its
     /// own: its members are shown by the names read elsewhere.
@@ -154,7 +169,8 @@ struct App {
     reaction_menu: Option<(String, bool)>,
     later: crate::later::Later,
     pending_jump: Option<PendingJump>,
-    pending_ack: Option<(Stream, u64)>,
+    /// An explicit Mark as Read can follow an automatic acknowledgement in flight.
+    pending_acks: usize,
     ack_retry: Option<Instant>,
     /// The stream in which a message was marked unread. Its read cursor
     /// stays where that put it until another stream is opened.
@@ -216,6 +232,7 @@ impl Chat {
     ) -> Self {
         crate::syntax::prewarm();
         settings.typography.store(ctx);
+        crate::forge::preview::github::install(ctx, paths.clone(), settings.github.clone());
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
         theme::install(ctx);
         let mut app = App::default();
@@ -244,15 +261,12 @@ impl Chat {
             settings.update_checked_ms,
             remote.is_none(),
         );
-        let mut countdowns = crate::countdown::Watch::kept(
-            settings.countdowns_for(remote.as_ref().map(|tunnel| &tunnel.profile)),
-        );
-        let deleted_channels = if remote.is_none() {
-            countdowns.forget_channels(|channel| settings.local_channel_deleted(channel));
-            settings.deleted_local_channels.clone()
-        } else {
-            BTreeSet::new()
-        };
+        let profile = remote.as_ref().map(|tunnel| &tunnel.profile);
+        let mut countdowns = crate::countdown::Watch::kept(settings.countdowns_for(profile));
+        let deleted_channels = settings.deletions_for(profile).cloned().unwrap_or_default();
+        countdowns.forget_channels(|channel| {
+            crate::settings::includes_deleted_channel(&deleted_channels, channel)
+        });
         Self {
             app,
             ctx: ctx.clone(),
@@ -271,6 +285,8 @@ impl Chat {
             now: Instant::now(),
             workspace_poll: Poll::default(),
             group_poll: Poll::default(),
+            reference_poll: Poll::default(),
+            source_poll: Poll::default(),
             page_poll: Poll::default(),
             detail_poll: Poll::default(),
             lookup_serial: 0,
@@ -291,6 +307,10 @@ impl Chat {
             return;
         }
         self.visible = visible;
+        if !visible {
+            crate::reference::local::clear(&self.ctx);
+            crate::forge::preview::github::hide(&self.ctx);
+        }
         if let Some(worker) = &self.worker {
             for sender in [&worker.commands, &worker.lookups] {
                 let _ = sender.send(Query::Visible(visible));
@@ -334,6 +354,7 @@ impl Chat {
             }
         }
         self.app.previews.viewer(ctx);
+        crate::forge::preview::poll(ctx);
         self.update_question(ctx);
         theme::pointer(ctx);
         if let Some(worker) = &self.worker {

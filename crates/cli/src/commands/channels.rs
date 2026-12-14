@@ -35,11 +35,11 @@ pub(super) fn execute(
             idem,
         } => written(
             "Rotated",
-            session.call(Request::ChannelRotate {
+            session.call(Request::ChannelRotate(api::op::ChannelRotate {
                 channel,
                 rotation,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         ChannelCommand::Forge {
             channel,
@@ -69,12 +69,12 @@ pub(super) fn execute(
             });
             written(
                 if clear { "Cleared with" } else { "Set with" },
-                session.call(Request::ChannelForge {
+                session.call(Request::ChannelForge(api::op::ChannelForge {
                     channel,
                     sub,
                     forge,
                     idem: idem.idem,
-                })?,
+                }))?,
             )
         }
         ChannelCommand::Policy {
@@ -86,15 +86,15 @@ pub(super) fn execute(
             if edits.is_some() || operator_retraction.is_some() {
                 return written(
                     "Set with",
-                    session.call(Request::ChannelPolicySet {
+                    session.call(Request::ChannelPolicySet(api::op::ChannelPolicySet {
                         channel,
                         edits,
                         operator_retraction,
                         idem: idem.idem,
-                    })?,
+                    }))?,
                 );
             }
-            let value = session.call(Request::ChannelPolicy { channel })?;
+            let value = session.call(Request::ChannelPolicy(api::op::ChannelPolicy { channel }))?;
             let policy: api::ChannelPolicy = typed(&value)?;
             let allowed = |on: bool| if on { "allowed" } else { "denied" };
             Ok(Output::single(
@@ -107,19 +107,19 @@ pub(super) fn execute(
                 ),
             ))
         }
-        ChannelCommand::Retention { channel } => {
-            retention_output(session.call(Request::ChannelRetention { channel })?)
-        }
+        ChannelCommand::Retention { channel } => retention_output(session.call(
+            Request::ChannelRetention(api::op::ChannelRetention { channel }),
+        )?),
         ChannelCommand::Retain {
             channel,
             since_ms,
             idem,
             ..
-        } => retention_output(session.call(Request::ChannelRetain {
+        } => retention_output(session.call(Request::ChannelRetain(api::op::ChannelRetain {
             channel,
             since_ms,
             idem: idem.idem,
-        })?),
+        }))?),
         ChannelCommand::Create {
             name,
             observer,
@@ -128,14 +128,14 @@ pub(super) fn execute(
             max_subs,
             idem,
         } => {
-            let value = session.call(Request::ChannelCreate {
+            let value = session.call(Request::ChannelCreate(api::op::ChannelCreate {
                 name,
                 observers: observer,
                 max_hops: Some(max_hops),
                 sub_ttl_ms: Some(sub_ttl.saturating_mul(1000)),
                 max_subs: Some(max_subs),
                 idem: idem.idem,
-            })?;
+            }))?;
             let channel: api::Channel = typed(&value)?;
             Ok(Output::single(
                 value,
@@ -162,7 +162,7 @@ pub(super) fn execute(
                         short(&text::identity(&name.identity))
                     )
                 });
-            let value = session.call(Request::ChannelJoin { channel })?;
+            let value = session.call(Request::ChannelJoin(api::op::ChannelJoin { channel }))?;
             let channel: api::Channel = typed(&value)?;
             Ok(Output::single(
                 value,
@@ -178,7 +178,9 @@ pub(super) fn execute(
             ))
         }
         ChannelCommand::JoinResume { channel } => {
-            let value = session.call(Request::ChannelJoinResume { channel })?;
+            let value = session.call(Request::ChannelJoinResume(api::op::ChannelJoinResume {
+                channel,
+            }))?;
             let channel: api::Channel = typed(&value)?;
             Ok(Output::single(
                 value,
@@ -193,9 +195,9 @@ pub(super) fn execute(
             ))
         }
         ChannelCommand::JoinStage => {
-            let value = session.call(Request::ChannelJoinStage {
+            let value = session.call(Request::ChannelJoinStage(api::op::ChannelJoinStage {
                 token: crate::output::token_from_stdin(text::MAX_STAGED_INVITATION_BYTES)?,
-            })?;
+            }))?;
             let approval: api::InvitationApproval = typed(&value)?;
             let notice = format!(
                 "Approved admission to {}\n{}",
@@ -204,9 +206,10 @@ pub(super) fn execute(
             Ok(Output::single(value, approval.approval, notice))
         }
         ChannelCommand::JoinApproved => {
-            let value = session.call(Request::ChannelJoinApproved {
-                approval: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
-            })?;
+            let value =
+                session.call(Request::ChannelJoinApproved(api::op::ChannelJoinApproved {
+                    approval: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
+                }))?;
             let join: api::ApprovedJoin = typed(&value)?;
             let notice = join.join_stage.map_or_else(
                 || format!("Tracking channel {}", join.channel),
@@ -215,7 +218,9 @@ pub(super) fn execute(
             Ok(Output::single(value, join.channel, notice))
         }
         ChannelCommand::JoinCancel { channel } => {
-            let value = session.call(Request::ChannelJoinCancel { channel })?;
+            let value = session.call(Request::ChannelJoinCancel(api::op::ChannelJoinCancel {
+                channel,
+            }))?;
             let cancelled: bool = typed(&value["cancelled"])?;
             let notice = if cancelled {
                 "Cancelled the pending compact invitation."
@@ -234,12 +239,12 @@ pub(super) fn execute(
             roster,
             bootstrap,
         } => {
-            let value = session.call(Request::ChannelMigrate {
+            let value = session.call(Request::ChannelMigrate(api::op::ChannelMigrate {
                 certificate: evidence(&certificate)?,
                 history: evidence(&history)?,
                 roster: evidence(&roster)?,
                 bootstrap: bootstrap.as_deref().map(evidence).transpose()?,
-            })?;
+            }))?;
             let channel: api::Channel = typed(&value)?;
             let text = match &channel.successor {
                 Some(successor) => format!(
@@ -269,22 +274,22 @@ pub(super) fn execute(
         } => {
             let ttl_ms = ttl.saturating_mul(1000);
             let request = if compact {
-                Request::ChannelInviteCompact {
+                Request::ChannelInviteCompact(api::op::ChannelInviteCompact {
                     channel,
                     role: role.into(),
                     history: history.into(),
                     ttl_ms,
                     uses,
-                }
+                })
             } else {
-                Request::ChannelInvite {
+                Request::ChannelInvite(api::op::ChannelInvite {
                     channel,
                     role: role.into(),
                     history: history.into(),
                     ttl_ms,
                     uses,
                     name: !no_name,
-                }
+                })
             };
             let value = session.call(request)?;
             let invite: api::Invite = typed(&value)?;
@@ -315,7 +320,8 @@ pub(super) fn execute(
             ))
         }
         ChannelCommand::Direct { identity } => {
-            let value = session.call(Request::ChannelDirect { identity })?;
+            let value =
+                session.call(Request::ChannelDirect(api::op::ChannelDirect { identity }))?;
             let channel: api::Channel = typed(&value)?;
             Ok(Output::single(
                 value,
@@ -324,7 +330,8 @@ pub(super) fn execute(
             ))
         }
         ChannelCommand::Members { channel } => {
-            let value = session.call(Request::ChannelMembers { channel })?;
+            let value =
+                session.call(Request::ChannelMembers(api::op::ChannelMembers { channel }))?;
             let members: Vec<api::Member> = list(&value, "members")?;
             let lines: Vec<String> = members
                 .iter()
@@ -337,7 +344,7 @@ pub(super) fn execute(
                     );
                     match &m.kind {
                         Some(kind) => {
-                            line.push_str(&format!("  {kind} of {}", short(&m.owner)));
+                            line.push_str(&format!("  {} of {}", kind.as_str(), short(&m.owner)));
                         }
                         None => line.push_str("  own owner"),
                     }
@@ -358,7 +365,7 @@ pub(super) fn execute(
                     vec![
                         m.identity.clone(),
                         m.owner.clone(),
-                        optional(m.kind.as_deref()),
+                        optional(m.kind.map(airc_api::api::AssertedKind::as_str)),
                         api::name(&m.role),
                         api::name(&m.history),
                         yes(m.permanent).to_owned(),
@@ -380,13 +387,13 @@ pub(super) fn execute(
             idem,
         } => written(
             "Granted access with",
-            session.call(Request::ChannelGrant {
+            session.call(Request::ChannelGrant(api::op::ChannelGrant {
                 channel,
                 contact,
                 role: role.into(),
                 history: history.into(),
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         ChannelCommand::Revoke {
             channel,
@@ -394,11 +401,11 @@ pub(super) fn execute(
             idem,
         } => written(
             "Removed member with",
-            session.call(Request::ChannelRevoke {
+            session.call(Request::ChannelRevoke(api::op::ChannelRevoke {
                 channel,
                 identity,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         ChannelCommand::RevokeAll { .. } => unreachable!("bulk revocation has its own output"),
         ChannelCommand::Demote {
@@ -409,24 +416,28 @@ pub(super) fn execute(
             idem,
         } => written(
             "Changed member role with",
-            session.call(Request::ChannelChangeMemberRole {
-                channel,
-                identity,
-                role: role.into(),
-                previous: Some(previous.into()),
-                idem: idem.idem,
-            })?,
+            session.call(Request::ChannelChangeMemberRole(
+                api::op::ChannelChangeMemberRole {
+                    channel,
+                    identity,
+                    role: role.into(),
+                    previous: Some(previous.into()),
+                    idem: idem.idem,
+                },
+            ))?,
         ),
         ChannelCommand::RequestKeys { channel } => written(
             "Asked for the keys with",
-            session.call(Request::ChannelRequestKeys { channel })?,
+            session.call(Request::ChannelRequestKeys(api::op::ChannelRequestKeys {
+                channel,
+            }))?,
         ),
         ChannelCommand::Leave { channel, idem } => written(
             "Left channel with",
-            session.call(Request::ChannelLeave {
+            session.call(Request::ChannelLeave(api::op::ChannelLeave {
                 channel,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
     }
 }
@@ -437,10 +448,10 @@ fn guide(command: ChannelGuideCommand, session: &Session) -> Result<Output, Fail
             channel,
             known_revision,
         } => {
-            let value = session.call(Request::ChannelGuide {
+            let value = session.call(Request::ChannelGuide(api::op::ChannelGuide {
                 channel,
                 known_revision,
-            })?;
+            }))?;
             let guide: api::ChannelGuide = typed(&value)?;
             let body = match &guide.markdown {
                 Some(markdown) => printable(markdown),
@@ -487,14 +498,14 @@ fn guide(command: ChannelGuideCommand, session: &Session) -> Result<Output, Fail
             })?;
             written(
                 "Published with",
-                session.call(Request::ChannelGuideSet {
+                session.call(Request::ChannelGuideSet(api::op::ChannelGuideSet {
                     channel,
                     markdown: Some(markdown),
                     expected_revision: expected_unset
                         .then(|| api::UNSET_CHANNEL_GUIDE_REVISION.to_owned())
                         .or(expected_revision),
                     idem: idem.idem,
-                })?,
+                }))?,
             )
         }
         ChannelGuideCommand::Clear {
@@ -503,37 +514,253 @@ fn guide(command: ChannelGuideCommand, session: &Session) -> Result<Output, Fail
             idem,
         } => written(
             "Cleared with",
-            session.call(Request::ChannelGuideSet {
+            session.call(Request::ChannelGuideSet(api::op::ChannelGuideSet {
                 channel,
                 markdown: None,
                 expected_revision,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
     }
 }
 
-pub(super) fn contact(command: ContactCommand, session: &Session) -> Result<Output, Failure> {
+pub(super) fn contact(
+    command: ContactCommand,
+    session: &Session,
+    input: &Passphrases,
+) -> Result<Output, Failure> {
+    use api::PrivateIntroduction;
+    use secrecy::ExposeSecret;
+    let token = |request| {
+        let value = session.call(request)?;
+        let item: api::IntroductionValue = typed(&value)?;
+        Ok(Output::single(
+            value,
+            item.value.clone(),
+            printable(&item.value),
+        ))
+    };
+    let private = |request, root: std::path::PathBuf, file: Option<std::path::PathBuf>, action| {
+        let pass = input.choose(file.as_ref())?;
+        let path = std::path::absolute(root)
+            .map_err(|_| crate::output::failure("invalid_argument", "invalid private root"))?;
+        let root = path
+            .to_str()
+            .ok_or_else(|| {
+                crate::output::failure("invalid_argument", "private root needs a UTF-8 path")
+            })?
+            .to_owned();
+        token(Request::IntroductionPrivate(api::op::IntroductionPrivate {
+            request,
+            root,
+            passphrase: pass.expose_secret().to_owned(),
+            action,
+        }))
+    };
+    let save = |request, message: &str| {
+        let value = session.call(request)?;
+        Ok(Output::single(value, String::new(), message.to_owned()))
+    };
     let value = match command {
-        ContactCommand::Issue { ttl } => session.call(Request::ContactIssue {
-            ttl_ms: ttl.saturating_mul(1000),
-        })?,
+        ContactCommand::Introduce { first, second } => {
+            return save(
+                Request::IntroductionStart(api::op::IntroductionStart { first, second }),
+                "Introduction queued. Check contact introductions for progress.",
+            );
+        }
+        ContactCommand::Introductions { after } => {
+            let value = session.call(Request::IntroductionActivity(
+                api::op::IntroductionActivity { after },
+            ))?;
+            let page: api::IntroductionActivity = typed(&value)?;
+            let mut lines = Vec::new();
+            for item in page.outgoing {
+                lines.push(format!(
+                    "{}\t{}\t{}",
+                    item.status.as_str(),
+                    printable(&item.participants[0]),
+                    printable(&item.participants[1])
+                ));
+            }
+            for (request, status) in page.outcomes {
+                lines.push(format!("{}\t{}", printable(&request), printable(&status)))
+            }
+            for item in page.handoffs {
+                lines.push(if let Some(contact) = item.contact {
+                    format!(
+                        "received\t{}\t{}",
+                        printable(&contact),
+                        printable(&item.endpoint.unwrap_or_default())
+                    )
+                } else {
+                    format!("private\t{}", printable(&item.request))
+                });
+            }
+            if let Some(next) = page.next {
+                lines.push(format!("next\t{}", printable(&next)))
+            }
+            let lines = lines.join("\n");
+            return Ok(Output::single(value, lines.clone(), lines));
+        }
+        ContactCommand::Requests { after } => {
+            let value = session.call(Request::IntroductionRequests(
+                api::op::IntroductionRequests { after },
+            ))?;
+            let page: api::IntroductionPage = typed(&value)?;
+            let mut output = Output::listing(
+                value,
+                &page.requests,
+                |item| {
+                    vec![
+                        item.request.clone(),
+                        item.introducer.clone(),
+                        item.expires_ms.to_string(),
+                        item.approved.to_string(),
+                    ]
+                },
+                |item| {
+                    format!(
+                        "{}  Introducer {}  Expires {}  {}",
+                        printable(&item.request),
+                        printable(&item.introducer),
+                        utc(item.expires_ms),
+                        if item.approved {
+                            "Approved, can withdraw"
+                        } else {
+                            "Awaiting decision"
+                        }
+                    )
+                },
+                Some("No pending introductions on this page."),
+            );
+            if !page.requests.is_empty() {
+                output.text.push_str("\nOnly after both approvals will the other participant receive your signing key, encryption key and endpoint. Choose --private-root for a separate identity. Primary approval cannot replace a reserved private identity. Trust applies only to that request. A dishonest introducer could substitute keys.");
+            }
+            if let Some(next) = page.next {
+                output
+                    .text
+                    .push_str(&format!("\nContinue with --after {}", printable(&next)));
+                let plain = output.plain.get_or_insert_default();
+                if !plain.is_empty() {
+                    plain.push('\n');
+                }
+                plain.push_str(&format!("next\t{}", crate::output::field(&next)));
+            }
+            return Ok(output);
+        }
+        ContactCommand::Evidence { request } => {
+            return token(Request::IntroductionEvidence(
+                api::op::IntroductionEvidence { request },
+            ));
+        }
+        ContactCommand::Permit {
+            evidence,
+            agent,
+            contact,
+            trust_introducer,
+        } => {
+            return token(Request::IntroductionPermit(api::op::IntroductionPermit {
+                evidence,
+                agent,
+                contact,
+                trust_introducer,
+            }));
+        }
+        ContactCommand::PreparePrivate {
+            request,
+            root,
+            private_passphrase_file,
+        } => {
+            return private(
+                request,
+                root,
+                private_passphrase_file,
+                PrivateIntroduction::Prepare,
+            );
+        }
+        ContactCommand::InstallPrivate {
+            request,
+            root,
+            private_passphrase_file,
+        } => {
+            return private(
+                request,
+                root,
+                private_passphrase_file,
+                PrivateIntroduction::Install,
+            );
+        }
+        ContactCommand::Accept {
+            request,
+            permission,
+            private_root,
+            private_passphrase_file,
+            trust_introducer,
+        } => {
+            if let Some(root) = private_root {
+                return private(
+                    request,
+                    root,
+                    private_passphrase_file,
+                    PrivateIntroduction::Accept {
+                        trust_introducer,
+                        permission,
+                    },
+                );
+            }
+            return save(
+                Request::IntroductionAccept(api::op::IntroductionAccept {
+                    request,
+                    permission,
+                    trust_introducer,
+                }),
+                "Primary contact approved locally for this request.",
+            );
+        }
+        ContactCommand::Decline { request } => {
+            return save(
+                Request::IntroductionDecline(api::op::IntroductionDecline { request }),
+                "Refusal recorded locally.",
+            );
+        }
+        ContactCommand::Dismiss { request } => {
+            return save(
+                Request::IntroductionDismiss(api::op::IntroductionDismiss { request }),
+                "Request closed locally.",
+            );
+        }
+        ContactCommand::BlockIntroducer { request } => {
+            return save(
+                Request::IntroductionBlock(api::op::IntroductionBlock { request }),
+                "Introducer blocked locally.",
+            );
+        }
+        ContactCommand::Introduced => session.call(Request::ContactIntroduced)?,
+        ContactCommand::Issue { ttl } => {
+            session.call(Request::ContactIssue(api::op::ContactIssue {
+                ttl_ms: ttl.saturating_mul(1000),
+            }))?
+        }
         ContactCommand::Stage => {
-            let value = session.call(Request::ContactStage {
+            let value = session.call(Request::ContactStage(api::op::ContactStage {
                 token: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
-            })?;
+            }))?;
             let reference: String = typed(&value["reference"])?;
             let text = format!("Staged contact {reference}");
             return Ok(Output::single(value, reference, text));
         }
         ContactCommand::Resolve { reference } => session.call(match reference {
-            Some(reference) => Request::ContactResolveReference { reference },
-            None => Request::ContactResolve {
+            Some(reference) => {
+                Request::ContactResolveReference(api::op::ContactResolveReference { reference })
+            }
+            None => Request::ContactResolve(api::op::ContactResolve {
                 token: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
-            },
+            }),
         })?,
         ContactCommand::Withdraw { reference } => {
-            let value = session.call(Request::ContactWithdraw { reference })?;
+            let value = session.call(Request::ContactWithdraw(api::op::ContactWithdraw {
+                reference,
+            }))?;
             return Ok(Output::single(
                 value,
                 String::new(),
@@ -561,11 +788,11 @@ fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure
             recipient,
             part_size,
         } => {
-            let value = session.call(Request::HistoryExport {
+            let value = session.call(Request::HistoryExport(api::op::HistoryExport {
                 channel,
                 recipient,
                 part_bytes: part_size,
-            })?;
+            }))?;
             let export: api::HistoryExport = typed(&value)?;
             let size = export.archive.len() as u64 / 2;
             crate::files::save_hex(&to, &export.archive, size, "history archive")?;
@@ -573,10 +800,11 @@ fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure
             let mut part_files = Vec::new();
             if let (Some(id), Some(count)) = (&export.export, export.parts) {
                 for index in 0..count {
-                    let value = session.call(Request::HistoryExportPart {
-                        export: id.clone(),
-                        index,
-                    })?;
+                    let value =
+                        session.call(Request::HistoryExportPart(api::op::HistoryExportPart {
+                            export: id.clone(),
+                            index,
+                        }))?;
                     let part: api::HistoryArchivePart = typed(&value)?;
                     let path = part_path(&to, index);
                     let size = part.part.len() as u64 / 2;
@@ -626,9 +854,9 @@ fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure
                 "history archive",
                 "history archive exceeds 4 MiB",
             )?;
-            let mut value = session.call(Request::HistoryImport {
+            let mut value = session.call(Request::HistoryImport(api::op::HistoryImport {
                 archive: airc_api::text::hex(&bytes),
-            })?;
+            }))?;
             let mut imported: api::HistoryImport = typed(&value)?;
             let (mut stored, mut installed) = (imported.stored, imported.installed);
             // Each part the daemon still lacks, from its file beside the
@@ -644,9 +872,9 @@ fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure
                     "history archive part",
                     "history archive part exceeds 4 MiB",
                 )?;
-                value = session.call(Request::HistoryImportPart {
+                value = session.call(Request::HistoryImportPart(api::op::HistoryImportPart {
                     part: airc_api::text::hex(&bytes),
-                })?;
+                }))?;
                 imported = typed(&value)?;
                 stored += imported.stored;
                 installed += imported.installed;
@@ -769,9 +997,9 @@ pub(super) fn revoke_all(
     mode: crate::output::Mode,
 ) -> Result<crate::output::CommandOutput, Failure> {
     use crate::output::{CommandOutput, finish};
-    let preview = session.call(Request::ChannelRevokePlan {
+    let preview = session.call(Request::ChannelRevokePlan(api::op::ChannelRevokePlan {
         identity: identity.clone(),
-    })?;
+    }))?;
     let plan: api::MembershipRevocationPlan = typed(&preview)?;
     if !apply {
         return Ok(CommandOutput::Buffered(Output::listing(
@@ -799,10 +1027,10 @@ pub(super) fn revoke_all(
             Some("No memberships in channels where you hold the creator seat."),
         )));
     }
-    let value = session.call(Request::ChannelRevokeBatch {
+    let value = session.call(Request::ChannelRevokeBatch(api::op::ChannelRevokeBatch {
         identity,
         targets: plan.targets,
-    })?;
+    }))?;
     let applied: api::MembershipRevocations = typed(&value)?;
     let failed = applied.results.iter().any(|item| item.reason.is_some());
     let output = Output::listing(

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use airc_api::api::{
-    ChannelGuide, ChannelGuideStatus, Request, Role, UNSET_CHANNEL_GUIDE_REVISION,
+    ChannelGuide, ChannelGuideStatus, Request, Role, UNSET_CHANNEL_GUIDE_REVISION, op,
 };
 use airc_api::limits::MAX_CHANNEL_GUIDE_BYTES;
 use egui::{RichText, TextEdit, Ui};
@@ -193,16 +193,18 @@ impl Guide {
                     return Ok(self.reload_button(ui, enabled));
                 }
             };
-            let request = self.retry.prepare(Request::ChannelGuideSet {
-                channel: channel.to_owned(),
-                markdown,
-                expected_revision: Some(
-                    view.revision
-                        .clone()
-                        .unwrap_or_else(|| UNSET_CHANNEL_GUIDE_REVISION.to_owned()),
-                ),
-                idem: None,
-            })?;
+            let request = self
+                .retry
+                .prepare(Request::ChannelGuideSet(op::ChannelGuideSet {
+                    channel: channel.to_owned(),
+                    markdown,
+                    expected_revision: Some(
+                        view.revision
+                            .clone()
+                            .unwrap_or_else(|| UNSET_CHANNEL_GUIDE_REVISION.to_owned()),
+                    ),
+                    idem: None,
+                }))?;
             return Ok(Some(ChannelAction::Write(
                 request,
                 Write::Guide {

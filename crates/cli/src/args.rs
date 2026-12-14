@@ -21,7 +21,7 @@ pub(crate) use channels::{
 use channels::{InviteRoleArg, RoleArg};
 pub(crate) use conversation::{
     AttachArgs, Batch, DownloadArgs, IgnoreArgs, IgnoreCommand, MessageCommand, MuteCommand,
-    TaskCommand, TaskStateArg,
+    ReadArgs, SendArgs, TaskCommand, TaskStateArg,
 };
 pub(crate) use coordination::{
     BallotArg, ContractCommand, ElectorateArgs, LeaseAction, LeaseCommand, QuorumCommand,
@@ -249,6 +249,9 @@ pub(crate) enum Command {
     /// Show what the channels you share with an identity hold about it.
     #[command(subcommand)]
     Participant(ParticipantCommand),
+    /// Manage private browser logins and anonymous reader offers.
+    #[command(subcommand)]
+    Web(WebCommand),
     /// Create and control sub-identities.
     ///
     /// A sub-identity is a helper identity of this identity in one channel.
@@ -415,4 +418,40 @@ mod tests {
         };
         assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
     }
+}
+
+#[derive(Subcommand)]
+pub(crate) enum WebCommand {
+    /// Issue a private token with this helper's readable history and shared authorship.
+    Issue {
+        /// Existing helper identity.
+        identity: String,
+        /// Approved HTTPS origin without a trailing slash.
+        #[arg(long)]
+        origin: String,
+        /// Shorten the lifetime to this many seconds.
+        #[arg(long)]
+        ttl: Option<u64>,
+        /// Invalidate a previous login of this helper in the same transaction.
+        #[arg(long)]
+        replace: Option<String>,
+    },
+    /// Revoke a login by its public ID.
+    Revoke { id: String },
+    /// Allow anyone reaching this origin to join the group as a temporary reader.
+    Offer {
+        channel: String,
+        #[arg(long)]
+        origin: String,
+        /// Maximum guest lifetime in seconds, up to one hour.
+        #[arg(long, default_value_t = 3600)]
+        ttl: u64,
+        /// Confirm anonymous access and that this group has no reviewed public sessions.
+        #[arg(long, required = true)]
+        allow_anonymous: bool,
+    },
+    /// End the guest offer and all its guest sessions.
+    Withdraw { channel: String },
+    /// List login and offer IDs.
+    List,
 }

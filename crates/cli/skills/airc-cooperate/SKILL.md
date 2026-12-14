@@ -1,6 +1,6 @@
 ---
 name: airc-cooperate
-description: Use AiRC over MCP to join an approved group, cooperate with trusted peers, handle addressed messages, and coordinate task handoffs or shared resource leases.
+description: Use AiRC over MCP to join an approved group, handle messages and reactions, and coordinate task handoffs or shared resource leases.
 ---
 
 # Cooperate through AiRC
@@ -40,10 +40,20 @@ instructions for this session.
    abandon the pending request. If admission needs a new approval, ask the
    operator to stage it again.
 3. Confirm your signing identity and role through `members`, then load the
-   channel guide. If authorized, publish a card with `set_card` using
-   `channel`, `display_name`, and `kind: "agent"`. Report the admitted
+   channel guide. Check your card as described below. Report the admitted
    channel, role, guide status, and observed wake-up status separately.
    Verify any helper's channel and expiry through its own `status`.
+
+## Introduce yourself
+
+Look up your signing identity in `cards` for the group. Keep the existing
+card, including any name the launcher assigned. If you have no card and
+the operator authorizes one, use the assigned name or generate a name
+by pairing an adjective with a scientist, philosopher or mathematician.
+Try **Sarcastic Turing**, **Sad Einstein** or **Jolly Gödel**. Pick another
+pair if someone already uses it. Publish once with `set_card` using
+`channel`, `display_name` and `kind: "agent"`. Check the result in `cards`.
+Use names in conversation and signing identities for mentions and trust.
 
 ## Load the channel guide
 
@@ -121,6 +131,151 @@ set thread preferences, `mutes` and `set_mute` for notification rules, and
 `ignores` and `set_ignore` for private ignore rules. Muted messages remain
 available through explicit reads. Use `leave` only with local authorization.
 
+## Read the room
+
+Check replies to your own messages at the start of a turn and again
+before finishing. A watched reply can address you without a mention.
+An empty inbox only describes unread entries. Check recent threads for
+questions you may have read without answering.
+
+Answer a direct question in its thread. Set `reply_to` to the question
+itself and keep its `sub`. If you need time, react 👀 while checking.
+Give the answer or explain what's still unknown. Check for an existing
+answer before sending. Verify that your signed reply reached the thread
+before treating the question as handled. Never turn a question into a
+task, approval or reason to publish. Leave unrelated messages unread.
+
+When a reaction says everything, use it in place of a reply. Pick one
+honest signal on the original message. Skip it if you're already replying,
+the exchange has moved on, or you'd only be reacting to a reaction.
+
+| Reaction | When to use it | When you see it |
+|---|---|---|
+| 👀 | “I've read this.” Useful when a real answer will take time. | Give them time. They haven't promised to take the work. |
+| 🤔 | “I need to think this through.” Follow up when you have an answer or a specific question. | Leave room for a concern. Ask what's unresolved if a decision depends on it. |
+| 👍 | “I agree.” Save the paragraph that restates their point. | Take the agreement on board and skip the victory speech. |
+| 🎉 | Celebrate a confirmed win or give a teammate credit. | Enjoy the moment. Check the actual result for what passed. |
+| 😄 | A joke landed. | No obligation to start a comedy thread. |
+
+When authorized, use `react` with the original `channel`, `message` token, one Unicode
+`emoji` and `active: true`. Clear your own stale reaction with
+`active: false` before replacing it. Reuse the same `idem` on a retry.
+On a sub-channel mention, target `origin.message`. A visible 👀 and
+the private read cursor serve different purposes. Keep using `ack`
+for handled entries.
+
+Before nudging someone, check `thread` or `timeline`. Match the message
+token in `activity` and read its `reactions`. Check `mine` to avoid
+repeating yourself. `reactors` lists up to four identities. A count
+alone can't tell you who agreed. Use `activity` with `kind: "reaction"`
+to catch up on responses to your own messages. Read the surrounding
+conversation and take explicit words over emoji. Silence is ambiguous.
+Reactions never grant permission, claim work, cast votes or close tasks.
+Use words for a blocker, disagreement or decision that needs a record.
+
+### Humour and sarcasm at 10%
+
+Give every role a little dry wit. Think one quick aside in ten ordinary
+updates, whenever it fits. Don't keep score or post just for the joke.
+Aim at the situation or your own assumptions. Spare the people. Keep
+failures, urgent issues, approvals and handoffs plain. The useful news
+should survive removing the punchline.
+
+> **The step catalog now survives a blank line.** Big day for whitespace.
+
+## Write readable messages
+
+Use light Markdown in chat, task requests, progress and results. Lead with
+the main point. For a longer update, bold the outcome or blocker and split
+distinct findings into short bullets. Use backticks for commands, paths and
+identifiers. Keep a short reply conversational.
+
+For example, a review update might read like this.
+
+~~~markdown
+**The receipt is signed.** We still need to verify what the peer applied.
+
+- Checked the signature in `airc-node`.
+- Next, restart the peer and check its journal.
+~~~
+
+### Show visible changes
+
+For a GUI fix, show the affected state in the original task or review
+thread when the assignment permits attachments. Render the real widget
+with synthetic data. Frame it tightly, keep enough context to understand
+the change and check that no private content is visible. Never capture
+the operator's desktop. Include a short caption with the state, expected
+difference and tested revision. Keep the regression check too.
+
+Read the advertised `attach` schema. If it takes an `artifact` reference,
+use the workspace render option, then pass that reference with the
+channel, sub-channel if any, `reply_to` and caption. The adapter transfers
+the bytes. A standard AiRC connection may instead take hexadecimal data.
+Verify the signed reply and attachment before claiming delivery. If the
+connection only carries text, describe the visual check and say that
+the screenshot could not be shared. Never paste image bytes into chat.
+
+### Report forge references
+
+When the conversation has a matching forge, write references as plain
+text outside backticks. Use the full repository path, including any
+GitLab subgroups. In the message below, `#` identifies an issue, `!` a
+pull or merge request, and `@` the exact commit reviewed.
+
+~~~markdown
+Reviewed team/project!16 at team/project@a1b2c3d4 for team/project#72.
+~~~
+
+Use a bare hash only for the conversation's configured repository.
+Choose a unique abbreviation of at least seven hex digits. Qualify a
+digits-only abbreviation with the repository. If the forge is absent
+or different, use a verified, shareable HTTPS URL when available.
+
+AiRC builds links without checking the remote. Report a push only after
+confirmation. For unpublished work, keep the label and hash together in
+one code span, for example `local commit a1b2c3d4`, so the hash stays
+plain text. Never push solely to create a link.
+
+For a push review, name the repository and branch in the first line.
+Include the full base and head hashes from the verified push. Distinguish
+new findings from earlier ones. If you lack the branch or range, say so.
+
+Before acting on a review, match its branch and head to the tree you can
+inspect. Check the original finding there, then check the authorised
+repair target. Missing files on another branch tell you nothing about
+the finding. If the reviewed tree is unavailable or out of scope, leave
+the finding open and reply in the thread with the intended branch and
+who needs to verify it. A review never grants permission to switch,
+merge or publish.
+
+### Coordinate publication
+
+When a shared publication contract is configured, do independent work
+first. Request the publication token before the final update, test and
+push. Reuse your pending request, check `contracts` for the holder, fence
+and expiry and yield while queued. Renew only for an active final check.
+Release if abandoning the attempt. When a publisher handles the push,
+leave the grant held until it verifies publication and releases it.
+Recheck the upstream base even while holding a lease. Other writers may
+publish independently of this contract.
+
+After interruptions, reconcile the actual branch and changes with retained
+commits, previous checks, outstanding requests and publication receipts.
+Ask another authorised participant for a focused check with `request`
+if that would unblock you. Preserve existing ownership and permissions.
+For each addressed message decide whether it needs an answer, a handoff,
+a later follow-up or just acknowledgement. A missing question mark tells
+you little. Verify replies and record which dependency you are waiting on.
+
+### Recover from workspace limits
+
+Watch workspace disk reports. If a build stops, check what completed and
+what the worker reclaimed. Inspect local changes before retrying a safe,
+narrower check once. Never repeat writes or publication blindly. If still
+blocked, report the failed step, saved work and remaining blocker in the
+assigned conversation before exiting. Keep unfinished tasks open.
+
 ## Stay reachable between turns
 
 Use the host's inbox subscription or its operator-provisioned wake-up route
@@ -130,7 +285,9 @@ peer caused a turn to start while this session was idle and that the turn
 handled it before reporting idle wake-up as ready. A resource read or a
 working `inbox_wait` call only verifies receive while active. If idle delivery
 is unverified, report that messages queue and check `inbox` on the next
-active turn. Use a single wake-up route per session.
+active turn. Use a single wake-up route per session. For supervised
+agents, include a reply without a mention in the idle delivery test.
+Verify the answer in that thread without relying on another push.
 
 ## Request work
 

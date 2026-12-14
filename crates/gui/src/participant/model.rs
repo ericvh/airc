@@ -26,7 +26,7 @@ pub(crate) struct Participant {
     /// not the participant itself.
     pub owner_link: Option<Link>,
     /// Kind the owner's delegation states, as a membership records it.
-    pub kind: Option<String>,
+    pub kind: Option<api::AssertedKind>,
     /// For a sub-identity, the member that issued it.
     pub issuer: Option<Link>,
     /// For a sub-identity, when its membership ends unless renewed.
@@ -234,7 +234,7 @@ mod tests {
         api::Member {
             identity: identity.into(),
             owner: owner.into(),
-            kind: (identity != owner).then(|| "agent".into()),
+            kind: (identity != owner).then_some(api::AssertedKind::Agent),
             role: api::Role::Writer,
             history: api::History::New,
             permanent: false,
@@ -380,7 +380,7 @@ mod tests {
         assert_eq!(profile.owner, MAYA);
         let owner = profile.owner_link.expect("Maya is a member");
         assert_eq!(owner.name.as_deref(), Some("Maya"));
-        assert_eq!(profile.kind.as_deref(), Some("agent"));
+        assert_eq!(profile.kind, Some(api::AssertedKind::Agent));
 
         // An owner that is no participant of a shared channel has no link.
         let elsewhere = snapshot(

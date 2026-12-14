@@ -16,16 +16,17 @@ pub(super) fn execute(command: SubchannelCommand, session: &Session) -> Result<O
             idem,
         } => written(
             "Announced",
-            session.call(Request::SubchannelCreate {
+            session.call(Request::SubchannelCreate(api::op::SubchannelCreate {
                 channel,
                 name,
                 parent,
                 description,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         SubchannelCommand::List { channel } => {
-            let value = session.call(Request::SubchannelList { channel })?;
+            let value =
+                session.call(Request::SubchannelList(api::op::SubchannelList { channel }))?;
             let subchannels: Vec<api::Subchannel> = list(&value, "subchannels")?;
             Ok(Output::listing(
                 value,
@@ -58,21 +59,21 @@ pub(super) fn execute(command: SubchannelCommand, session: &Session) -> Result<O
         }
         SubchannelCommand::Rename { scope, name } => written(
             "Renamed with",
-            session.call(Request::SubchannelRename {
+            session.call(Request::SubchannelRename(api::op::SubchannelRename {
                 channel: scope.channel,
                 sub: scope.sub,
                 name,
                 idem: scope.idem.idem,
-            })?,
+            }))?,
         ),
         SubchannelCommand::Describe { scope, description } => written(
             "Updated with",
-            session.call(Request::SubchannelDescribe {
+            session.call(Request::SubchannelDescribe(api::op::SubchannelDescribe {
                 channel: scope.channel,
                 sub: scope.sub,
                 description,
                 idem: scope.idem.idem,
-            })?,
+            }))?,
         ),
         SubchannelCommand::Archive(_) | SubchannelCommand::Reopen(_) => {
             let archived = matches!(command, SubchannelCommand::Archive(_));
@@ -86,12 +87,12 @@ pub(super) fn execute(command: SubchannelCommand, session: &Session) -> Result<O
                 } else {
                     "Reopened with"
                 },
-                session.call(Request::SubchannelArchive {
+                session.call(Request::SubchannelArchive(api::op::SubchannelArchive {
                     channel: scope.channel,
                     sub: scope.sub,
                     archived,
                     idem: scope.idem.idem,
-                })?,
+                }))?,
             )
         }
         SubchannelCommand::Subscribe { .. } | SubchannelCommand::Subscriptions { .. } => {
@@ -100,13 +101,13 @@ pub(super) fn execute(command: SubchannelCommand, session: &Session) -> Result<O
                     channel,
                     patterns,
                     idem,
-                } => Request::SubchannelSubscribe {
+                } => Request::SubchannelSubscribe(api::op::SubchannelSubscribe {
                     channel,
                     patterns,
                     idem: idem.idem,
-                },
+                }),
                 SubchannelCommand::Subscriptions { channel } => {
-                    Request::SubchannelSubscriptions { channel }
+                    Request::SubchannelSubscriptions(api::op::SubchannelSubscriptions { channel })
                 }
                 _ => unreachable!(),
             };

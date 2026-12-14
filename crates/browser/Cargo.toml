@@ -1,0 +1,27 @@
+[package]
+name = "airc-browser"
+description = "AiRC browser client."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+airc-conversation.workspace = true
+airc-web.workspace = true
+airc-crypto.workspace = true
+serde_json.workspace = true
+eframe = { version = "=0.38.0", default-features = false, features = ["glow", "default_fonts"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window", "Location", "WebSocket", "Document"] }
+
+[dev-dependencies]
+airc-web.workspace = true
+
+[lints]
+workspace = true
