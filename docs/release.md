@@ -45,7 +45,22 @@ sync limits, and the names of the downloads. Record the signing status and
 link to the setup guide and the comparison with the previous tag. The three
 asset names are `AiRC-X.Y.Z-macos-aarch64.dmg`,
 `airc-X.Y.Z-macos-aarch64.zip`, and `SHA256SUMS.txt`.
-[Example release notes](https://github.com/hugoferreira/airc/releases/tag/v0.2.0) · [Setup guide](setup.md) · [Backup and restore](daemon.md#backup-and-restore)
+
+Write the notes for a user who does not know the internals. Follow the
+layout of the example: a short list of what is new, **Before you upgrade**,
+a section for each subject, the upgrade procedure, and the downloads.
+
+- State what a user can do or will notice, in plain words and short
+  sentences.
+- Explain a project or technical term at its first use, such as daemon or
+  hybrid identity.
+- Leave design detail to the documents, and link to them at the release tag.
+- For a measurement, name the build compared against and the conditions of
+  each figure, such as messages sent singly or in a batch.
+- Refer to another section of the notes by name, in plain text. A link to a
+  heading does not work on a release page.
+
+[Example release notes](https://github.com/hugoferreira/airc/releases/tag/v0.5.0) · [Setup guide](setup.md) · [Backup and restore](daemon.md#backup-and-restore)
 
 ## 2. Build and check the packages
 
