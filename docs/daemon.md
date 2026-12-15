@@ -587,6 +587,7 @@ airc init
 airc init --suite post-quantum
 airc init --suite hybrid             # suite 0x0003
 airc daemon run                      # public iroh relays
+airc daemon run --daemonize          # detach on Unix
 airc daemon run --relay https://relay.example
 airc daemon run --no-relay           # socket addresses only
 airc daemon run --relay-only         # no direct paths
@@ -602,7 +603,24 @@ airc daemon check                    # can this build start the daemon?
 
 `--loopback` binds direct paths to `127.0.0.1` only. No port opens on another interface, so the system firewall does not ask about it; peers on other machines reach the daemon through relays alone. The process tests run their daemons this way.
 
-`daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM, and as the service also for a replaced program file (see [Program check](#program-check)).
+By default, `daemon run` stays in the foreground and writes one line to
+stderr when the socket accepts requests. On Unix, `--daemonize` starts
+the daemon in a separate session. The command prints `Daemon started`
+and exits successfully once the new daemon accepts local requests.
+Peers may still be offline. With `--json` the result is an empty object.
+With `--quiet` success produces no output.
+
+The detached daemon cannot prompt. For protected keys, supply
+`--passphrase-file FILE`, set `$AIRC_PASSPHRASE_FILE`, or use the
+credential store. The command reports startup errors and stops the child
+if it fails to signal readiness within 30 seconds. Run in the foreground
+to see ongoing diagnostics. Detached mode discards them.
+
+Use `airc daemon status` and `airc daemon stop` with the same state
+directory. Both modes also stop on SIGINT or SIGTERM. Detaching does
+not register a service or arrange a restart at login. On macOS, the
+launchd service also stops for a replaced program file
+(see [Program check](#program-check)).
 
 While active the daemon advances the node every 500 ms and initiates sync
 every 2 s with connected peers. After three quiet maintenance
@@ -780,7 +798,7 @@ The daemon follows its program file, the path it was started from (on macOS as i
 - `daemon run` reads the identity of the program file before it loads the keys. Every 10 s the daemon reads the device, inode, size, and modification time of the program file, following symbolic links. A change makes a candidate. A candidate whose identity is unchanged at the next check is run by its absolute path as `airc --version`, with a limit of 10 s, and as `airc --state-dir DIR --no-input --json daemon check`, with a limit of 120 s, since it may copy and upgrade a long journal. A command still running at its limit is killed, and the copy of the journal its check left is removed. Both commands must exit successfully. The reported release must be at least as recent as the running one, and the check must report a `reads_version` at least as high as any existing `journal_version`.
 - A rejected candidate is logged once with the reason and checked again only after the file changes again. A missing file is logged once and never accepted.
 - A service daemon (see [Service](#service-macos)) that accepts a candidate stops accepting connections, and stops reading requests on the connections that are open. Requests it read finish within at most 10 s (a request that waits counts from the end of its wait until its answer is written). A request it reads after that point is dropped without effect, and its connection ends without an answer: a client that sees the connection end before an answer can send the request again to the restarted daemon, with the same retry key where the request takes one. The daemon ends pending waits (`changes`, and `message_read`, `message_wait`, `message_fetch`, and `attachment_get` with a wait) as `daemon stop` does, and exits with status 75. launchd starts the new file. The log names both versions.
-- A foreground daemon keeps running. `status` reports `restart_needed` with the accepted `version` and the `program` path, the change counter advances, and the log records it once. The field is cleared, and the counter advances, when the program file is again the build the daemon started from.
+- A foreground or detached daemon keeps running. `status` reports `restart_needed` with the accepted `version` and the `program` path, the change counter advances, and the log records it once. The field is cleared, and the counter advances, when the program file is again the build the daemon started from.
 - Builds with debug assertions, which the process tests run, read the interval in milliseconds from `$AIRC_TEST_PROGRAM_CHECK_MS` and the limit for requests in progress from `$AIRC_TEST_PROGRAM_DRAIN_MS`. Release builds ignore both.
 
 ### Service (macOS)
@@ -796,6 +814,7 @@ airc service kill                         # stop, stay registered
 airc service info
 ```
 
+- The service commands accept daemon options except `--daemonize`.
 - A state directory has one service. Its label is `airc.daemon.` and 16 hexadecimal digits: the 64-bit FNV-1a hash of the directory's canonical path.
 - `start` writes `~/Library/LaunchAgents/LABEL.plist`; `run` writes `service.plist` in the state directory, which launchd does not read at login. Both load the definition into `gui/UID` with `launchctl bootstrap` and return once the daemon answers on its socket, at most 60 s later. A daemon that exits or does not answer in that time is unloaded, the definition is removed, and the command fails with `service_failed` and the last line the daemon logged.
 - The definition holds the path of the `airc` binary that wrote it, `--state-dir`, `--no-input`, the options of `daemon run` given, `--passphrase-file` when the keys are protected and a file is named by the option or `$AIRC_PASSPHRASE_FILE`, and `$AIRC_LOG` when set. A move of the binary or a change of options needs `service stop` and `service start`.
@@ -1829,8 +1848,8 @@ automatic DM targets when this flag is absent or false. Explicit targets
 from CLI or MCP require an upgraded authoring daemon for filtering.
 Its optional `release` field identifies the running daemon's build and
 protocol versions. Its optional `restart_needed` field, with `version` and
-`program`, is set when the [program check](#program-check) of a foreground
-daemon accepted a replaced program file; `airc daemon status` shows it as
+`program`, is set when the [program check](#program-check) of a foreground or
+detached daemon accepted a replaced program file; `airc daemon status` shows it as
 a `Restart:` line.
 When a known endpoint sends an incompatible version, `status` includes
 `version_notices` with the endpoint, layer (`sync` or `envelope`),

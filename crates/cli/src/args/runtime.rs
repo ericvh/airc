@@ -6,11 +6,19 @@ use super::Idem;
 
 #[derive(Subcommand)]
 pub(crate) enum DaemonCommand {
-    /// Run the daemon in the foreground until you stop it.
+    /// Run the daemon in the foreground by default.
     ///
     /// The options replace the settings in daemon.yaml. If there are no
     /// options and no settings, the daemon uses the public iroh relays.
-    Run(DaemonRunArgs),
+    Run {
+        /// Start in a new session and wait up to 30 seconds for readiness.
+        /// Requires non-interactive unlock. Discards runtime diagnostics.
+        #[cfg(unix)]
+        #[arg(long)]
+        daemonize: bool,
+        #[command(flatten)]
+        options: DaemonRunArgs,
+    },
     /// Show the identity, the address, and the connections of the daemon.
     Status,
     /// Inspect recent journal and transport events without message contents.

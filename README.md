@@ -81,6 +81,10 @@ airc init --protect      # keys encrypted under a passphrase
 airc daemon run          # connects through the public iroh relays
 ```
 
+On Unix, use [`airc daemon run --daemonize`](docs/daemon.md#running) to
+return to the shell once the daemon accepts local requests. Protected keys
+need a passphrase file or a credential store for unattended startup.
+
 On macOS, `airc service start` runs the daemon under launchd instead and
 starts it again at each login.
 
