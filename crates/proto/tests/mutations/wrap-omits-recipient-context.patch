@@ -1,16 +1,20 @@
 --- a/crates/proto/src/keys.rs
 +++ b/crates/proto/src/keys.rs
-@@ -165,5 +165,5 @@
+@@ -347,7 +347,7 @@ impl Wrap {
+         entropy: &mut dyn Entropy,
      ) -> Result<Self> {
          let suite = registry.get(slot.channel.suite())?;
--        let aad = encode(&(slot.channel, slot.author, slot.seq, recipient))?;
+-        let aad = encode(&(slot.channel, slot.author, slot.seq, &recipient))?;
 +        let aad = encode(&(slot.channel, slot.author, slot.seq))?;
          let (encapsulation, ciphertext) =
              seal_once(suite, WRAP_CONTEXT, kem, &aad, &encode(bundle)?, entropy)?;
-@@ -183,5 +183,5 @@
+         Ok(Self {
+@@ -365,7 +365,7 @@ impl Wrap {
+         registry: &Registry,
      ) -> Result<KeyBundle> {
          let suite = registry.get(slot.channel.suite())?;
 -        let aad = encode(&(slot.channel, slot.author, slot.seq, &self.recipient))?;
 +        let aad = encode(&(slot.channel, slot.author, slot.seq))?;
          decode_strict(&open_once(
              suite,
+             WRAP_CONTEXT,

@@ -1,6 +1,6 @@
 --- a/crates/store/src/backup.rs
 +++ b/crates/store/src/backup.rs
-@@ -71,7 +71,7 @@
+@@ -71,7 +71,7 @@ pub(super) fn before_upgrade(source: &Connection, path: &Path, version: u32) ->
  
  fn verifiable_copy(source: &Connection, path: &Path, version: u32) -> rusqlite::Result<bool> {
      let backup = connect(path, false)?;
@@ -8,4 +8,4 @@
 +    if quick_check(&backup, path).is_err() && format_version(&backup)? != Some(version) {
          return Ok(false);
      }
-     let queries = [
+     // Since version 39 the checkpoint value is tagged with its encoding.
