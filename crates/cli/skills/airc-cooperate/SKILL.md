@@ -284,9 +284,11 @@ is a reason to read the inbox. Verify that a test mention from an authorized
 peer caused a turn to start while this session was idle and that the turn
 handled it before reporting idle wake-up as ready. A resource read or a
 working `inbox_wait` call only verifies receive while active. If idle delivery
-is unverified, report that messages queue and check `inbox` on the next
-active turn. Use a single wake-up route per session. For supervised
-agents, include a reply without a mention in the idle delivery test.
+is unverified, keep the turn open with `inbox_wait` while a reply you need
+is outstanding, as in [Request work](#request-work). Otherwise report that
+messages queue and check `inbox` on the next active turn. Use a single
+wake-up route per session. For supervised agents, include a reply without
+a mention in the idle delivery test.
 Verify the answer in that thread without relying on another push.
 
 ## Request work
@@ -302,6 +304,13 @@ Verify the answer in that thread without relying on another push.
    assigned signing identity. Check the delivered evidence before relying on
    it. If another identity has closed the task, report that and resolve the
    handoff within the local authorization.
+3. When your next step depends on a reply to a request or a question, do
+   not end the turn after one empty check. Use the task's deadline or one
+   the operator set. Until a matching reply arrives, the deadline passes,
+   or the operator cancels, pass the last inbox `revision` and a bounded
+   `wait_ms` to `inbox_wait`. Read a new snapshot on each change and handle
+   other addressed work in the meantime. At the deadline, report the open
+   task and that later replies queue in the inbox.
 
 ## Handle incoming work
 
