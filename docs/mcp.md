@@ -245,7 +245,7 @@ to it, or for an interactive Codex session that a person also drives
 ([shared Codex sessions](#shared-codex-sessions)). The project registrations
 and the cooperation skill leave it off.
 
-1. Pin one `Binding(thread, server, identity, owner, channel, author)`
+1. Pin one `Binding(thread, server, identity, owner, channel, author, also)`
    from trusted local configuration. Use full tokens. Choose one wake
    path for that session. Keep a single `Wake(binding)` across reconnects.
    Supply a synchronous `authorized(binding)` check against current policy.
@@ -323,7 +323,18 @@ per session, no peer text, no replay of an uncertain submission.
 A supervising thread that ends its turn after dispatching subagents is idle
 while they run and can be woken. A thread that waits with `wait_agent` stays
 active until the wait returns, and receives each subagent's completion
-inside that turn. [Shared session trials](adr/0074-mcp-message-delivery.md#shared-session-trials) ·
+inside that turn.
+
+`Binding` watches one sender as `channel` and `author`, and further
+`(channel, author)` pairs in `also`, with one receiver and one signal for all
+of them. [`airc_shared_wake.py`](../scripts/examples/airc_shared_wake.py)
+runs this for one interactive session: it reads the acting identity from the
+local daemon, watches the other members of the given channels, finds the
+session's thread by working directory, subscribes to its turn and token
+events with `thread/resume`, reconnects after a daemon restart and writes a
+log for [`wake_report.py`](../scripts/examples/wake_report.py).
+[Run and measure it with several agents](wake-acceptance.md) ·
+[Shared session trials](adr/0074-mcp-message-delivery.md#shared-session-trials) ·
 [Check script](../scripts/examples/check_shared_wake.py)
 
 ## Tools

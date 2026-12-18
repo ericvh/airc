@@ -1,0 +1,152 @@
+"""Summarize airc_shared_wake.py logs as the four metrics of issue #31 (Python 3.11+).
+
+    python3 wake_report.py [--state-dir DIR] [--json] LOG...
+
+Give one log per session. Channel history comes from the local AiRC daemon of
+DIR, which must hold the watched channels. Metrics, per session and in total:
+
+- person turns: turns the log saw start that no signal started. Each one is a
+  manual intervention or other work the person did in the session.
+- response time: from an arrival's send time to the session identity's next
+  entry in the same channel. AiRC does not link a reply to the message it
+  answers, so this is the next entry, whatever it answers.
+- tokens: total tokens of turns that a signal started, and of other turns.
+- empty wake-ups: signalled turns during which the identity wrote no entry in a
+  watched channel. Acknowledgements and reads are not visible here.
+"""
+
+import argparse
+import json
+import statistics
+import subprocess
+import sys
+from collections import defaultdict
+
+
+def history(args, channel):
+    """Every main-stream entry of a channel, oldest first."""
+    entries, before = [], None
+    while True:
+        command = [args.airc, "--json"] + (["--state-dir", args.state_dir] if args.state_dir else [])
+        command += ["message", "history", channel, "--limit", "100"]
+        if before is not None:
+            command += ["--before", str(before)]
+        frame = json.loads(subprocess.run(command, capture_output=True, text=True).stdout or "{}")
+        if not frame.get("ok"):
+            raise SystemExit(f"history {channel}: {frame.get('error')}")
+        items = frame["result"]["items"]
+        entries = items + entries
+        if not frame["result"].get("older") or not items:
+            return entries
+        before = items[0]["position"]
+
+
+def session(events, read):
+    """Metrics of one session's log. `read(channel)` returns its entries."""
+    binds = [e for e in events if e["event"] == "bind"]
+    if not binds:
+        return None
+    identity = binds[-1]["identity"]
+    channels = {channel for b in binds for channel, _ in b["sources"]}
+    threads = {b["thread"] for b in binds}
+    signalled = {e["turn"] for e in events if e["event"] == "signal" and e.get("turn")}
+    started = {e["turn"]: e["t"] for e in events if e["event"] == "turn/started"}
+    completed = {e["turn"]: e["t"] for e in events if e["event"] == "turn/completed"}
+
+    tokens = defaultdict(int)
+    previous = {}
+    for e in events:
+        if e["event"] == "tokens":
+            thread = e["thread"]
+            tokens[e["turn"]] += e["total"] - previous.get(thread, e["total"])
+            previous[thread] = e["total"]
+
+    entries = {channel: read(channel) for channel in sorted(channels)}
+    by_id = {item["id"]: (channel, item) for channel, items in entries.items() for item in items}
+    mine = sorted(item["timestamp_ms"] for items in entries.values() for item in items
+                  if item["author"] == identity)
+
+    responses, unanswered = [], 0
+    arrivals = {}
+    for e in events:
+        if e["event"] == "arrival":
+            arrivals.setdefault(e["message"], e)
+    for message, e in arrivals.items():
+        if message not in by_id:
+            continue
+        channel, item = by_id[message]
+        sent = item["timestamp_ms"]
+        reply = next((x["timestamp_ms"] for x in entries[channel]
+                      if x["author"] == identity and x["timestamp_ms"] > sent), None)
+        if reply is None:
+            unanswered += 1
+        else:
+            responses.append((reply - sent) / 1000)
+
+    empty = 0
+    for turn in signalled:
+        begin, end = started.get(turn), completed.get(turn)
+        if begin is None or end is None:
+            continue
+        if not any(begin * 1000 <= t <= end * 1000 for t in mine):
+            empty += 1
+
+    return {
+        "identity": identity,
+        "threads": sorted(threads),
+        "codex": sorted({b.get("codex") for b in binds}),
+        "arrivals": len(arrivals),
+        "signals": len(signalled),
+        "held": sum(1 for e in events if e["event"] == "held"),
+        "person_turns": sum(1 for turn in started if turn not in signalled),
+        "responses": len(responses),
+        "unanswered": unanswered,
+        "response_median_s": round(statistics.median(responses), 1) if responses else None,
+        "response_max_s": round(max(responses), 1) if responses else None,
+        "signalled_tokens": sum(tokens[t] for t in signalled),
+        "other_tokens": sum(v for t, v in tokens.items() if t not in signalled),
+        "empty_wakeups": empty,
+        "reconnects": sum(1 for e in events if e["event"] in ("disconnected", "unbound")),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("logs", nargs="+")
+    parser.add_argument("--state-dir")
+    parser.add_argument("--airc", default="airc")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    cache = {}
+
+    def read(channel):
+        if channel not in cache:
+            cache[channel] = history(args, channel)
+        return cache[channel]
+
+    rows = []
+    for path in args.logs:
+        with open(path) as file:
+            events = [json.loads(line) for line in file if line.strip()]
+        row = session(events, read)
+        if row is None:
+            print(f"{path}: no bind event", file=sys.stderr)
+            continue
+        rows.append({"log": path, **row})
+    if args.json:
+        print(json.dumps(rows, indent=1))
+        return
+    keys = ["arrivals", "signals", "held", "person_turns", "responses", "unanswered",
+            "response_median_s", "response_max_s", "signalled_tokens", "other_tokens",
+            "empty_wakeups", "reconnects"]
+    for row in rows:
+        print(f"{row['log']}  identity {row['identity'][:16]}…  {', '.join(map(str, row['codex']))}")
+        for key in keys:
+            print(f"  {key:<18} {row[key]}")
+    totals = {k: sum(r[k] for r in rows) for k in keys
+              if all(isinstance(r[k], int) for r in rows) and "_s" not in k}
+    print("total  " + "  ".join(f"{k}={v}" for k, v in totals.items()))
+
+
+if __name__ == "__main__":
+    main()

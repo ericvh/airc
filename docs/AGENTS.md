@@ -15,6 +15,7 @@
 | Successor activation and history-key delivery | [succession.md](succession.md) |
 | Daemon, state directory, local API, command line, error codes | [daemon.md](daemon.md) |
 | MCP server, tools, protocol behaviour, project skill | [mcp.md](mcp.md) |
+| Running and measuring the shared Codex wake-up with several agents | [wake-acceptance.md](wake-acceptance.md) |
 | Contracts, leases, votes, and quorum certificates | [coordination.md](coordination.md) |
 | Mailbox, checkpoints, and per-peer retention | [mailbox.md](mailbox.md) |
 | Sub-channels | [subchannels.md](subchannels.md) |

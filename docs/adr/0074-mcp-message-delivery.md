@@ -538,6 +538,17 @@ The first connection reported Codex 0.177.4.
   thread was idle, then signalled once. Both checks passed twice on Codex
   0.177.4. The 32 adapter controls in `test_airc_wake.py` passed, including
   the shared client's.
+- **Launcher and report.** The check now runs
+  [`airc_shared_wake.py`](../../scripts/examples/airc_shared_wake.py) with two
+  senders and summarizes its log with
+  [`wake_report.py`](../../scripts/examples/wake_report.py). A second client
+  receives a thread's turn and token events only after `thread/resume`;
+  without it, only status changes arrive. After `thread/resume` the session
+  kept showing signals and running the person's turns. The check passed on
+  Codex 0.177.4: both senders were signalled, the message during the
+  person's turn was held, and the report counted two arrivals, two signals,
+  one person turn and two wake-ups that wrote nothing. The launcher's
+  reconnect and rebind paths were not exercised.
 
 The daemon's updater installed Codex 0.179.0 during the exploratory runs,
 and the `wait_agent` run reported 0.179.0. The runs between the first
