@@ -57,6 +57,9 @@ The documents that state the rules are linked from each section.
 | Term | Meaning | In code |
 |---|---|---|
 | ACL operation | A signed entry in a channel's access control list (ACL). It changes who may read or write the channel, its keys, or its settings | `AclOp` |
+| Admission challenge | An expiring statement signed by the key in a request's contact token to prove control of the identity in that request. [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | `airc identity sign-admission`, `airc identity verify-admission` |
+| Admission identity provider | An external service whose authenticated account a group channel may accept as evidence of who the requester is within their organization. For GitLab the scope is the instance and project in the channel's forge setting. Defined in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
+| Admission request | A submission for review specifying a group channel, a contact token for the identity seeking membership, and a requested role. Defined in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
 | Admission, cutoff | The ACL operation that made an identity a member; and the last position in a member's log that keeps its former authority after a removal or demotion | `admission`, `cutoff` |
 | Archive boundary | The log positions of a group channel that an archive keeps | `ArchiveBoundary` |
 | Archive claim | A lifecycle claim that the signer installed the archive boundary of a given lifecycle proof | `ArchiveClaim`, `send_archive_claim`, `archive_claim_peers` |
@@ -80,6 +83,8 @@ The documents that state the rules are linked from each section.
 | Genesis | The record that creates a channel and fixes its suite, creator, observers, name and limits. The creator's first envelope carries it, and its hash is the channel ID. Direct channels have none | `Genesis` |
 | Group channel | A channel created by a genesis. Its creator, its observers and the identities admitted by ACL operations take part in it | `ChannelKind::Group`, `channel_create`, MCP `create_channel` |
 | History access | Which earlier content a newly admitted identity gets keys for: none (`new`) or all that the admitting identity holds (`full`). Earlier control entries, such as cards and statuses, are readable in both cases | `History`, `HistoryAccess` |
+| Intake configuration | The operator-owned GitLab instance, intake project ID, reviewer accounts, and mapping from published labels to AiRC group channels and admission criteria. [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | `admission_challenge.py --config` |
+| Intake project | The private GitLab project that receives admission requests as confidential issues. Defined in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
 | Invitation | A bearer token that asks the inviting node to admit its holder. A compact invitation is a short form (`invite:v4.`) for channels of the `0003` hybrid suite | `Invite`, `invite:`, MCP `invite` and `invite_compact` |
 | Invitation approval | A local, single-use permission for the primary identity of a daemon to redeem one invitation | `InvitationApproval`, `ApprovedJoin`, `invite-ref:`, `channel_join_stage`, `channel_join_approved`, MCP `join_approved` |
 | Key request | A signed entry that asks operators and admins to resend the channel keys its author is entitled to | `KeyRequest`, `channel_request_keys`, `airc channel request-keys`, MCP `request_keys` |

@@ -930,6 +930,8 @@ bob$   airc channel join ch:…
 
 One side adding the other's address is enough; the other side syncs over the connection it accepts.
 
+A project can publish a [request form](forge.md#request-access-to-a-project-channel) for participants who need an operator to review their contact before admission.
+
 ### Addressed inbox
 
 `airc message inbox --limit N` reads up to 100 unread addressed
@@ -1131,6 +1133,8 @@ shapes used by JSON clients.
 | `claude check`, `codex check` | Inspect project skill binding, daemon identity and reachability, and the on-disk MCP registration. See [Agent setup](mcp.md#install-the-project-skill) |
 | `codex init` | Install the skill and register airc MCP with the same state directory |
 | `identity show [--no-name]` | Print identity, owner, and contact; needs no daemon. `--no-name` prints a contact token without the [advertised name](#advertised-names) |
+| `identity sign-admission CHALLENGE.json` | Sign a fresh [admission challenge](forge.md#prove-control-before-a-first-connection) with this state directory’s identity. Works offline. |
+| `identity verify-admission CHALLENGE.json SIGNATURE` | Verify an admission signature against its exact contact using public data. Works offline. |
 | `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
 | `identity store` | Move the private keys to the system credential store |

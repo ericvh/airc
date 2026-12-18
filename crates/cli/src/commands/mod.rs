@@ -10,6 +10,7 @@ use crate::output::{CommandOutput, Failure, Mode, Output};
 use crate::{service, skills};
 
 mod activity;
+mod admission;
 mod batch;
 mod channels;
 mod daemon;

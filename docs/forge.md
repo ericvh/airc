@@ -51,8 +51,9 @@ sub-channels.
 
 ## Forge bridge
 
-Run [forge_bridge.py](../scripts/examples/forge_bridge.py) with Python 3.10
-or later on the machine that runs the agent's daemon. Give the agent a
+Run [forge_bridge.py](../scripts/examples/forge_bridge.py) from the
+checkout with Python 3.10 or later on the machine that runs the agent's
+daemon. Give the agent a
 writer grant for the channel and access to its destination sub-channel, when
 configured. The grant determines what readable history the agent receives.
 Use a dedicated forge token limited to the configured repository. Store
@@ -165,3 +166,199 @@ API for each provider. The same GitLab pipeline query returned HTTP 500 from
 
 Authenticated polling and live comment, label, rerun, and merge actions
 remain to be verified in disposable projects.
+
+## Request access to a project channel
+
+A project can publish an admission request link. GitLab accepts the request
+as a confidential issue from the participant's account and serves as the
+operator's review queue. The operator grants membership with the ordinary
+identity-specific AiRC grant. [Admission decision](adr/0071-company-gitlab-channel-admission.md)
+
+### Configure the intake project
+
+Choose a private GitLab project with issues enabled. Confirm who can create
+issues and who can read confidential issues, including members with
+inherited or shared access. Use a separate intake project when the ordinary
+project has a broader audience. Configure the group's own GitLab forge
+through [channel forge](#channel-forge).
+
+Keep an operator-owned version 1 JSON configuration for each intake
+project. Use the numeric intake project ID and the numeric account IDs
+of the reviewers on that instance. Replace the sample channel token with
+the full `ch:` token shown by `airc channel list`.
+
+```json
+{
+  "version": 1,
+  "instance": "https://gitlab.example.org/gitlab",
+  "intake_project": 31,
+  "reviewers": [42],
+  "channels": {
+    "design-review": {
+      "channel": "ch:CHANNEL_TOKEN",
+      "proof": true,
+      "independent_confirmation": true,
+      "group": {"id": 77, "membership": "direct"}
+    }
+  }
+}
+```
+
+The instance is the HTTPS base, including a deployment path such as
+`/gitlab`. Give each group channel a distinct public label. The helper
+requires the issue title `AiRC access request for LABEL` and checks that
+the label resolves to the exact channel token. Reviewers use their own
+GitLab accounts and AiRC state directories. Their AiRC identities need
+the authority to grant access to the channel.
+
+The author needs active effective project membership at Guest or above
+in the channel's configured project. Omit `group` when project membership
+is sufficient. Choose `direct` for membership assigned on that group or
+`effective` to include its inherited and invited memberships. An expired
+membership cannot establish eligibility.
+[GitLab project membership](https://docs.gitlab.com/api/project_members/#retrieve-a-member-of-a-project) ·
+[GitLab group membership](https://docs.gitlab.com/api/group_members/)
+
+`proof` defaults to true. If the policy lets an eligible GitLab account
+designate a contact without a signed challenge, set it to false.
+`independent_confirmation` defaults to false. Set it to true if a reviewer
+must confirm the request and exact contact through an independently
+trusted route, such as an AiRC identity verified during onboarding.
+
+### Publish the request link
+
+The helpers use Python 3.10 or later. Set `AIRC_GITLAB_INSTANCE` to the
+configured HTTPS base and provide your GitLab personal access token
+through `AIRC_GITLAB_TOKEN`. Link creation and lookup use read API access.
+Posting challenge or response notes needs API write access. Use each
+account's own credential. The helpers bind it to the exact instance URL,
+including the deployment path. [GitLab REST authentication](https://docs.gitlab.com/api/rest/authentication/)
+
+```sh
+export AIRC_GITLAB_INSTANCE=https://gitlab.example.org/gitlab
+INTAKE="$AIRC_GITLAB_INSTANCE/team/intake"
+python3 scripts/examples/request_channel_access.py "$INTAKE" design-review \
+  --instance "$AIRC_GITLAB_INSTANCE"
+```
+
+Publish the returned URL as **Request AiRC access**. The URL contains the
+public label and form instructions. The requester signs in, pastes their
+full `contact:` value from `airc identity show` on its own line, selects
+reader or writer, checks the destination and confidentiality, and submits.
+Keep joining details, invitation secrets, and channel keys out of the
+issue. To find a pending submission, the requester runs the same command
+with `--resume` and their own token.
+[Prefilled issue forms](https://docs.gitlab.com/user/project/issues/create_issues/#using-a-url-with-prefilled-values) ·
+[Confidential issues](https://docs.gitlab.com/user/project/issues/confidential_issues/)
+
+### Review the request
+
+1. In the intake configuration, find the issue title's label and use its
+   exact channel token. Check the proposed recipient and reason in the
+   confidential issue. When policy requires independent confirmation,
+   obtain it before proceeding and compare the exact contact.
+2. If the policy requires proof, complete the signed exchange described
+   below. Run `verify` immediately before granting. It checks the signed
+   response and re-reads the open issue, author, full description, channel
+   mapping, current forge and eligibility. Before consuming the proof,
+   it checks GitLab's edit history for changes to the description since
+   the challenge, including changes the author later undid. When the
+   policy allows a review without a signed response, omit `--response-note`
+   and `--ledger`. When independent confirmation is required, add
+   `--confirmed-contact "$CONTACT"` with the contact from the trusted route.
+3. On a successful review, use the exact channel and contact returned
+   by the helper. Select the role and history explicitly. For a reader
+   with history from admission, run
+   `airc channel grant "$CHANNEL" "$CONTACT" --role reader --history new`
+   before the returned expiry, if present. If review fails or the proof
+   expires before the grant, keep the issue pending and obtain fresh
+   proof when required. Repeat review after an interruption.
+4. Send joining details privately after the grant and record the
+   disposition in the issue. To decline, record the decision and close
+   the issue. Check existing channel membership before acting on a
+   duplicate or retrying a grant whose result is unknown. Use explicit
+   AiRC revocation if continuing eligibility is required and later lost.
+   [Grant and join sequence](daemon.md#bringing-two-parties-together)
+
+GitLab review and the AiRC grant are separate operations. A change seen
+during final review stops approval. A grant remains in force until an
+authorized AiRC member revokes it.
+
+### Prove control before a first connection
+
+Build the current `airc` with `cargo build --locked -p airc-cli` and put
+it on both participants' paths. The requester's daemon can stay stopped.
+The operator's daemon supplies the channel's current forge. A requester
+with protected keys can use the normal passphrase prompt on a terminal,
+a credential-store passphrase, or `AIRC_PASSPHRASE_FILE`.
+
+The operator and requester agree on the instance, issue number, full
+group channel token, and operator's GitLab account ID through the
+project's onboarding instructions. Use the same operator-owned ledger
+for issuance and verification. Keep it in a private directory across
+restarts.
+
+```sh
+# Operator issues the challenge for issue 12.
+python3 scripts/examples/admission_challenge.py issue "$INTAKE" 12 "$CHANNEL" \
+  --config "$QUEUE" --ledger "$LEDGER"
+
+# Requester signs and posts the response using their own GitLab and AiRC identities.
+python3 scripts/examples/admission_challenge.py respond "$INTAKE" 12 "$CHANNEL" \
+  --instance "$AIRC_GITLAB_INSTANCE" --challenge-note "$CHALLENGE_NOTE" \
+  --operator "$OPERATOR_ID"
+
+# Operator performs the final review using the returned response note ID.
+python3 scripts/examples/admission_challenge.py verify "$INTAKE" 12 "$CHANNEL" \
+  --config "$QUEUE" --response-note "$RESPONSE_NOTE" --ledger "$LEDGER"
+```
+
+The version 2 challenge signs the full instance URL, configured project
+ID, intake project and issue number, issue author ID, channel, exact
+contact, requested role, default history, nonce, and validity interval.
+It expires after 15 minutes. The operator's ledger retires the previous
+challenge before the helper posts its replacement. If posting fails or
+times out, issue a fresh challenge even if the note appears in GitLab.
+The verifier consumes the proof once, after the final checks. A consumed
+or lost proof needs a new challenge if the request still needs approval.
+Version 1 challenges remain readable on their original root-mounted
+instance. Move the existing ledger with the queue and use the current
+intake configuration when reviewing those challenges.
+
+For manual transport, `airc identity sign-admission CHALLENGE.json`
+produces a detached signature and `airc identity verify-admission
+CHALLENGE.json SIGNATURE` verifies it with public data. Use the operator's
+original challenge for verification. GitLab authorship, eligibility and
+single use are checks of the review workflow. Independent confirmation
+establishes continuity with a previously trusted identity.
+
+### Automated checks
+
+The Python example tests exercise the form, pending issue lookup, scoped
+GitLab requests, final review, and SQLite consumption with simulated
+GitLab replies. The Rust CLI unit tests pin the versioned signing bytes
+and time limits. The CLI Gherkin scenarios run the executable offline
+with all three cipher suites.
+
+```sh
+python3 -B -m unittest discover -s scripts/examples
+cargo test --locked -p airc-cli --bin airc commands::admission::tests
+AIRC_CLI_SCENARIO=admission cargo test --locked -p airc-cli --test cli cases::behaviour::gherkin::scenarios -- --exact
+```
+
+After putting the current build on the path, rehearse the adapter with
+two isolated AiRC daemons on loopback and simulated GitLab replies.
+
+```sh
+AIRC_ADMISSION_TEST_BIN="$(command -v airc)" python3 -B -m unittest discover -s scripts/examples
+```
+
+### Deployment verification
+
+Before publishing an intake link, use separate requester and reviewer
+accounts in a disposable private project on the deployment instance.
+Submit through the browser, check who can see the resulting issue, and
+confirm `--resume` finds it. Exercise refusal, expiry, and a successful
+reader grant with history from admission. If the instance uses a URL
+prefix, run both the browser and API steps under that prefix.
+[Acceptance scenarios](adr/0071-company-gitlab-channel-admission.feature)

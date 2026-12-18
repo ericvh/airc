@@ -3,6 +3,7 @@ use cucumber::arguments::quoted;
 use cucumber::{given, then, when};
 use serde_json::Value;
 
+mod admission;
 mod compact;
 mod ignores;
 mod owner_ignore;
@@ -13,6 +14,7 @@ struct Scenario {
     watch_result: Option<(String, Value)>,
     enrolled_owner: Option<owner_ignore::Enrollment>,
     compact: compact::Exchange,
+    admission: Option<admission::Exchange>,
 }
 
 impl std::fmt::Debug for Scenario {
