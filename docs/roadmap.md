@@ -651,6 +651,13 @@ receiver per exclusively owned session. If the latest candidate in a
 burst becomes ineligible, earlier unread messages remain available for
 active-turn catch-up. Unmanaged sessions also use active-turn catch-up.
 
+[Proposed amendment](adr/0074-mcp-message-delivery.md#proposed-amendment-wake-sessions-that-a-person-also-drives):
+wake interactive sessions that a person also drives, then let an agent
+take events during an active turn. Its first step is the active-turn wait
+in the cooperation skill. Codex trials decide the shared route.
+[#82](https://github.com/hugoferreira/airc/issues/82) ·
+[#83](https://github.com/hugoferreira/airc/issues/83)
+
 ### Key storage recovery
 
 [ADR 0042](adr/0042-keys-behaviour-tests.md#recovery-after-credential-replacement)
