@@ -7,7 +7,7 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from airc_subscription import InboxSubscription, SUBSCRIPTION, URI
-from airc_wake import Binding, ClaudeStream, Codex, Wake
+from airc_wake import Binding, ClaudeStream, Codex, SharedCodex, Wake
 from isolated_mcp import Registration
 
 
@@ -69,6 +69,8 @@ class WakeTests(IsolatedAsyncioTestCase):
         self.assertEqual(params["tool"], "inbox_arrival")
         self.assertEqual(params["arguments"], {"channel": "channel", "author": "sender"})
         self.allowed = self.current.pop("allowed", True)
+        # A person can start a turn after this sample and before the signal.
+        self.status = self.current.pop("person", self.status)
         if self.current.pop("error", False):
             return {"isError": True, "structuredContent": {}}
         return {"structuredContent": self.current}
@@ -249,6 +251,32 @@ class WakeTests(IsolatedAsyncioTestCase):
             await self.wake.run(self.host, subscription)
         subscription.wait.assert_not_called()
         self.assertEqual(self.signals, [])
+
+
+class SharedCodexTests(WakeTests):
+    """The same controls hold for a thread that a person also drives."""
+
+    def setUp(self):
+        super().setUp()
+        self.host = SharedCodex(self.rpc, lambda b: b == self.binding and self.allowed)
+
+    def fixed(self):
+        return {"threadId": "session",
+                "input": [{"type": "text", "text": "Addressed AiRC messages are ready."}]}
+
+    async def test_fixed_signal_busy_coalescing_and_cooldown(self):
+        await self.play(self.sample(1), self.sample(2, status="active"), self.sample(3),
+                        self.sample(3), self.sample(4), self.sample(5, time=30))
+        self.assertEqual([p["wait_ms"] for p in self.calls],
+                         [10000, 1000, 10000, 10000, 1000, 10000])
+        self.assertEqual(self.signals, [self.fixed()] * 2)
+
+    async def test_a_turn_started_before_the_signal_keeps_the_arrival_pending(self):
+        await self.play(self.sample(1), self.sample(2, person="active"),
+                        self.sample(2, status="active"), self.sample(2), self.sample(2))
+        self.assertEqual([p["wait_ms"] for p in self.calls],
+                         [10000, 1000, 1000, 10000, 10000])
+        self.assertEqual(self.signals, [self.fixed()])
 
 
 class SubscriptionTests(IsolatedAsyncioTestCase):

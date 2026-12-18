@@ -1,8 +1,10 @@
-"""Opt-in inbox wake for a host that exclusively owns turn submission.
+"""Opt-in inbox wake for a host session.
 
-The embedding client supplies its authenticated RPC connection, a lock shared by
-ALL submissions and a live local policy. Never attach this to a shared session.
-See docs/mcp.md for connection lifecycle and the required ownership contract.
+Codex and ClaudeStream need a host that exclusively owns turn submission: the
+embedding client supplies its authenticated RPC connection, a lock shared by
+ALL submissions and a live local policy. SharedCodex attaches to a Codex thread
+that a person also drives through the shared app-server daemon, and signals
+only while that thread is idle. See docs/mcp.md for both contracts.
 """
 
 import asyncio
@@ -60,6 +62,30 @@ class Codex:
             "threadId": binding.thread, "input": [],
             "toolOutput": {"name": "airc_inbox",
                            "output": "Addressed AiRC messages are ready."},
+        })
+
+
+class SharedCodex(Codex):
+    """A Codex thread on the shared app-server daemon that a person also drives.
+
+    The lock covers only this client's submissions. Other clients can start a
+    turn at any time, and App Server applies `turn/start` on an active thread
+    to that turn, so the status is read again directly before the signal.
+    The signal is a visible fixed user message.
+    """
+
+    SIGNAL = "Addressed AiRC messages are ready."
+
+    def __init__(self, rpc, authorized):
+        super().__init__(rpc, asyncio.Lock(), authorized)
+
+    async def signal(self, binding):
+        """Return False when the thread is busy and nothing was submitted."""
+        if not await self.idle(binding):
+            return False
+        return await self.rpc("turn/start", {
+            "threadId": binding.thread,
+            "input": [{"type": "text", "text": self.SIGNAL}],
         })
 
 
@@ -215,10 +241,13 @@ class Wake:
                 elif sequence > consumed and entry["message"] == self._last_message:
                     consumed = sequence
                 elif sequence > consumed and idle and time.monotonic() >= self._next_signal:
+                    state = consumed, self._last_message, self._next_signal
                     consumed = sequence
                     self._last_message = entry["message"]
                     self._next_signal = time.monotonic() + 30
-                    await host.signal(binding)
+                    if await host.signal(binding) is False:
+                        # Nothing was submitted: keep the arrival pending.
+                        consumed, self._last_message, self._next_signal = state
 
             # Wait outside the submission lock. Busy turns can finish without
             # another inbox change, so retry pending work on a shorter timeout.

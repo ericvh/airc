@@ -241,7 +241,9 @@ An active agent uses `inbox`, `fetch_message` and `ack`. A subscription
 or a changed revision alone gives no authority to start a turn.
 The [Python 3.11+ example](../scripts/examples/airc_wake.py) is for a local
 application that exclusively owns a running session and every submission
-to it. The project registrations and the cooperation skill leave it off.
+to it, or for an interactive Codex session that a person also drives
+([shared Codex sessions](#shared-codex-sessions)). The project registrations
+and the cooperation skill leave it off.
 
 1. Pin one `Binding(thread, server, identity, owner, channel, author)`
    from trusted local configuration. Use full tokens. Choose one wake
@@ -297,6 +299,32 @@ remain the agent's responsibility.
 
 [Reproduce the tool-only trials](adr/0074-mcp-message-delivery.md#host-wake-trials) ·
 [Run isolated subscription trials](adr/0074-mcp-message-delivery.md#isolated-subscription-trials)
+
+### Shared Codex sessions
+
+An interactive `codex` session runs on the shared app-server daemon unless
+it is started with `--no-daemon`. A second client reaches the daemon's
+control socket, named in the `socketPath` that
+`codex app-server daemon start` prints, as a WebSocket. It lists the session
+with `thread/loaded/list` and reads its status with `thread/read`.
+
+Construct `SharedCodex(rpc, authorized)` for that client and pass it to
+`Wake.run` as for `Codex`. Pin the binding to the session's thread and to an
+AiRC registration that the session itself loads. Its lock covers only its own
+submissions: the person can submit at any time. `turn/start` on an active
+thread applies the input to that turn, so the client reads the status again
+directly before each signal. When the thread is busy it submits nothing and
+keeps the arrival pending until the thread is idle. The signal is the fixed
+user message `Addressed AiRC messages are ready.`, which the session shows.
+A turn that the person starts between that read and the signal receives the
+signal as added input. Other rules of the exclusive client apply: one receiver
+per session, no peer text, no replay of an uncertain submission.
+
+A supervising thread that ends its turn after dispatching subagents is idle
+while they run and can be woken. A thread that waits with `wait_agent` stays
+active until the wait returns, and receives each subagent's completion
+inside that turn. [Shared session trials](adr/0074-mcp-message-delivery.md#shared-session-trials) ·
+[Check script](../scripts/examples/check_shared_wake.py)
 
 ## Tools
 
