@@ -46,7 +46,7 @@ The browser protocol crate `airc-web` uses the existing `base64`, `zeroize`,
 | `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |
 | `clap_mangen` 0.3 | `airc-cli` | `airc man` | Nothing; new command |
 | `toml_edit` 0.25 | `airc-cli` | Edit project Codex configuration while preserving comments and other settings | Nothing; new config editing |
-| `rustix` 1.1 (`process`) | `airc-cli` on macOS, `airc-api` on Unix | Real user ID for the launchd `gui/UID` domain and a process existence check for older local daemon registrations | Running `/usr/bin/id -u` |
+| `rustix` 1.1 (`process`) | `airc-cli` and `airc-api` on Unix | New session for detached daemons (`setsid`), real user ID for the launchd `gui/UID` domain and a process existence check for older local daemon registrations | Running `/usr/bin/id -u` |
 | `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
 | `schemars` 1 | `airc-api`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
 | `rusqlite` 0.43 (`bundled`) | `airc-store`, `airc-cli` (test), `airc-runtime` (test) | Daemon and mailbox checkpoints, durable appends, compaction, and testing compaction blocked by a reader | The journal file format: header, length and payload checks, cutting off an interrupted record |

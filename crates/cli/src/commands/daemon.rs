@@ -1,4 +1,7 @@
-//! Foreground daemon lifecycle and status commands.
+//! Daemon lifecycle and status commands.
+
+#[cfg(unix)]
+mod background;
 
 use airc_api::api::{self, Request};
 use std::process::ExitCode;
@@ -25,11 +28,22 @@ pub(super) fn execute(
 ) -> Result<CommandOutput, Failure> {
     let paths = &session.paths;
     match command {
-        DaemonCommand::Run(args) => {
-            // The program file's identity is read before anything slow.
-            let program = program_check(paths);
-            let passphrase = input.unlock(paths)?;
-            run_daemon(paths, args, passphrase, program)
+        DaemonCommand::Run {
+            options,
+            #[cfg(unix)]
+            daemonize,
+        } => {
+            let start = |ready: &dyn Fn()| {
+                // Read the program file's identity before anything slow.
+                let program = program_check(paths);
+                let passphrase = input.unlock(paths)?;
+                run_daemon(paths, options, passphrase, program, ready)
+            };
+            #[cfg(unix)]
+            if daemonize {
+                return background::run(start);
+            }
+            start(&|| eprintln!("airc: daemon running for {}", paths.dir.display()))
         }
         command => report(command, session).map(CommandOutput::Buffered),
     }
@@ -38,7 +52,7 @@ pub(super) fn execute(
 fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> {
     let paths = &session.paths;
     match command {
-        DaemonCommand::Run(_) => unreachable!("handled by execute"),
+        DaemonCommand::Run { .. } => unreachable!("handled by execute"),
         DaemonCommand::Changes { after, wait } => {
             let value = session.call(Request::Changes(api::op::Changes {
                 after,
@@ -344,6 +358,7 @@ fn run_daemon(
     args: DaemonRunArgs,
     passphrase: Option<SecretString>,
     program: Option<ProgramCheck>,
+    ready: &dyn Fn(),
 ) -> Result<CommandOutput, Failure> {
     super::init_service_diagnostics();
     let loopback = args.loopback;
@@ -382,11 +397,8 @@ fn run_daemon(
         .enable_all()
         .build()
         .map_err(|e| failure("daemon_failed", e.to_string()))?;
-    let dir = paths.dir.display().to_string();
     let ended = runtime
-        .block_on(airc_daemon::run_with_browser(options, web, || {
-            eprintln!("airc: daemon running for {dir}");
-        }))
+        .block_on(airc_daemon::run_with_browser(options, web, ready))
         .map_err(|e| failure(e.code(), e.to_string()))?;
     match ended {
         Ended::Stopped => Ok(CommandOutput::Buffered(Output {

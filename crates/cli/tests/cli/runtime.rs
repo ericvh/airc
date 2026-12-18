@@ -810,3 +810,85 @@ fn contains_chat(paths: &airc_state::Paths, ciphertext: &[u8]) -> bool {
             .any(|part| file.windows(16).any(|window| window == part))
     })
 }
+
+#[cfg(unix)]
+mod daemonize {
+    use crate::common::{Party, WAIT, eventually};
+    use airc_api::api::Request;
+    use serde_json::json;
+
+    const RUN: &[&str] = &[
+        "daemon",
+        "run",
+        "--daemonize",
+        "--no-relay",
+        "--loopback",
+        "--no-input",
+    ];
+
+    struct Detached(Party);
+
+    impl Drop for Detached {
+        fn drop(&mut self) {
+            let _ = self.0.call_result(&Request::Stop);
+        }
+    }
+
+    fn stop(party: &Party) {
+        party.json(&["daemon", "stop"]);
+        let socket = party.dir.join("daemon.sock");
+        eventually(
+            "waiting for detached daemon shutdown",
+            || !socket.exists(),
+            || format!("{} still exists", socket.display()),
+        );
+    }
+
+    #[test]
+    fn releases_pipes_and_is_ready_when_launcher_exits() {
+        let detached = Detached(Party::new("background"));
+        let party = &detached.0;
+        // A surviving child holding either pipe open would hang a caller
+        // that captures the launcher's output, even after a successful exit.
+        let output = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut launch = tokio::process::Command::from(party.command(RUN));
+                launch.kill_on_drop(true).stdin(std::process::Stdio::null());
+                tokio::time::timeout(WAIT, launch.output())
+                    .await
+                    .expect("launcher did not release its pipes")
+                    .unwrap()
+            });
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(output.stdout, b"Daemon started\n");
+        assert!(party.json(&["daemon", "status"])["contact"].is_string());
+        let activity = ["daemon", "activity"];
+        let run = party.json(&activity)["run"].clone();
+        assert!(!run.is_null());
+        assert_eq!(party.error(RUN), ("daemon_already_running".into(), 1));
+        assert_eq!(party.json(&activity)["run"], run);
+        stop(party);
+    }
+
+    #[test]
+    fn reports_startup_errors_and_honors_output_modes() {
+        let missing = Detached(Party::uninitialized("missing"));
+        assert_eq!(missing.0.error(RUN), ("not_initialized".into(), 1));
+        let detached = Detached(Party::new("json"));
+        assert_eq!(detached.0.json(RUN), json!({}));
+        stop(&detached.0);
+        for (flag, expected) in [("--quiet", ""), ("--plain", "Daemon started\n")] {
+            let detached = Detached(Party::new("output"));
+            let args = [&[flag][..], RUN].concat();
+            assert_eq!(
+                detached.0.plain(&args, None),
+                (expected.into(), String::new(), 0)
+            );
+            stop(&detached.0);
+        }
+    }
+}
