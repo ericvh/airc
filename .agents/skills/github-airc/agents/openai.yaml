@@ -1,0 +1,4 @@
+interface:
+  display_name: "GitHub for AiRC"
+  short_description: "Review feedback, pull request context, CI failures, comments and pushes in one call each"
+  default_prompt: "Use $github-airc to list outstanding review feedback on open AiRC pull requests."
