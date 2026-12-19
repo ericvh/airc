@@ -64,6 +64,6 @@ Measured on 2026-12-19 over the 51 Claude Code sessions of this project (808 `gh
 | Read one pull request's context | `gh pr view --json comments,files…`: 4,600 tokens for #86 | `pr 86`: 300 tokens |
 | Read a failed run | `gh run view --log-failed`: 43,000 tokens for run 49374762540 | `ci --run 49374762540 --lines 8`: 565 tokens, ending at each job's result line |
 | `gh` hints | 13 outputs carried about 180 tokens each, filtered by hand in 8 commands | dropped |
-| Push and verify | 160 pushes, 51 with a check of the remote head in the same call, the rest followed by `git status` or `git log` | `ship`: 1 call, 1 line of output |
+| Push and verify | 160 pushes, 51 of them with a check of the result in the same call | `ship`: 1 call that checks the remote head, 1 line of output |
 
 Commit messages and their attribution lines (6,600 tokens across 263 commits) are content, so `ship` does not shorten them.
