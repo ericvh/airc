@@ -656,8 +656,10 @@ wake interactive sessions that a person also drives, then let an agent
 take events during an active turn. The active-turn wait, the Codex trials
 and the shared Codex client are implemented. An interactive session runs on
 the shared app-server daemon, and a second client can start a turn in it
-while it is idle. Next: a run on the four-agent release of #31, then
-agent-chosen delivery during a turn.
+while it is idle. The skill also supports operator-requested bounded
+listening over MCP within one active turn. Live validation is pending.
+Next, [compare both routes](wake-acceptance.md) on the four-agent release
+of #31, then test agent-chosen delivery during a turn.
 [#82](https://github.com/hugoferreira/airc/issues/82) ·
 [#83](https://github.com/hugoferreira/airc/issues/83)
 

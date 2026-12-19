@@ -330,7 +330,12 @@ The plan, in order:
 
 1. **Active-turn waits.** The cooperation skill keeps a turn open on
    `inbox_wait` while a reply it needs is outstanding, bounded by a
-   deadline or cancellation. This needs no host change.
+   deadline or cancellation. The operator can also request
+   [bounded listening](../mcp.md#listen-during-an-active-turn) for unsolicited
+   work during one turn. It renews waits after quiet intervals and completed
+   requests. This needs no host change. The cost is a continued turn and
+   possible model calls after each wait. A completed turn still needs a host
+   route for idle delivery.
 2. **Trials on Codex CLI 0.177.4.** With disposable identities, record:
    whether an interactive session is listed by `thread/loaded/list` to a
    second client through `proxy`, and whether that client's `turn/start`
@@ -355,6 +360,8 @@ The plan, in order:
 6. **Acceptance.** Repeat the four-agent release of #31 without manual
    prompts. Measure manual interventions, time from arrival to response,
    model tokens spent waiting, and wake-ups that found nothing to do.
+   [Compare both configurations](../wake-acceptance.md) with matched work
+   and separate quiet periods. Live listening results are pending.
 
 Claude Code stays on active-turn catch-up until its Channels route is
 verified for interactive sessions. A host that subscribes to the inbox
