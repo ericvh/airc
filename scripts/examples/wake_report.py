@@ -11,6 +11,9 @@ DIR, which must hold the watched channels. Metrics, per session and in total:
   session identity's next entry in the same channel. Both times come from the
   receiving machine's clock. AiRC does not link a reply to the message it
   answers, so this is the next entry, whatever it answers.
+- sent to response: from the arrival's send time to that same entry. It adds
+  transport, sync and the launcher's polling, and any difference between the
+  sender's and the receiver's clocks.
 - tokens: total tokens of turns that a signal started, and of other turns.
   Codex reports a cumulative total per thread, so a turn's usage is the rise
   over the previous total seen on the same connection. A turn whose first
@@ -40,6 +43,12 @@ def history(args, channel):
         if not result.get("older") or not items:
             return entries
         before = ["--before", str(items[0]["position"])]
+
+
+def spread(name, seconds):
+    """Median and maximum of `seconds`, or None for both when it is empty."""
+    return {f"{name}_median_s": round(statistics.median(seconds), 1) if seconds else None,
+            f"{name}_max_s": round(max(seconds), 1) if seconds else None}
 
 
 def session(events, read):
@@ -75,7 +84,7 @@ def session(events, read):
     mine = sorted(item["timestamp_ms"] for items in entries.values() for item in items
                   if item["author"] == identity)
 
-    responses, unanswered = [], 0
+    responses, sent_to_responses, unanswered = [], [], 0
     arrivals = {}
     for e in events:
         if e["event"] == "arrival":
@@ -83,7 +92,7 @@ def session(events, read):
     for message, e in arrivals.items():
         if message not in by_id:
             continue
-        channel, _ = by_id[message]
+        channel, item = by_id[message]
         observed = e["t"] * 1000
         reply = next((x["timestamp_ms"] for x in entries[channel]
                       if x["author"] == identity and x["timestamp_ms"] > observed), None)
@@ -91,6 +100,7 @@ def session(events, read):
             unanswered += 1
         else:
             responses.append((reply - observed) / 1000)
+            sent_to_responses.append((reply - item["timestamp_ms"]) / 1000)
 
     empty = 0
     for turn in signalled:
@@ -110,8 +120,8 @@ def session(events, read):
         "person_turns": sum(1 for turn in started if turn not in signalled),
         "responses": len(responses),
         "unanswered": unanswered,
-        "response_median_s": round(statistics.median(responses), 1) if responses else None,
-        "response_max_s": round(max(responses), 1) if responses else None,
+        **spread("response", responses),
+        **spread("sent_to_response", sent_to_responses),
         "signalled_tokens": sum(tokens[t] for t in seen & signalled & measured),
         "signalled_tokens_missing": len((seen & signalled) - measured),
         "other_tokens": sum(tokens[t] for t in (seen - signalled) & measured),
@@ -148,12 +158,13 @@ def main():
         print(json.dumps(rows, indent=1))
         return
     keys = ["arrivals", "signals", "held", "person_turns", "responses", "unanswered",
-            "response_median_s", "response_max_s", "signalled_tokens", "signalled_tokens_missing",
+            "response_median_s", "response_max_s", "sent_to_response_median_s",
+            "sent_to_response_max_s", "signalled_tokens", "signalled_tokens_missing",
             "other_tokens", "other_tokens_missing", "empty_wakeups", "reconnects"]
     for row in rows:
         print(f"{row['log']}  identity {row['identity'][:16]}…  {', '.join(map(str, row['codex']))}")
         for key in keys:
-            print(f"  {key:<18} {row[key]}")
+            print(f"  {key:<26} {row[key]}")
     totals = {k: sum(r[k] for r in rows) for k in keys
               if all(isinstance(r[k], int) for r in rows) and "_s" not in k}
     print("total  " + "  ".join(f"{k}={v}" for k, v in totals.items()))

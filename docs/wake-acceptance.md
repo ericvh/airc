@@ -14,6 +14,7 @@ the examples in `scripts/examples`.
 |---|---|
 | Manual interventions | Turns a person started in a bound session, from the launcher log |
 | Arrival to response | The launcher's first observation of an arrival to the session identity's next entry in the same channel |
+| Sent to response | The arrival's send time to that same entry, including delivery delay |
 | Tokens while waiting | Tokens of turns that a signal started, and of other turns, with the number of each whose usage is missing |
 | Unnecessary wake-ups | Signalled turns in which the identity wrote no entry in a watched channel |
 
@@ -93,8 +94,10 @@ Post the output on #31 with:
   report cannot tell an intervention from unrelated work.
 - The response time is to the next entry of the identity in that channel,
   whatever it answers. Replies in sub-channels are not read.
-- The response time excludes delay before the launcher saw the arrival:
-  transport, sync and the launcher's polling.
+- The arrival-to-response time excludes delay before the launcher saw the
+  arrival: transport, sync and the launcher's polling. The sent-to-response
+  time includes it, and also any difference between the sender's and the
+  receiver's clocks; compare it across machines only with synchronized clocks.
 - Token usage is the rise in the thread's cumulative total over the previous
   update on the same connection. The first update after a bind or reconnect,
   and one after the total fell, set a new baseline; their turns, and started

@@ -46,6 +46,7 @@ class ReportTests(TestCase):
         self.assertEqual(row["person_turns"], 1)
         self.assertEqual((row["responses"], row["unanswered"]), (1, 2))
         self.assertEqual(row["response_median_s"], 11.0)
+        self.assertEqual(row["sent_to_response_median_s"], 12.0)
         self.assertEqual((row["signalled_tokens"], row["signalled_tokens_missing"]), (700, 0))
         # The person's turn holds the first update after binding: no baseline.
         self.assertEqual((row["other_tokens"], row["other_tokens_missing"]), (0, 1))
@@ -59,6 +60,8 @@ class ReportTests(TestCase):
         events = [self.events[0], {"t": 110, "event": "arrival", "message": "m1"}]
         row = session(events, channel.get)
         self.assertEqual((row["responses"], row["response_median_s"]), (1, 1.0))
+        # The same reply, from the sender's timestamp: it skips the write at 105 s.
+        self.assertEqual(row["sent_to_response_median_s"], 11.0)
 
     def tokens(self, *updates):
         """A bound log with one signalled turn per `(turn, total)` update, or a raw event."""
