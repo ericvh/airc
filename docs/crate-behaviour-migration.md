@@ -137,7 +137,7 @@ hand and leaves the secrets out.
 Tokio entry points, and the step-argument parsing that more than one
 test target uses (`arguments::names`, `arguments::quoted`,
 `arguments::rows`). The
-CLI, Crypto, Daemon, Keys, Node, Protocol, Runtime, State and Store runners use it.
+CLI, Crypto, Daemon, Keys, MCP, Node, Protocol, Runtime, State and Store runners use it.
 Step definitions, scenario state, fixtures,
 boundary observations, and domain assertions stay in their owning
 crates. A helper moves into `airc-testing` once a second test target
@@ -902,3 +902,14 @@ a soft file descriptor limit of 4096 for the daemon fixtures. Whether
 the failure is a flaky test or a resource limit is not established.
 ADR 0046 requires it to be resolved before its migration uses this baseline.
 [Daemon window tests](../crates/gui/src/app/tests/daemon_window.rs)
+
+### Integration
+
+[ADR 0040](adr/0040-integration-behaviour-tests.md) starts with MCP task
+exchange over stdio. The feature preserves the pending wait's request
+identity, the returned task and result IDs, provenance, and a ping while
+the wait is pending. The second scenario reuses the same wait steps and
+observes an empty wait after acknowledgement. The native mixed test
+stays for the families ADR 0048 owns. Desktop notifications are not
+migrated.
+[Study](integration-behaviour-study.md#mcp-assertion-map)

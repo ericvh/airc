@@ -152,6 +152,19 @@ startup options. Both have separate steps.
 | Then | `^(\w+) has no unread messages in their first channel$` | [CLI](../cli/behaviour/gherkin/ignores.rs) |
 | When | `^(\w+) (ignores\|removes the ignore of) (\w+)'s owner$` | [CLI](../cli/behaviour/gherkin/owner_ignore.rs) |
 
+## MCP task exchange
+
+[Bindings](../mcp/behaviour.rs) drive real `airc mcp` processes.
+[Task exchange](mcp/task-exchange.feature) names each wait, such as `W1`.
+The binding matches the answer by JSON-RPC ID.
+
+| Example | Phase | Effect |
+|---|---|---|
+| `Ben starts wait W1` | When | Send `wait` and keep the request ID. |
+| `wait W1 is still pending` | Then | Probe that the named wait has no answer yet. |
+| `wait W1 completes` | When | Read the answer whose ID is the named wait. |
+| `Ben's wait returns no addressed entries` | Given, Then | Call `wait` with no `wait_ms` and require an empty item list. |
+
 ## Enroll and rotate owners
 
 | Keyword | Step or matcher | Binding |

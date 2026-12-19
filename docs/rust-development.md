@@ -591,6 +591,7 @@ tests as applicable.
 | CLI command scenarios | `cargo test -p airc-cli --test cli` |
 | One CLI command family | `cargo test -p airc-cli --test cli cases::batch` |
 | MCP over stdio | `cargo test -p airc-cli --test mcp` |
+| MCP task-exchange scenarios | `cargo test -p airc-cli --test mcp behaviour::scenarios` |
 | Settings files and default directories | `cargo test -p airc-cli --test settings` |
 | Project skill installation | `cargo test -p airc-cli --test skills` |
 | macOS login service (needs a launchd login session) | `cargo test -p airc-cli --test service` |
