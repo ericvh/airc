@@ -228,7 +228,9 @@ A wait also reads back the ordinary message before it checks the pending request
 | Given, When | `^the daemon records positions for (its tracked channels\|no tracked channels)$` | [Signing marker](../../src/state/signing/behaviour.rs) |
 | Then | `the signing marker records no positions` | [Signing marker](../../src/state/signing/behaviour.rs) |
 | Given | `the signing marker was written by a newer build` | [Signing marker](../../src/state/signing/behaviour.rs) |
+| Given | `the signing marker has version 0` | [Signing marker](../../src/state/signing/behaviour.rs) |
 | Then | `the daemon reports the newer file version and the highest supported version` | [Signing marker](../../src/state/signing/behaviour.rs) |
+| Then | `the daemon reports the signing marker as malformed` | [Signing marker](../../src/state/signing/behaviour.rs) |
 | Then | `the original file stays byte for byte unchanged` | [Signing marker](../../src/state/signing/behaviour.rs) |
 
 ## Observe program file changes
