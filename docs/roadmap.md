@@ -73,6 +73,10 @@ viewing of AiRC development in AiRC. It is unranked. Start with a reviewed
 replay of browser client work, then verify live delivery without admitting
 spectators to the group.
 
+[ADR 0093](adr/0093-clock-error-disclosure.md) proposes clock checks
+against signed Roughtime responses, reported locally and published as
+evidence that peers verify. It is unranked. Start with the local check.
+
 [ADR 0081](adr/0081-docker-development-agents.md) remains unranked.
 The [Docker launcher](../scripts/development-agents/README.md) delivered
 a delegated Codex review to the native owner in `roadmap.open-adrs`.
