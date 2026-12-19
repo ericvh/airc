@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed. Mailbox feature migration is pending.
+Proposed. The first family, `offline-delivery.feature`, is written.
+The remaining mailbox tests stay in Rust until later families land.
 
 ## Context
 
@@ -87,3 +88,6 @@ is checked at run time.
 baseline. Map each assertion to a scenario observation. Change an
 expected held entry and check that the failure names the feature line
 and the actual entry. Review each binding against its step text.
+
+The first family is recorded in the
+[mailbox migration record](../crate-behaviour-migration.md#mailbox).

@@ -6,6 +6,7 @@ use serde_json::Value;
 mod admission;
 mod compact;
 mod ignores;
+mod mailbox;
 mod owner_ignore;
 
 #[derive(cucumber::World, Default)]
@@ -15,6 +16,7 @@ struct Scenario {
     enrolled_owner: Option<owner_ignore::Enrollment>,
     compact: compact::Exchange,
     admission: Option<admission::Exchange>,
+    mailbox: Option<mailbox::Delivery>,
 }
 
 impl std::fmt::Debug for Scenario {
@@ -25,12 +27,20 @@ impl std::fmt::Debug for Scenario {
 
 impl Scenario {
     fn party_mut(&mut self, name: &str) -> &mut Party {
-        let channel = self.channel.as_mut().and_then(|c| c.parties.get_mut(name));
-        match (channel, self.compact.parties.get_mut(name)) {
-            (Some(party), None) | (None, Some(party)) => party,
-            (None, None) => panic!("unknown participant {name}"),
-            (Some(_), Some(_)) => panic!("ambiguous participant {name}"),
+        if let Some(channel) = self.channel.as_mut()
+            && let Some(party) = channel.parties.get_mut(name)
+        {
+            return party;
         }
+        if let Some(party) = self.compact.parties.get_mut(name) {
+            return party;
+        }
+        if let Some(mailbox) = self.mailbox.as_mut()
+            && let Some(party) = mailbox.parties.get_mut(name)
+        {
+            return party;
+        }
+        panic!("unknown participant {name}");
     }
 
     fn channel(&mut self) -> &mut Channel {
@@ -59,6 +69,14 @@ fn destination(second: &str) -> Destination {
     regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)")?( in their second channel)?$"#
 )]
 fn send(s: &mut Scenario, sender: String, body: String, parent: String, second: String) {
+    if let Some(delivery) = s.mailbox.as_mut() {
+        assert!(
+            parent.is_empty() && second.is_empty(),
+            "mailbox scenarios send in their channel"
+        );
+        delivery.send(&sender, &body);
+        return;
+    }
     s.channel().send(
         destination(&second),
         &sender,
@@ -147,6 +165,9 @@ fn scenarios() {
         .after(|world, passed| {
             if passed && let Some(channel) = world.channel.take() {
                 channel.stop();
+            }
+            if passed && let Some(delivery) = world.mailbox.take() {
+                delivery.stop();
             }
             Box::pin(async {})
         })
