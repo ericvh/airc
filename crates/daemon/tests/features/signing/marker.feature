@@ -127,3 +127,12 @@ Feature: Checking the signing marker when opening a daemon journal
       When the daemon checks the journal
       Then the daemon reports the newer file version and the highest supported version
       And the original file stays byte for byte unchanged
+
+  Rule: Startup refuses a marker of version 0
+
+    Scenario: A version 0 signing marker is refused
+      Given the journal holds position 0 in the first channel
+      And the signing marker has version 0
+      When the daemon checks the journal
+      Then the daemon reports the signing marker as malformed
+      And the original file stays byte for byte unchanged
