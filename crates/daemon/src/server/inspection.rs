@@ -21,6 +21,8 @@ struct Packet {
     bytes: usize,
     version: Option<u8>,
     tag: Option<u8>,
+    carried: Vec<MsgId>,
+    carried_truncated: bool,
 }
 
 enum Entry {
@@ -96,6 +98,7 @@ impl Inspection {
             run: self.run.clone(),
             now_ms: now(),
             dropped_through,
+            participants: None,
             latest: ring.latest,
             events: ring
                 .events
@@ -120,9 +123,17 @@ impl Inspection {
         }
     }
 
-    pub(super) fn sending(self: &Arc<Self>, peer: &PeerId, bytes: &[u8]) -> Attempt {
+    pub(super) fn sending(
+        self: &Arc<Self>,
+        peer: &PeerId,
+        bytes: &[u8],
+        carried: Vec<MsgId>,
+        carried_truncated: bool,
+    ) -> Attempt {
         let mut ring = self.ring.lock().expect("activity");
-        let packet = ring.packet(peer, bytes);
+        let mut packet = ring.packet(peer, bytes);
+        packet.carried = carried;
+        packet.carried_truncated = carried_truncated;
         let sending = ring.push(Entry::Sending(packet));
         Attempt {
             inspection: self.clone(),
@@ -181,6 +192,8 @@ impl Ring {
             bytes: bytes.len(),
             version: bytes.first().copied(),
             tag: bytes.get(1).copied(),
+            carried: Vec::new(),
+            carried_truncated: false,
         }
     }
 }
@@ -204,11 +217,136 @@ impl Packet {
             bytes: self.bytes,
             frame: frame.into(),
             version,
+            carried: self.carried.iter().map(text::message).collect(),
+            carried_truncated: self.carried_truncated,
         }
     }
 }
 
 impl Shared {
+    pub(super) fn participant_activity(
+        &self,
+        scope: api::ParticipantActivityScope,
+    ) -> api::ParticipantActivity {
+        const SAMPLE: usize = 128;
+        let until = scope.until_ms.unwrap_or_else(now);
+        let since = scope
+            .since_ms
+            .unwrap_or_else(|| until.saturating_sub(30_000));
+        // Copy only the bounded set of candidates. Release the activity lock before reading the core.
+        let (mut entries, dropped) = {
+            let ring = self.inspection.ring.lock().expect("activity");
+            let dropped = ring.latest - ring.events.len() as u64;
+            let entries = ring
+                .events
+                .iter()
+                .enumerate()
+                .rev()
+                .filter_map(|(index, (at, entry))| {
+                    let sequence = dropped + index as u64 + 1;
+                    if *at < since
+                        || *at > until
+                        || scope.through.is_some_and(|through| sequence > through)
+                    {
+                        return None;
+                    }
+                    let Entry::Recorded(recorded) = entry else {
+                        return None;
+                    };
+                    let kind = recorded.kind?;
+                    if !matches!(
+                        kind,
+                        api::MessageKind::Chat
+                            | api::MessageKind::Status
+                            | api::MessageKind::Request
+                            | api::MessageKind::Progress
+                            | api::MessageKind::Result
+                            | api::MessageKind::Cancel
+                    ) {
+                        return None;
+                    }
+                    Some((
+                        sequence,
+                        *at,
+                        recorded.channel.as_ref()?.clone(),
+                        recorded.message.as_ref()?.clone(),
+                    ))
+                })
+                .take(SAMPLE + 1)
+                .collect::<Vec<_>>();
+            (
+                entries,
+                dropped > 0
+                    && ring
+                        .events
+                        .front()
+                        .is_some_and(|(first, _)| since <= *first),
+            )
+        };
+        let partial = dropped || entries.len() > SAMPLE;
+        entries.truncate(SAMPLE);
+        let mut observations = Vec::with_capacity(entries.len());
+        let mut unavailable = 0;
+        let mut previous = BTreeMap::new();
+        let mut rules = BTreeMap::new();
+        let mut core = self.core();
+        for (sequence, at_ms, channel, id) in entries.into_iter().rev() {
+            let item = core
+                .node
+                .local_message(&self.me, &channel, &id)
+                .ok()
+                .flatten()
+                .map(|(_, item)| item);
+            let ignores = rules
+                .entry(channel.clone())
+                .or_insert_with(|| self.channel_ignores(&core, &channel));
+            let Some(item) = item.filter(|item| {
+                item.revision.retraction.is_none() && !ignores.hides(&mut core.node, &self.me, item)
+            }) else {
+                unavailable += 1;
+                continue;
+            };
+            let category = airc_api::presentation::kind(&item.body);
+            let author = text::identity(&item.envelope.author);
+            let channel = text::channel(&channel);
+            let owner = text::identity(&item.owner);
+            let (cleared, repeated, expires_ms) =
+                if let airc_proto::Body::Status(status) = &item.body {
+                    let key = (channel.clone(), author.clone());
+                    let same = previous.get(&key).is_some_and(|old| old == status);
+                    previous.insert(key, status.clone());
+                    (status.is_clear(), same, status.until_ms)
+                } else {
+                    (false, false, None)
+                };
+            let task = match &item.body {
+                airc_proto::Body::Request { .. } => Some(text::message(&id)),
+                airc_proto::Body::Progress { task, .. }
+                | airc_proto::Body::Result { task, .. }
+                | airc_proto::Body::Cancel { task } => Some(text::message(task)),
+                _ => None,
+            };
+            observations.push(api::ParticipantObservation {
+                sequence,
+                at_ms,
+                channel,
+                author,
+                owner,
+                kind: super::kind_out(item.kind),
+                category,
+                task,
+                cleared,
+                repeated,
+                expires_ms,
+            });
+        }
+        api::ParticipantActivity {
+            observations,
+            partial,
+            unavailable,
+        }
+    }
+
     pub(super) fn recorded(
         &self,
         core: &mut Core,
@@ -332,7 +470,7 @@ mod tests {
         let capture = Arc::new(Inspection::new());
         let peer = PeerId(vec![1; 32]);
         let bytes = airc_proto::Wire::Envelopes(vec![]).to_bytes().unwrap();
-        drop(capture.sending(&peer, &bytes));
+        drop(capture.sending(&peer, &bytes, Vec::new(), false));
         let page = capture.page(0);
         assert!(matches!(&page.events[0].event,Event::Sending(p) if p.frame=="envelopes"));
         assert!(matches!(

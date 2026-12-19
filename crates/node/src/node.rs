@@ -1043,6 +1043,10 @@ pub struct OutboundDatagram {
     pub required_proof: Option<KeyFingerprint>,
     /// What the datagram carries, which orders a peer's sends (ADR 0086).
     pub class: crate::SendClass,
+    /// IDs already known at live batch assembly, bounded separately from the frame.
+    pub observed_messages: Vec<MsgId>,
+    /// The batch carries more IDs than the observation records.
+    pub observed_messages_truncated: bool,
     permit: DatagramPermit,
 }
 

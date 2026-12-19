@@ -338,13 +338,26 @@ fn a_mailbox_at_its_storage_ceiling_serves_held_entries_and_resumes_with_a_highe
     // stalled and reports it.
     let size = mailbox.status()["storage_bytes"].as_u64().unwrap();
     let ceiling = size.to_string();
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let metrics = probe.local_addr().unwrap();
+    let listen = metrics.to_string();
+    drop(probe);
     let stalled = text(
-        &mailbox.start_with(&[&first, &second], &dial, &["--max-storage", &ceiling]),
+        &mailbox.start_with(
+            &[&first, &second],
+            &dial,
+            &["--max-storage", &ceiling, "--metrics-listen", &listen],
+        ),
         "addr",
     );
     let shown = mailbox.status();
     assert_eq!(shown["max_storage_bytes"], size);
     assert!(shown["stalled_since_ms"].is_u64(), "{shown}");
+    let scrape = scrape_metrics(metrics);
+    assert!(scrape.contains("airc_mailbox_storage_stalled 1\n"));
+    assert!(scrape.contains(&format!("airc_mailbox_storage_limit_bytes {size}\n")));
+    assert!(!scrape.contains("airc_mailbox_last_commit_timestamp_seconds"));
+    assert!(!scrape.contains(&first) && !scrape.contains(&second) && !scrape.contains(&stalled));
     alice.json(&["peer", "add", &stalled]);
     let refused = text(&alice.json(&["message", "send", &first, "refused"]), "id");
     std::thread::sleep(std::time::Duration::from_secs(5));
@@ -383,7 +396,13 @@ fn a_mailbox_at_its_storage_ceiling_serves_held_entries_and_resumes_with_a_highe
 
     // With the default ceiling the mailbox stores again, and the members
     // offer what it refused.
-    let resumed = text(&mailbox.start_with(&[&first, &second], &dial, &[]), "addr");
+    let resumed = text(
+        &mailbox.start_with(&[&first, &second], &dial, &["--metrics-listen", &listen]),
+        "addr",
+    );
+    let scrape = scrape_metrics(metrics);
+    assert!(scrape.contains("airc_mailbox_storage_stalled 0\n"));
+    assert!(!scrape.contains("airc_mailbox_storage_stalled_since_timestamp_seconds"));
     let shown = mailbox.status();
     assert_eq!(shown["stalled_since_ms"], Value::Null);
     assert_eq!(
@@ -392,6 +411,7 @@ fn a_mailbox_at_its_storage_ceiling_serves_held_entries_and_resumes_with_a_highe
     );
     bob.json(&["peer", "add", &resumed]);
     mailbox.holds(&address, &second, &waiting);
+    assert!(scrape_metrics(metrics).contains("airc_mailbox_last_commit_timestamp_seconds"));
     alice.start();
     alice.json(&["peer", "add", &resumed]);
     mailbox.holds(&address, &first, &refused);
@@ -399,6 +419,19 @@ fn a_mailbox_at_its_storage_ceiling_serves_held_entries_and_resumes_with_a_highe
     mailbox.stop();
     alice.stop();
     bob.stop();
+}
+
+fn scrape_metrics(address: std::net::SocketAddr) -> String {
+    use std::io::{Read as _, Write as _};
+    let mut socket = std::net::TcpStream::connect_timeout(&address, WAIT).unwrap();
+    socket.set_read_timeout(Some(WAIT)).unwrap();
+    socket
+        .write_all(b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    socket.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    response
 }
 
 #[cfg(unix)]
@@ -901,8 +934,10 @@ fn benchmark_offline_attachment() {
     let address = mailbox.start(&channel, &dial);
     sender.json(&["mailbox", "allow", &channel, &address]);
     sender.json(&["peer", "add", &address]);
-    let before: DaemonActivity =
-        sender.call(&Request::DaemonActivity(op::DaemonActivity { after: None }));
+    let before: DaemonActivity = sender.call(&Request::DaemonActivity(op::DaemonActivity {
+        after: None,
+        participants: None,
+    }));
     let input: Vec<_> = (0..airc_proto::limits::MAX_BLOB_BYTES)
         .map(|i| (i % 251) as u8)
         .collect();
@@ -917,6 +952,7 @@ fn benchmark_offline_attachment() {
     );
     let events: DaemonActivity = sender.call(&Request::DaemonActivity(op::DaemonActivity {
         after: Some(before.latest),
+        participants: None,
     }));
     let ids: Vec<_> = events
         .events

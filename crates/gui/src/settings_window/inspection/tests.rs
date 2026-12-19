@@ -41,6 +41,8 @@ fn sample_page() -> api::DaemonActivity {
             frame: ["envelopes", "sync", "envelopes", "history", "fetch"][(i % 5) as usize].into(),
             version: Some(10),
             bytes: 640,
+            carried: Vec::new(),
+            carried_truncated: false,
         };
         events.push(DaemonEvent {
             sequence: seq,
@@ -85,6 +87,7 @@ fn sample_page() -> api::DaemonActivity {
         run: "sample".into(),
         now_ms: at,
         dropped_through: 0,
+        participants: None,
         latest: events.len() as u64,
         events,
     }
@@ -220,6 +223,7 @@ fn selecting_a_send_holds_it_until_followed_even_with_equal_timestamps() {
     let mut inspector = Inspector::default();
     inspector.data.update(page.clone());
     inspector.reindex();
+    inspector.jump(View::Queue, 3);
     inspector.freeze();
     inspector.position.selected = Some(3);
     page.events = vec![completion];
@@ -267,6 +271,8 @@ fn seeking_keeps_the_selected_peer_until_its_packets_leave_the_capture() {
             frame: "sync".into(),
             version: Some(10),
             bytes: 640,
+            carried: Vec::new(),
+            carried_truncated: false,
         }),
     };
     let mut inspector = Inspector::default();
@@ -274,6 +280,7 @@ fn seeking_keeps_the_selected_peer_until_its_packets_leave_the_capture() {
         run: "sample".into(),
         now_ms: 3000,
         dropped_through: 0,
+        participants: None,
         latest: 2,
         events: vec![receipt(1, 1000, "A"), receipt(2, 3000, "B")],
     });
@@ -311,11 +318,13 @@ fn seeking_keeps_the_selected_peer_until_its_packets_leave_the_capture() {
         run: "sample".into(),
         now_ms: 5000,
         dropped_through: 3,
+        participants: None,
         latest: 4,
         events: vec![receipt(4, 5000, "A")],
     });
     inspector.reindex();
-    assert_eq!(inspector.peer, "A");
+    assert!(inspector.peer.is_empty());
+    assert!(inspector.index.peers.contains_key("A"));
     assert!(!inspector.index.peers.contains_key("B"));
 }
 
@@ -420,6 +429,8 @@ fn packet_filters_count_pending_sends_and_both_exchange_directions() {
     assert_eq!(pending, counts[1]);
     assert!(pending > 0 && pending < 26);
     let mut inspector = Inspector::sample("exchange");
+    inspector.peer = inspector.index.peers.keys().next().unwrap().clone();
+    inspector.reindex();
     let totals = inspector.legend.counts;
     inspector.choose_category(Some(1), false);
     let peer = &inspector.index.peers[&inspector.peer];
@@ -461,4 +472,84 @@ fn tab_and_enter_return_the_activity_timeline_to_live() {
     }
     assert_eq!(inspector.paused, None);
     assert_eq!(inspector.replay, None);
+}
+
+#[test]
+fn pressure_counts_success_intervals_without_failed_pending_or_clock_reversed_attempts() {
+    let mut sequence = 0;
+    let packet = api::PacketInfo {
+        peer: "peer-a".into(),
+        frame: "sync".into(),
+        bytes: 512,
+        carried: Vec::new(),
+        carried_truncated: false,
+        version: Some(11),
+    };
+    let mut events = Vec::new();
+    let mut append = |at_ms, event| {
+        sequence += 1;
+        events.push(api::DaemonEvent {
+            sequence,
+            at_ms,
+            event,
+        });
+    };
+    for duration in 1..=20 {
+        let start = 100 * duration;
+        append(start, Event::Sending(packet.clone()));
+        append(
+            start + duration,
+            Event::Finished {
+                sending: 2 * duration - 1,
+                success: true,
+            },
+        );
+    }
+    append(3000, Event::Sending(packet.clone()));
+    append(
+        3020,
+        Event::Finished {
+            sending: 41,
+            success: false,
+        },
+    );
+    append(4000, Event::Sending(packet.clone()));
+    append(
+        3999,
+        Event::Finished {
+            sending: 43,
+            success: true,
+        },
+    );
+    append(5000, Event::Sending(packet));
+    let mut inspector = Inspector {
+        view: View::Queue,
+        slow_after_ms: 1000,
+        ..Default::default()
+    };
+    inspector.data.update(api::DaemonActivity {
+        run: "queue".into(),
+        now_ms: 7000,
+        dropped_through: 0,
+        participants: None,
+        latest: 45,
+        events,
+    });
+    inspector.reindex();
+    let pressure = &inspector.pressure;
+    assert_eq!(
+        (pressure.samples, pressure.median, pressure.p95),
+        (20, Some(10), Some(19))
+    );
+    assert_eq!(
+        (
+            pressure.failed,
+            pressure.pending,
+            pressure.slow,
+            pressure.oldest
+        ),
+        (1, 1, 1, Some(45))
+    );
+    assert_eq!(pressure.clock_steps, 1);
+    assert_eq!(pressure.peers["peer-a"].sent_bytes, 23 * 512);
 }

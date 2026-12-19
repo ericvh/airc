@@ -515,9 +515,16 @@ impl Shared {
 
     async fn handle_daemon_activity(
         self: &Arc<Self>,
-        api::op::DaemonActivity { after }: api::op::DaemonActivity,
+        api::op::DaemonActivity {
+            after,
+            participants,
+        }: api::op::DaemonActivity,
     ) -> Result<Value, api::Error> {
-        result(self.inspection.page(after.unwrap_or_default()))
+        let mut page = self.inspection.page(after.unwrap_or_default());
+        if let Some(scope) = participants {
+            page.participants = Some(self.participant_activity(scope));
+        }
+        result(page)
     }
 
     async fn handle_stop(self: &Arc<Self>) -> Result<Value, api::Error> {

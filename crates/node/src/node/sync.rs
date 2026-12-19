@@ -1147,9 +1147,7 @@ impl Node {
                         mailbox.required_proof()
                     };
                     readable.push((signed, proof));
-                    if self.peers.len() > 1 {
-                        positions.push(index);
-                    }
+                    positions.push(index);
                 }
             }
             if !readable.is_empty() {
@@ -1165,28 +1163,57 @@ impl Node {
             let version = self.sync_version_for(peer);
             let mut remaining = positions.as_slice();
             for (wire, proof) in batches {
-                if out.len() == 1 {
-                    let _ = self.emit_with_proof(peer, wire, *proof);
-                    continue;
-                }
                 let Wire::Envelopes(items) = wire else {
                     unreachable!()
                 };
                 let (batch, rest) = remaining.split_at(items.len());
                 remaining = rest;
-                if items.len() > limits::MAX_BATCH && version < airc_proto::KEYLESS_WIRE_VERSION {
-                    let _ = self.emit_with_proof(peer, wire, *proof);
+                if out.len() == 1
+                    || items.len() > limits::MAX_BATCH && version < airc_proto::KEYLESS_WIRE_VERSION
+                {
+                    let mut positions = batch;
+                    for part in for_version(wire, version) {
+                        let Wire::Envelopes(part_items) = part.as_ref() else {
+                            unreachable!()
+                        };
+                        let (observed, tail) = positions.split_at(part_items.len());
+                        positions = tail;
+                        if let Ok(bytes) = part.to_bytes_as(version) {
+                            self.send_live(peer, bytes, *proof, ids, observed);
+                        }
+                    }
                     continue;
                 }
                 let bytes = encoded
                     .entry((version, batch))
                     .or_insert_with(|| wire.to_bytes_as(version).ok().map(Bytes::from));
                 if let Some(bytes) = bytes {
-                    self.send_bytes_with_proof(peer, bytes.clone(), *proof);
+                    self.send_live(peer, bytes.clone(), *proof, ids, batch);
                 }
             }
         }
         self.sending = crate::SendClass::Control;
+    }
+
+    fn send_live(
+        &mut self,
+        peer: &PeerId,
+        bytes: impl Into<Bytes>,
+        proof: Option<KeyFingerprint>,
+        ids: &[MsgId],
+        positions: &[usize],
+    ) {
+        const OBSERVED_IDS: usize = 8;
+        self.send_bytes_with_proof(peer, bytes, proof);
+        if !self.mailbox {
+            let packet = self.outbox.last_mut().expect("queued datagram");
+            packet.observed_messages = positions
+                .iter()
+                .take(OBSERVED_IDS)
+                .map(|&index| ids[index].clone())
+                .collect();
+            packet.observed_messages_truncated = positions.len() > OBSERVED_IDS;
+        }
     }
 
     pub(super) fn announce_fork(
@@ -1443,6 +1470,8 @@ impl Node {
             },
             required_proof,
             class: self.sending,
+            observed_messages: Vec::new(),
+            observed_messages_truncated: false,
             permit: self.outbound_permit.clone(),
         });
     }

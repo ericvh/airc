@@ -43,6 +43,7 @@ fn check_drain(party: &Party, mut after: u64, deadline: Instant) -> (u64, usize)
         let page: api::DaemonActivity =
             party.call(&Request::DaemonActivity(api::op::DaemonActivity {
                 after: Some(after),
+                participants: None,
             }));
         assert!(page.dropped_through <= after);
         for row in page.events {

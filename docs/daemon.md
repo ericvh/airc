@@ -1163,7 +1163,7 @@ shapes used by JSON clients.
 | `daemon release-signing [--channel CHANNEL]` | End the [signing hold](#signing-hold) for one channel, or as a whole with migration votes |
 | `daemon backup --to DIR` | Write a consistent, private copy of the state directory; see [Backup and restore](#backup-and-restore) |
 | `daemon changes [--after N] [--wait SECONDS]` | Print the change counter, waiting for it to differ from N |
-| `daemon activity [--after N]` | Read a page of [daemon activity](#daemon-activity) after a sequence number |
+| `daemon activity [--after N] [--participants]` | Read a page of [daemon activity](#daemon-activity) after a sequence number |
 | `ignore add TARGET [--channel CHANNEL]`, `ignore remove TARGET [--channel CHANNEL]`, `ignore list` | Manage the acting identity's [ignored chat](#ignored-chat) |
 | `mute add CHANNEL [--sub SUBCHANNEL]`, `mute remove CHANNEL [--sub SUBCHANNEL]`, `mute list` | Manage the acting identity's [notification mutes](#notification-mutes) |
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
@@ -1337,6 +1337,19 @@ The frame label reports the header, even if the node rejects the packet.
 A finish links to a submission by sequence. Success only describes the
 local transport. A receipt by another daemon cannot be inferred. Traffic
 alone does not advance the `changes` counter.
+
+Live sends can include a bounded `carried` list of envelope IDs observed
+when the node assembled the batch. `carried_truncated` marks lists with
+more than eight IDs. Other sends may omit the list. These links identify
+local attempts.
+
+`airc --json daemon activity --participants` adds a sample of up to 128
+recent Chat, Status and Task observations in the primary identity's
+currently readable history. It applies current ignores. The sample
+includes accountable owners and asserted kinds when recorded. It can
+describe status clears and consecutive equal statuses without exporting
+status text or an equality fingerprint. Its `partial` and `unavailable`
+fields indicate limits of the sample.
 
 ## Attachments
 
