@@ -3,15 +3,16 @@
     python3 wake_report.py [--state-dir DIR] [--json] LOG...
     python3 wake_report.py --combine REPORT.json...
 
-Give one log per session. Channel history comes from the local AiRC daemon of
+Give one fresh log per session. Passive --observe-only logs need no AiRC
+daemon. They report thread, turn and token coverage only. Wake metrics are
+unavailable for these logs. Channel history comes from the local AiRC daemon of
 DIR, which must hold the watched channels. Metrics, per session and in total:
 
 - person turns: turns the log saw start that no signal started. Each one is a
   manual intervention or other work the person did in the session.
 - response time: from the launcher's first observation of an arrival to the
   session identity's next entry in the same channel. Both times come from the
-  receiving machine's clock. AiRC does not link a reply to the message it
-  answers, so this is the next entry, whatever it answers.
+  receiving machine's clock. This estimate ignores explicit reply links.
 - sent to response: from the arrival's send time to that same entry. It adds
   transport, sync and the launcher's polling, and any difference between the
   sender's and the receiver's clocks.
@@ -25,7 +26,7 @@ DIR, which must hold the watched channels. Metrics, per session and in total:
   over the previous total seen on the same connection. A turn whose first
   update has no such baseline (the first after binding or a reconnect, or one
   after the total fell) is counted as missing, not as zero, and so is a
-  started turn with no update.
+  started turn with no update. Such a gap also invalidates the next baseline.
 - empty wake-ups: signalled turns during which the identity wrote no entry in a
   watched channel. Acknowledgements and reads are not visible here.
 
@@ -42,7 +43,7 @@ import statistics
 import sys
 from collections import defaultdict
 
-from airc_shared_wake import airc
+from airc_shared_wake import LOG_VERSION, airc
 
 
 def history(args, channel):
@@ -68,8 +69,15 @@ def session(events, read):
     binds = [e for e in events if e["event"] == "bind"]
     if not binds:
         return None
-    identity = binds[-1]["identity"]
-    channels = {channel for b in binds for channel, _ in b["sources"]}
+    # Earlier launchers only wrote wake logs, without a version or mode.
+    if any(b.get("version", 0) > LOG_VERSION for b in binds):
+        raise ValueError("newer launcher log version")
+    modes = {b.get("mode", "wake") for b in binds}
+    if len(modes) != 1:
+        raise ValueError("use separate logs for observation and wake sessions")
+    mode = modes.pop()
+    if mode not in ("wake", "observe"):
+        raise ValueError("unknown launcher mode")
     threads = {b["thread"] for b in binds}
     signalled = {e["turn"] for e in events if e["event"] == "signal" and e.get("turn")}
     started = {e["turn"]: e["t"] for e in events if e["event"] == "turn/started"}
@@ -81,6 +89,10 @@ def session(events, read):
         if e["event"] in ("bind", "disconnected", "unbound"):
             # A new connection starts a new counter epoch.
             baseline.clear()
+        elif e["event"] == "turn/completed" and e["turn"] not in tokens and e["turn"] not in uncovered:
+            # The next increase may include usage from this unmeasured turn.
+            baseline.pop(e["thread"], None)
+            uncovered.add(e["turn"])
         elif e["event"] == "tokens":
             before = baseline.get(e["thread"])
             if before is None or e["total"] < before:
@@ -91,6 +103,21 @@ def session(events, read):
     seen = set(started) | set(tokens) | uncovered
     measured = set(tokens) - uncovered
 
+    common = {
+        "version": LOG_VERSION,
+        "mode": mode,
+        "threads": sorted(threads),
+        "codex": sorted({b["codex"] for b in binds}),
+        "turns": len(started),
+        "tokens": sum(tokens[t] for t in measured),
+        "tokens_missing": len(seen - measured),
+        "reconnects": sum(1 for e in events if e["event"] in ("disconnected", "unbound")),
+    }
+    if mode == "observe":
+        return common
+
+    identity = binds[-1]["identity"]
+    channels = {channel for b in binds for channel, _ in b["sources"]}
     entries = {channel: read(channel) for channel in sorted(channels)}
     by_id = {item["id"]: (channel, item) for channel, items in entries.items() for item in items}
     mine = sorted(item["timestamp_ms"] for items in entries.values() for item in items
@@ -140,8 +167,7 @@ def session(events, read):
 
     return {
         "identity": identity,
-        "threads": sorted(threads),
-        "codex": sorted({b.get("codex") for b in binds}),
+        **common,
         "arrivals": len(arrivals),
         "signals": len(signalled),
         "held": sum(1 for e in events if e["event"] == "held"),
@@ -158,7 +184,6 @@ def session(events, read):
         "other_tokens": sum(tokens[t] for t in (seen - signalled) & measured),
         "other_tokens_missing": len(seen - signalled - measured),
         "empty_wakeups": empty,
-        "reconnects": sum(1 for e in events if e["event"] in ("disconnected", "unbound")),
         "response_list": responses,
         "round_trip_list": round_trips,
     }
@@ -198,6 +223,10 @@ def main():
         for path in args.logs:
             with open(path) as file:
                 rows += json.load(file)
+        if any(row.get("version", 0) > LOG_VERSION for row in rows):
+            parser.error("newer report version")
+        if any(row.get("mode") == "observe" for row in rows):
+            parser.error("--combine requires wake reports with delivery data")
         print(json.dumps(combine(rows), indent=1))
         return
     cache = {}
@@ -211,7 +240,10 @@ def main():
     for path in args.logs:
         with open(path) as file:
             events = [json.loads(line) for line in file if line.strip()]
-        row = session(events, read)
+        try:
+            row = session(events, read)
+        except ValueError as error:
+            parser.error(f"{path}: {error}")
         if row is None:
             print(f"{path}: no bind event", file=sys.stderr)
             continue
@@ -219,17 +251,18 @@ def main():
     if args.json:
         print(json.dumps(rows, indent=1))
         return
-    keys = ["arrivals", "signals", "held", "person_turns", "responses", "unanswered",
+    keys = ["turns", "tokens", "tokens_missing", "arrivals", "signals", "held", "person_turns", "responses", "unanswered",
             "response_median_s", "response_max_s", "sent_to_response_median_s",
             "sent_to_response_max_s", "round_trips", "round_trips_unavailable",
             "round_trip_median_s", "round_trip_max_s", "signalled_tokens", "signalled_tokens_missing",
             "other_tokens", "other_tokens_missing", "empty_wakeups", "reconnects"]
     for row in rows:
-        print(f"{row['log']}  identity {row['identity'][:16]}…  {', '.join(map(str, row['codex']))}")
+        label = "observe" if row["mode"] == "observe" else f"identity {row['identity'][:16]}…"
+        print(f"{row['log']}  {label}  {', '.join(row['codex'])}")
         for key in keys:
-            print(f"  {key:<26} {row[key]}")
+            print(f"  {key:<26} {row.get(key, 'n/a')}")
     totals = {k: sum(r[k] for r in rows) for k in keys
-              if all(isinstance(r[k], int) for r in rows) and "_s" not in k}
+              if rows and all(isinstance(r.get(k), int) for r in rows) and not k.endswith("_s")}
     print("total  " + "  ".join(f"{k}={v}" for k, v in totals.items()))
 
 
