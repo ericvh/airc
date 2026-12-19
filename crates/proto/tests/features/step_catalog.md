@@ -153,3 +153,45 @@ with a link to the Rust binding for each runner.
 | Given | `^the author prepares (no entries\|two chats of version 21\|chats at positions 0 and 2\|more chats than a run holds)$` | [Protocol](../behaviour/runs.rs) |
 | When | `the author seals them as a run` | [Protocol](../behaviour/runs.rs) |
 | Then | `^the protocol refuses the run: "([^"]+)"$` | [Protocol](../behaviour/runs.rs) |
+
+## Encode and decode sync datagrams
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^(an envelope batch\|a fork\|a summary\|a fetch) of a group channel$` | [Protocol](../behaviour/wire.rs) |
+| Given | `^a signed chat of the (classic\|hybrid) suite$` | [Protocol](../behaviour/wire.rs) |
+| Given | `^three chats of one (classic\|hybrid) author and one payload that is no envelope$` | [Protocol](../behaviour/wire.rs) |
+| Given | `two hybrid key updates that share nine recipients` | [Protocol](../behaviour/wire.rs) |
+| Given | `a run of eight hybrid chats` | [Protocol](../behaviour/wire.rs) |
+| Given | `^a run of (the most\|1 more than the most) batch entries$` | [Protocol](../behaviour/wire.rs) |
+| Given | `^(the most\|1 more than the most) whole envelopes of a batch$` | [Protocol](../behaviour/wire.rs) |
+| Given | `a run of 1 more than the most batch signatures` | [Protocol](../behaviour/wire.rs) |
+| Given | `a summary of sixteen hybrid authors` | [Protocol](../behaviour/wire.rs) |
+| When | `^a peer encodes the message at sync (9\|10\|11)$` | [Protocol](../behaviour/wire.rs) |
+| When | `a peer encodes the same message at sync 9` | [Protocol](../behaviour/wire.rs) |
+| When | `^a peer encodes the batch at sync (10\|11)$` | [Protocol](../behaviour/wire.rs) |
+| When | `^the datagram version byte is (one below the oldest supported sync version\|one above the current sync version)$` | [Protocol](../behaviour/wire.rs) |
+| When | `a peer decodes an empty datagram` | [Protocol](../behaviour/wire.rs) |
+| When | `a peer tries to encode the message below the oldest supported sync version` | [Protocol](../behaviour/wire.rs) |
+| When | `a peer cuts the author from the payload` | [Protocol](../behaviour/wire.rs) |
+| When | `a peer encodes the summary at sync 10 and at sync 11` | [Protocol](../behaviour/wire.rs) |
+| Then | `the decoded datagram is the original message` | [Protocol](../behaviour/wire.rs) |
+| Then | `the datagram starts with that sync version` | [Protocol](../behaviour/wire.rs) |
+| Then | `the decoded summary has no bare positions` | [Protocol](../behaviour/wire.rs) |
+| Then | `every other field of the summary is unchanged` | [Protocol](../behaviour/wire.rs) |
+| Then | `the two datagrams agree after the version byte` | [Protocol](../behaviour/wire.rs) |
+| Then | `^decoding fails with "([^"]+)"$` | [Protocol](../behaviour/wire.rs) |
+| Then | `encoding the datagram fails` | [Protocol](../behaviour/wire.rs) |
+| Then | `the cut names the original author` | [Protocol](../behaviour/wire.rs) |
+| Then | `the cut and the author key together have the payload length` | [Protocol](../behaviour/wire.rs) |
+| Then | `joining the cut with the author restores the payload` | [Protocol](../behaviour/wire.rs) |
+| Then | `joining a truncated cut fails` | [Protocol](../behaviour/wire.rs) |
+| Then | `the sync 11 batch is shorter than the sync 10 batch by at least two author keys` | [Protocol](../behaviour/wire.rs) |
+| Then | `the sync 10 batch is longer by the repeated keys` | [Protocol](../behaviour/wire.rs) |
+| Then | `the decoded envelopes are the original run` | [Protocol](../behaviour/wire.rs) |
+| Then | `each decoded envelope opens` | [Protocol](../behaviour/wire.rs) |
+| Then | `the datagram is shorter than the payloads plus each run signature once` | [Protocol](../behaviour/wire.rs) |
+| Then | `decoding the datagram succeeds` | [Protocol](../behaviour/wire.rs) |
+| Then | `decoding the datagram fails` | [Protocol](../behaviour/wire.rs) |
+| Then | `each author of the sync 11 summary takes at most 120 bytes` | [Protocol](../behaviour/wire.rs) |
+| Then | `each author of the sync 10 summary takes more than 2000 bytes` | [Protocol](../behaviour/wire.rs) |
