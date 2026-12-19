@@ -21,9 +21,11 @@ type After<W> = Box<dyn for<'a> Fn(&'a mut W, bool) -> Pin<Box<dyn Future<Output
 /// A scenario whose feature, rule, scenario, or examples carry a platform
 /// tag (`linux`, `macos`, `unix`, or `windows`) runs only on a host of each
 /// platform it names. On other hosts it is left out, as if unselected.
+/// [`Features::skip_directory`] leaves out features under a named directory.
 pub struct Features<W> {
     selector: &'static str,
     features: PathBuf,
+    skip_directory: Option<&'static str>,
     after: Option<After<W>>,
 }
 
@@ -36,8 +38,19 @@ where
         Self {
             selector,
             features: features.into(),
+            skip_directory: None,
             after: None,
         }
+    }
+
+    /// Leaves out features whose path contains the directory `name`.
+    ///
+    /// Two runners can share one features tree when each owns a different
+    /// subdirectory.
+    #[must_use]
+    pub fn skip_directory(mut self, name: &'static str) -> Self {
+        self.skip_directory = Some(name);
+        self
     }
 
     /// Runs `after` once each scenario ends, with its state and whether every
@@ -61,6 +74,7 @@ where
         let Self {
             selector,
             features,
+            skip_directory,
             after,
         } = self;
         let tag = selected_tag(selector);
@@ -82,6 +96,7 @@ where
                 })
                 .filter_run(features, move |feature, rule, scenario| {
                     runs_here(feature, rule, scenario)
+                        && skip_directory.is_none_or(|name| !in_directory(feature, name))
                         && filter_tag
                             .as_deref()
                             .is_none_or(|tag| tagged(feature, rule, scenario, tag))
@@ -148,6 +163,14 @@ pub(crate) fn runs_here(
     PLATFORMS
         .iter()
         .all(|(platform, host)| *host || !tagged(feature, rule, scenario, platform))
+}
+
+/// Whether the feature file sits under a directory named `name`.
+fn in_directory(feature: &gherkin::Feature, name: &str) -> bool {
+    feature.path.as_ref().is_some_and(|path| {
+        path.components()
+            .any(|component| component.as_os_str() == name)
+    })
 }
 
 /// Whether the scenario, its rule, or its feature carries `tag`.

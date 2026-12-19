@@ -144,6 +144,7 @@ fn offline(s: &mut Scenario, participant: String) {
 #[test]
 fn scenarios() {
     cucumber::Features::<Scenario>::new("AIRC_CLI_SCENARIO", FEATURES)
+        .skip_directory("mcp")
         .after(|world, passed| {
             if passed && let Some(channel) = world.channel.take() {
                 channel.stop();
@@ -154,4 +155,12 @@ fn scenarios() {
 }
 
 const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features");
-cucumber::step_usage_test!(Scenario, FEATURES);
+
+#[test]
+#[ignore = "invoked by cargo xtask step-usage"]
+fn step_usage() {
+    let root = std::path::Path::new(FEATURES);
+    for name in ["compact", "identities", "ignores", "threads"] {
+        cucumber::report_step_usage::<Scenario>(root.join(name).as_path());
+    }
+}
