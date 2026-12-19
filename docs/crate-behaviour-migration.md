@@ -137,7 +137,7 @@ hand and leaves the secrets out.
 Tokio entry points, and the step-argument parsing that more than one
 test target uses (`arguments::names`, `arguments::quoted`,
 `arguments::rows`). The
-CLI, Crypto, Daemon, Keys, Node, Protocol, Runtime, State and Store runners use it.
+CLI, Crypto, Daemon, Keys, MCP, Node, Protocol, Runtime, State and Store runners use it.
 Step definitions, scenario state, fixtures,
 boundary observations, and domain assertions stay in their owning
 crates. A helper moves into `airc-testing` once a second test target
@@ -902,3 +902,41 @@ a soft file descriptor limit of 4096 for the daemon fixtures. Whether
 the failure is a flaky test or a resource limit is not established.
 ADR 0046 requires it to be resolved before its migration uses this baseline.
 [Daemon window tests](../crates/gui/src/app/tests/daemon_window.rs)
+
+### MCP
+
+[ADR 0048](adr/0048-mcp-behaviour-tests.md) starts with the protocol
+over stdio. The native baseline at `44855deb` passed
+`the_server_follows_the_protocol` in 0.10 s, the full `mcp` target
+(48 passed, 2 ignored) in 51.41 s, and `airc-mcp` (8 passed) in 0.02 s
+on Linux, excluding compilation.
+
+- **First family.** `protocol.feature` covers initialization, ping,
+  JSON-RPC errors by method and code, a malformed line followed by a
+  ping, version negotiation, excluded tools, argument refusals, the
+  missing daemon, and exit status. Each request is named, and the
+  binding matches the answer by JSON-RPC ID. The `tools/list` snapshot
+  stays in the native test. The tool-name list and schema loop stay
+  there until a later family removes them.
+- **Second case.** *An unanswered notification leaves the stream in
+  step* uses the ping steps of the first family.
+- **Native test.** `the_server_follows_the_protocol` stays until every
+  assertion is mapped. Participants, refusals, provenance, waits,
+  helpers, and coordination stay native.
+- **Failure output.** A wrong expected JSON-RPC code failed at
+  `tests/features/mcp/protocol.feature:57:7` with request `R1` and
+  actual code `-32602`. A tag that no scenario carries failed with
+  `no scenario matches AIRC_MCP_SCENARIO=missing_tag`.
+  The feature has 135 lines and the bindings 380 lines, including the
+  runner. The native protocol test is 212 lines and still holds the
+  snapshot. The protocol scenarios passed 22 scenarios and 131 steps in
+  0.82 s. The full `mcp` target then passed 49 tests with 3 ignored in
+  50.71 s.
+- **Assertion map.** Initialization, ping, JSON-RPC errors, malformed
+  lines, version negotiation, excluded tools, argument refusals, the
+  missing daemon, the path-free error, the empty resource list, the
+  cancelled notification, and exit status map to `protocol.feature`.
+  The snapshot stays native.
+
+[Feature](../crates/cli/tests/features/mcp/protocol.feature) ·
+[Bindings](../crates/cli/tests/mcp/behaviour.rs)

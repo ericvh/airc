@@ -152,6 +152,19 @@ startup options. Both have separate steps.
 | Then | `^(\w+) has no unread messages in their first channel$` | [CLI](../cli/behaviour/gherkin/ignores.rs) |
 | When | `^(\w+) (ignores\|removes the ignore of) (\w+)'s owner$` | [CLI](../cli/behaviour/gherkin/owner_ignore.rs) |
 
+## MCP protocol
+
+[Bindings](../mcp/behaviour.rs) drive one real `airc mcp` process.
+[Protocol](mcp/protocol.feature) names each request, such as `P1`.
+The binding matches the answer by JSON-RPC ID.
+
+| Example | Phase | Effect |
+|---|---|---|
+| `the client sends ping P1` | When | Send `ping` and keep the request ID. |
+| `ping P1 returns an empty result` | Then | Read the answer whose ID is `P1` and require `{}`. |
+| `request R1 fails with JSON-RPC code -32602` | Then | Read the answer whose ID is `R1` and require that code. |
+| `the client has initialized with protocol version "2025-06-18"` | Given | Initialize and send `notifications/initialized`. |
+
 ## Enroll and rotate owners
 
 | Keyword | Step or matcher | Binding |
