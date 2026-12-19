@@ -152,6 +152,7 @@ impl Chat {
             && self.app.held_unread.is_none()
             && self.app.pending_jump.is_none()
             && self.app.anchor == Anchor::Latest
+            && self.app.timeline.live_end_known()
             && self.app.pending_acks == 0
             && self.app.ack_retry.is_none_or(|at| at <= self.now)
         {

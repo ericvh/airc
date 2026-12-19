@@ -167,10 +167,9 @@ impl Chat {
         if let PendingWrite::Ignore(countdown) = target {
             match result {
                 Ok(WriteResult::Ignores(ignores)) => {
+                    self.refresh_history_filters();
                     self.app.ignores = Some(Ok(ignores));
                     self.ignores_poll.invalidate();
-                    self.page_poll.invalidate();
-                    self.thread_poll.invalidate();
                     self.workspace_poll.invalidate();
                     self.activity_poll.invalidate();
                     self.alerts_poll.invalidate();

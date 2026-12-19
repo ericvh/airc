@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use airc_api::api::{HistoryPage, ThreadPage};
+use airc_api::api::ThreadPage;
 use egui::{Align, Id, Layout, Panel, RichText, Ui};
 
 use crate::app::Draft;
@@ -20,7 +20,6 @@ pub(crate) struct Thread {
     pub error: Option<String>,
     pub focus: bool,
     pub activity: Option<String>,
-    newer: bool,
     /// Whether the replies of the group thread address this identity.
     /// Absent in direct messages and until the thread is read.
     watched: Option<bool>,
@@ -32,10 +31,6 @@ pub(crate) struct Thread {
 pub(crate) enum Action {
     Close,
     ToggleIgnored,
-    Page {
-        before: Option<u64>,
-        after: Option<u64>,
-    },
     Latest,
     /// Watch the thread, or stop.
     Watch(bool),
@@ -71,7 +66,6 @@ impl Thread {
             error: None,
             focus,
             activity,
-            newer: false,
             watched: None,
             revise: message::Revising::default(),
         }
@@ -84,7 +78,6 @@ impl Thread {
         }
         let initial = self.root.is_none();
         self.root = Some(page.root.id.clone());
-        self.newer = page.newer;
         self.watched = airc_api::text::parse_channel(&self.key.stream.channel)
             .filter(|channel| !channel.is_direct())
             .map(|_| page.watched);
@@ -92,21 +85,12 @@ impl Thread {
         // The pane is the thread: its first message does not count its
         // replies again, and a reply does not point back at it.
         self.timeline.thread_root = self.root.clone();
-        let mut activity = page.activity;
-        for item in &mut activity {
-            if Some(&item.message) == self.root.as_ref() {
-                item.replies = 0;
-                item.participants.clear();
-            }
+        if initial {
+            self.timeline.history.browsing = page.newer;
         }
-        self.timeline.accept_with_activity(
-            HistoryPage {
-                items: std::iter::once(page.root).chain(page.replies).collect(),
-                omitted: page.omitted,
-                cursor: 0,
-                older: page.older,
-            },
-            activity,
+        self.timeline.refresh_history(
+            crate::daemon::thread_history(page),
+            !self.timeline.history.browsing,
         );
         if initial && self.root.as_ref() != Some(&self.key.message) {
             self.timeline.jump_to(self.key.message.clone());
@@ -231,38 +215,8 @@ impl Thread {
                 return Some(Action::Composer(action));
             }
         }
-        if let Some(page) = &self.timeline.page {
-            let page_action = ui
-                .horizontal(|ui| {
-                    if page.older
-                        && ui.button("Earlier replies").clicked()
-                        && let Some(first) = page.items.get(1)
-                    {
-                        return Some(Action::Page {
-                            before: Some(first.position),
-                            after: None,
-                        });
-                    }
-                    if self.newer
-                        && ui.button("Newer replies").clicked()
-                        && let Some(last) = page.items.last()
-                    {
-                        return Some(Action::Page {
-                            before: None,
-                            after: Some(last.position),
-                        });
-                    }
-                    if (self.key.before.is_some() || self.key.after.is_some() || self.newer)
-                        && ui.button("Latest").clicked()
-                    {
-                        return Some(Action::Latest);
-                    }
-                    None
-                })
-                .inner;
-            if page_action.is_some() {
-                return page_action;
-            }
+        if self.timeline.page.is_some() {
+            let pane = ui.available_rect_before_wrap();
             ui.add_space(4.0);
             let action = self
                 .timeline
@@ -289,11 +243,17 @@ impl Thread {
                 )
                 .map(Action::Message);
             self.timeline.watched = self.error.is_none()
-                && !self.newer
+                && self.timeline.live_end_known()
                 && self.key.before.is_none()
                 && self.key.after.is_none()
-                && self.timeline.at_end;
-            action
+                && self.timeline.painted_end;
+            if (self.timeline.history.browsing || self.timeline.below || self.timeline.newer)
+                && crate::timeline::latest_button(ui, pane, true).clicked()
+            {
+                Some(Action::Latest)
+            } else {
+                action
+            }
         } else if self.error.is_none() {
             ui.spinner();
             None

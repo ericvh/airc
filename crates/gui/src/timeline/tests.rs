@@ -184,74 +184,18 @@ fn history_timeline() -> Timeline {
 }
 
 #[test]
-fn history_links_follow_read_positions_even_when_display_order_is_reversed() {
-    let ctx = Context::default();
-    theme::install(&ctx);
+fn history_boundaries_follow_read_order_and_ignore_a_stale_response() {
     let mut timeline = history_timeline();
     assert_eq!(timeline.order, [1, 0]);
-    let mut draw = |events| {
-        let mut action = None;
-        let mut output = ctx.run_ui(
-            RawInput {
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                action = timeline.show(ui, &HashMap::new(), WRITE, composer::PANE_INSET, None);
-            },
-        );
-        output.textures_delta.clear();
-        (output, action)
-    };
-    let (output, _) = draw(Vec::new());
-    let mut click = |label: &str| {
-        let pos = output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == label => {
-                    Some(text.pos + text.galley.size() * 0.5)
-                }
-                _ => None,
-            })
-            .unwrap();
-        let button = |pressed| Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        draw(vec![Event::PointerMoved(pos), button(true)]);
-        draw(vec![button(false)]).1
-    };
-    assert!(matches!(
-        click("Earlier messages"),
-        Some(Action::Earlier(1))
-    ));
-    assert!(matches!(click("Newer messages"), Some(Action::Newer(2))));
+    assert_eq!(timeline.boundary(Edge::Earlier), Some(1));
+    assert_eq!(timeline.boundary(Edge::Newer), Some(2));
+    assert!(timeline.history.request(Edge::Earlier, 3));
+    assert!(!timeline.history.request(Edge::Earlier, 4));
+    assert!(timeline.history.request(Edge::Newer, 5));
+    assert!(timeline.history.receive(Edge::Newer, 5, true));
     timeline.reset(true);
+    assert!(!timeline.history.receive(Edge::Earlier, 3, true));
     assert!(!timeline.newer);
-}
-
-#[test]
-fn page_links_scroll_with_their_respective_ends() {
-    let ctx = Context::default();
-    theme::install(&ctx);
-    let mut timeline = history_timeline();
-    timeline.accept(fixture(30));
-    let links = |timeline: &mut Timeline, frame| {
-        let output = draw(&ctx, timeline, frame, 0., None);
-        ["Earlier messages", "Newer messages"].map(|label| {
-            output.shapes.iter().any(
-                |shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label),
-            )
-        })
-    };
-    assert_eq!(links(&mut timeline, 0), [false, true]);
-    timeline.next_offset = Some(timeline.row_top(12));
-    assert_eq!(links(&mut timeline, 1), [false, false]);
-    timeline.next_offset = Some(0.);
-    assert_eq!(links(&mut timeline, 2), [true, false]);
 }
 
 #[test]
@@ -265,13 +209,14 @@ fn render_history_controls() {
                     title: "releases",
                     icon: crate::icons::Icon::Channel,
                     details_open: Some(false),
-                    history: true,
                     online: true,
                     ignored: None,
                 }
                 .show(ui, |_| {});
                 let mut timeline = history_timeline();
+                let pane = ui.available_rect_before_wrap();
                 timeline.show(ui, &HashMap::new(), WRITE, composer::PANE_INSET, None);
+                latest_button(ui, pane, false);
             });
     });
     image
@@ -1766,4 +1711,131 @@ fn lease_expiry_links_identify_the_grant_participant_and_subchannel() {
         people.subchannel("test channel", "msg:roadmap"),
         people.subchannel("test channel", "#roadmap.open-adrs")
     );
+}
+
+#[test]
+fn merging_an_exclusive_page_preserves_the_painted_row_and_read_cursor() {
+    use crate::daemon::Page;
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut source = fixture(145);
+    // Keep the read order different from the rendered order near the join.
+    source.items[60].timestamp_ms += 2_000;
+    source.items[62].timestamp_ms -= 2_000;
+    let mut history = source.clone();
+    history.items = source.items[65..].to_vec();
+    history.cursor = 120;
+    timeline.refresh_history(
+        Page {
+            history,
+            newer: false,
+            activity: vec![],
+        },
+        true,
+    );
+    frame(&ctx, &mut timeline, 0, 0.0);
+    assert!(timeline.painted_end);
+    timeline.at_end = false;
+    timeline.next_offset = Some(19.0);
+    frame(&ctx, &mut timeline, 1, 0.0);
+    let visible = timeline.painted_top;
+    let index = timeline.index_at(visible);
+    let id = timeline.page.as_ref().unwrap().items[timeline.order[index]]
+        .id
+        .clone();
+    let before = timeline.row_top(index) - visible;
+    source.items.truncate(65);
+    source.cursor = 100;
+    source.older = false;
+    timeline.extend_history(
+        Page {
+            history: source,
+            newer: true,
+            activity: vec![],
+        },
+        Edge::Earlier,
+        66,
+        false,
+        2,
+    );
+    frame(&ctx, &mut timeline, 2, 0.0);
+    let retained = timeline.page.as_ref().unwrap();
+    assert_eq!(retained.cursor, 120);
+    assert_eq!(retained.items.len(), 145);
+    let index = timeline
+        .order
+        .iter()
+        .position(|&item| retained.items[item].id == id)
+        .unwrap();
+    let after = timeline.row_top(index) - timeline.painted_top;
+    assert!((before - after).abs() <= 1.0, "{before} -> {after}");
+    assert!(timeline.history.retained().is_some());
+}
+
+#[test]
+fn a_hidden_page_stops_prefetch_and_leaves_the_window_and_cursor_available() {
+    use crate::daemon::Page;
+    let mut timeline = history_timeline();
+    let mut hidden = fixture(0);
+    hidden.omitted = crate::daemon::PAGE_SIZE;
+    hidden.older = true;
+    timeline.extend_history(
+        Page {
+            history: hidden,
+            newer: true,
+            activity: vec![],
+        },
+        Edge::Newer,
+        2,
+        true,
+        9,
+    );
+    assert_eq!(timeline.boundary(Edge::Newer), Some(2));
+    assert_eq!(
+        timeline.history.notice(Edge::Newer),
+        Some(history::Notice::Gap)
+    );
+    assert!(!timeline.history.request(Edge::Newer, 99));
+}
+
+#[test]
+fn the_retained_window_evicts_the_far_edge_and_can_reload_it() {
+    use crate::daemon::Page;
+    let whole = fixture(800);
+    let page = |start, end, older, newer| {
+        let items = whole.items[start..end].to_vec();
+        Page {
+            history: HistoryPage {
+                items,
+                older,
+                cursor: 390,
+                omitted: 0,
+            },
+            newer,
+            activity: vec![],
+        }
+    };
+    let mut timeline = Timeline::default();
+    timeline.refresh_history(page(720, 800, true, false), true);
+    timeline.at_end = false;
+    for (serial, start) in (0..720).step_by(80).rev().enumerate() {
+        timeline.next_offset = Some(0.0);
+        timeline.extend_history(
+            page(start, start + 80, start > 0, true),
+            Edge::Earlier,
+            start as u64 + 81,
+            false,
+            serial as u64 + 1,
+        );
+        assert!(timeline.page.as_ref().unwrap().items.len() <= 400);
+    }
+    assert_eq!(timeline.boundary(Edge::Earlier), Some(1));
+    assert_eq!(timeline.boundary(Edge::Newer), Some(400));
+    assert!(timeline.history.browsing && timeline.newer);
+    timeline.next_offset = Some(timeline.total() - 1.0);
+    timeline.extend_history(page(400, 480, true, true), Edge::Newer, 400, false, 99);
+    assert_eq!(timeline.boundary(Edge::Earlier), Some(81));
+    assert_eq!(timeline.boundary(Edge::Newer), Some(480));
+    assert_eq!(timeline.page.as_ref().unwrap().cursor, 390);
 }

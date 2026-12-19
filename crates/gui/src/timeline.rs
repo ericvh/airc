@@ -7,7 +7,9 @@ use egui::{Align2, FontId, Rangef, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::tz::TimeZone;
 
 mod chronology;
+mod history;
 pub(crate) use chronology::has_row;
+pub(crate) use history::Edge;
 
 use crate::message::{Action, LayoutUpdate, Permissions, Row, RowLayout};
 use crate::previews;
@@ -27,8 +29,9 @@ const HIGHLIGHT: Duration = Duration::from_secs(2);
 pub(crate) struct Timeline {
     /// The page as received, used for paging and acknowledgements.
     pub page: Option<HistoryPage>,
-    /// A later page follows this conversation history. Threads page separately.
+    /// There are newer messages outside the retained window.
     pub newer: bool,
+    pub history: history::Window,
     rows: HashMap<u64, Row>,
     activity: HashMap<String, MessageActivity>,
     /// Page indices in the order they're drawn.
@@ -43,8 +46,10 @@ pub(crate) struct Timeline {
     /// The palette generation the cached layouts were coloured with.
     palette: u64,
     next_offset: Option<f32>,
+    pending_anchor: Option<(String, f32)>,
     state: Option<egui::scroll_area::State>,
     pub at_end: bool,
+    pub painted_end: bool,
     /// Whether the newest message of the page lies wholly below the view.
     pub below: bool,
     jump: Option<Jump>,
@@ -73,6 +78,8 @@ pub(crate) struct Timeline {
     /// Whether everything displayed has been read since the line was placed.
     caught_up: bool,
     #[cfg(test)]
+    painted_top: f32,
+    #[cfg(test)]
     eager: bool,
     #[cfg(test)]
     builds: usize,
@@ -98,6 +105,7 @@ impl Default for Timeline {
         Self {
             page: None,
             newer: false,
+            history: history::Window::default(),
             rows: HashMap::new(),
             activity: HashMap::new(),
             order: Vec::new(),
@@ -110,8 +118,10 @@ impl Default for Timeline {
             scale: 0.0,
             palette: crate::theme::generation(),
             next_offset: None,
+            pending_anchor: None,
             state: None,
             at_end: true,
+            painted_end: false,
             below: false,
             jump: None,
             target: None,
@@ -123,6 +133,8 @@ impl Default for Timeline {
             watched: false,
             new_after: None,
             caught_up: true,
+            #[cfg(test)]
+            painted_top: 0.0,
             #[cfg(test)]
             eager: false,
             #[cfg(test)]
@@ -158,12 +170,14 @@ impl Timeline {
     pub fn reset(&mut self, at_end: bool) {
         self.page = None;
         self.newer = false;
+        self.history = history::Window::default();
         self.rows.clear();
         self.activity.clear();
         self.order.clear();
         self.chronology.clear();
         self.reindex();
         self.next_offset = None;
+        self.pending_anchor = None;
         self.jump = None;
         self.target = None;
         self.highlight_until.clear();
@@ -171,6 +185,7 @@ impl Timeline {
         self.below = false;
         self.start_at_end = at_end;
         self.at_end = at_end;
+        self.painted_end = false;
         self.pin_end = false;
         self.new_after = None;
         self.caught_up = true;
@@ -222,17 +237,26 @@ impl Timeline {
         let old_y = self
             .next_offset
             .unwrap_or_else(|| self.state.map_or(0.0, |s| s.unclamped_offset().y));
-        let anchor = (!self.at_end)
-            .then(|| {
-                let old = self.page.as_ref()?;
-                let index = self.index_at(old_y);
-                let source_index = *self.order.get(index)?;
-                Some((
-                    old.items[source_index].position,
-                    old_y - self.row_top(index),
-                ))
-            })
-            .flatten();
+        let anchor = self
+            .page
+            .as_ref()
+            .filter(|_| !self.at_end || self.history.preserve)
+            .and_then(|old| {
+                let start = self.index_at(old_y);
+                let end = (self.index_at(old_y + self.viewport_height) + 1).min(self.order.len());
+                self.order
+                    .get(start..end)?
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .find_map(|(offset, item)| {
+                        let id = &old.items[item].id;
+                        page.items
+                            .iter()
+                            .any(|message| &message.id == id)
+                            .then(|| (id.clone(), old_y - self.row_top(start + offset)))
+                    })
+            });
         let order = display_order(&page.items, self.thread_root.as_deref());
         self.place_new(&page, &order);
         let new = first_new(&page.items, &order, self.new_after, page.older);
@@ -258,15 +282,11 @@ impl Timeline {
                     }
                 });
         }
-        let next_anchor = anchor.map(|(position, intra)| {
-            let index = order
+        let next_anchor = anchor.and_then(|(id, inset)| {
+            order
                 .iter()
-                .enumerate()
-                .map(|(index, &source)| (index, page.items[source].position))
-                .filter(|&(_, candidate)| candidate >= position)
-                .min_by_key(|&(_, candidate)| candidate)
-                .map_or(order.len(), |(index, _)| index);
-            (index, intra)
+                .position(|&source| page.items[source].id == id)
+                .map(|index| (index, id, inset))
         });
         self.highlight_until
             .retain(|id, _| page.items.iter().any(|item| item.id == *id));
@@ -275,9 +295,10 @@ impl Timeline {
         self.order = order;
         self.chronology = chronology;
         self.reindex();
-        self.pin_end = self.at_end && self.jump.is_none();
-        if let Some((index, intra)) = next_anchor {
+        self.pin_end = self.at_end && self.jump.is_none() && !self.history.preserve;
+        if let Some((index, id, intra)) = next_anchor {
             self.next_offset = Some(self.row_top(index) + intra);
+            self.pending_anchor = Some((id, intra));
         }
     }
 
@@ -360,11 +381,7 @@ impl Timeline {
 
     fn reindex(&mut self) {
         self.offsets.clear();
-        let mut sum = if self.thread_root.is_none() && self.page.as_ref().is_some_and(|p| p.older) {
-            PAGE_LINK_HEIGHT
-        } else {
-            0.0
-        };
+        let mut sum = 0.0;
         self.offsets.push(sum);
         if let Some(page) = &self.page {
             for &index in &self.order {
@@ -491,20 +508,27 @@ impl Timeline {
         viewport: Rect,
         names: &HashMap<String, String>,
         previews: Option<&previews::View<'_>>,
+        placed: Option<(usize, f32)>,
     ) -> (Range<usize>, f32) {
         let count = self.order.len();
-        let mut visible = self.visible_rows(viewport, count);
+        let corrected = |timeline: &Self, index: usize, inset: f32| {
+            let max = (timeline.total() - viewport.height()).max(0.0);
+            (timeline.row_top(index) + inset).clamp(0.0, max) - viewport.top()
+        };
+        let mut shift = placed.map_or(0.0, |(index, inset)| corrected(self, index, inset));
+        let mut visible = self.visible_rows(viewport.translate(vec2(0.0, shift)), count);
         #[cfg(test)]
         if self.eager {
             self.rows.clear();
             visible = 0..count;
         }
         let anchor = self.index_at(viewport.top());
-        let keep_anchor =
-            anchor < count && viewport.top() >= 0.0 && !self.at_end && self.jump.is_none();
+        let keep_anchor = anchor < count
+            && viewport.top() >= 0.0
+            && (!self.at_end || self.history.preserve)
+            && self.jump.is_none();
         let inset = viewport.top() - self.offsets[anchor];
         let mut measured = visible.start..visible.start;
-        let mut shift = 0.0;
         let frame = ui.ctx().cumulative_frame_nr();
         loop {
             let mut changed = false;
@@ -518,18 +542,20 @@ impl Timeline {
             }
             self.reindex();
             ui.request_repaint();
-            if keep_anchor {
+            if let Some((index, inset)) = placed {
+                shift = corrected(self, index, inset);
+            } else if keep_anchor {
                 let height = self.offsets[anchor + 1] - self.offsets[anchor];
                 let max = (self.total() - viewport.height()).max(0.0);
                 let y = (self.offsets[anchor] + inset.min(height)).clamp(0.0, max);
                 shift = y - viewport.top();
             }
-            let corrected = self.visible_rows(viewport.translate(vec2(0.0, shift)), count);
-            if corrected.start >= visible.start && corrected.end <= visible.end {
+            let adjusted_rows = self.visible_rows(viewport.translate(vec2(0.0, shift)), count);
+            if adjusted_rows.start >= visible.start && adjusted_rows.end <= visible.end {
                 break;
             }
             measured = visible.clone();
-            visible = visible.start.min(corrected.start)..visible.end.max(corrected.end);
+            visible = visible.start.min(adjusted_rows.start)..visible.end.max(adjusted_rows.end);
         }
         (visible, shift)
     }
@@ -550,7 +576,6 @@ impl Timeline {
 
     fn total(&self) -> f32 {
         self.offsets.last().copied().unwrap_or_default()
-            + if self.newer { PAGE_LINK_HEIGHT } else { 0.0 }
     }
 
     pub fn show(
@@ -578,20 +603,73 @@ impl Timeline {
             self.invalidate_layout();
         }
         let viewport_height = ui.available_height();
+        let previous_top = self
+            .next_offset
+            .or_else(|| self.state.map(|state| state.unclamped_offset().y));
+        let user_end = self.jump.is_none()
+            && !self.start_at_end
+            && self.next_offset.is_none()
+            && !self.pin_end
+            && self.viewport_height == viewport_height;
+        let pane = ui.available_rect_before_wrap();
+        let focus = ui.interact(
+            pane,
+            ui.make_persistent_id("timeline-keyboard"),
+            egui::Sense::focusable_noninteractive(),
+        );
+        focus.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::ScrollView, true, "Conversation history")
+        });
+        let pointer_here = ui.rect_contains_pointer(pane);
+        let keyboard = if focus.has_focus()
+            || pointer_here && ui.memory(|memory| memory.focused().is_none())
+        {
+            ui.input(|input| {
+                use egui::Key;
+                if input.key_pressed(Key::PageDown) {
+                    -viewport_height * 0.9
+                } else if input.key_pressed(Key::PageUp) {
+                    viewport_height * 0.9
+                } else if input.key_pressed(Key::ArrowDown) {
+                    -36.0
+                } else if input.key_pressed(Key::ArrowUp) {
+                    36.0
+                } else {
+                    0.0
+                }
+            })
+        } else {
+            0.0
+        };
+        let wheel = if pointer_here {
+            ui.input(|input| input.smooth_scroll_delta().y)
+        } else {
+            0.0
+        };
+        let scroll_down = wheel < 0.0 || keyboard < 0.0;
+        let scroll_up = wheel > 0.0 || keyboard > 0.0;
         // The composer can claim space after the first frame. Pin before
         // painting so the last row and its hit targets move together.
         if self.viewport_height != viewport_height {
             self.viewport_height = viewport_height;
-            self.pin_end |= self.at_end && self.jump.is_none();
+            self.pin_end |= self.at_end && self.jump.is_none() && !self.history.preserve;
         }
-        if (self.at_end && self.jump.is_none()) || self.start_at_end {
+        if (self.at_end && self.jump.is_none() && !self.history.preserve) || self.start_at_end {
             self.measure_end(ui, viewport_height, names, previews.as_ref());
         }
         let mut scroll = ScrollArea::vertical()
             .id_salt("timeline")
             .auto_shrink([false, false])
-            .stick_to_bottom(self.at_end && self.jump.is_none())
+            .stick_to_bottom(self.at_end && self.jump.is_none() && !self.history.preserve)
             .animated(true);
+        let placed = self.pending_anchor.take().and_then(|(id, inset)| {
+            let items = &self.page.as_ref()?.items;
+            let index = self
+                .order
+                .iter()
+                .position(|&source| items[source].id == id)?;
+            Some((index, inset))
+        });
         let position = if self.state.is_none() || (self.start_at_end && self.page.is_some()) {
             let offset = if self.start_at_end {
                 self.total() - viewport_height
@@ -605,7 +683,10 @@ impl Timeline {
             self.next_offset = None;
             Some(self.total() - viewport_height)
         } else {
-            self.next_offset.take()
+            let offset = self.next_offset.take();
+            placed
+                .map(|(index, inset)| self.row_top(index) + inset)
+                .or(offset)
         };
         if let Some(offset) = position {
             scroll = scroll.vertical_scroll_offset(offset.max(0.0));
@@ -618,23 +699,22 @@ impl Timeline {
             ui.spacing_mut().scroll.kinetic.rubber_band = false;
         }
         let mut correction = None;
+        let mut painted_bottom = 0.0;
         let output = scroll.show_viewport(ui, |ui, viewport| {
-            let (visible, shift) = self.measure_viewport(ui, viewport, names, previews.as_ref());
+            let (visible, shift) =
+                self.measure_viewport(ui, viewport, names, previews.as_ref(), placed);
             let origin = ui.min_rect().min - vec2(0.0, shift);
+            painted_bottom = viewport.bottom() + shift;
+            #[cfg(test)]
+            {
+                self.painted_top = viewport.top() + shift;
+            }
             if shift != 0.0 {
                 correction = Some((viewport.top(), viewport.top() + shift));
             }
             ui.set_min_size(vec2(width, self.total()));
             let mut action = None;
             if let Some(page) = &self.page {
-                // Page by the daemon's read positions, regardless of the
-                // timestamp order used to paint the rows between these links.
-                if self.offsets[0] > 0.0
-                    && let Some(first) = page.items.first()
-                    && page_link(ui, origin, width, "Earlier messages", -1.0)
-                {
-                    action = Some(Action::Earlier(first.position));
-                }
                 for index in visible {
                     let source_index = self.order[index];
                     let item = &page.items[source_index];
@@ -682,18 +762,26 @@ impl Timeline {
                             .or(action);
                     }
                 }
-                if self.newer
-                    && let Some(last) = page.items.last()
-                    && page_link(
-                        ui,
-                        origin + vec2(0.0, self.offsets[self.order.len()]),
-                        width,
-                        "Newer messages",
-                        1.0,
-                    )
-                {
-                    action = Some(Action::Newer(last.position));
+                for (edge, edge_top) in [
+                    (Edge::Earlier, 0.0),
+                    (
+                        Edge::Newer,
+                        (self.total() - PAGE_LINK_HEIGHT - 45.0).max(0.0),
+                    ),
+                ] {
+                    if let Some(notice) = self.history.notice(edge)
+                        && edge_notice(ui, origin + vec2(0.0, edge_top), width, notice, edge)
+                        && let Some(position) = self.boundary(edge)
+                    {
+                        action = Some(match edge {
+                            Edge::Earlier => Action::Earlier(position),
+                            Edge::Newer => Action::Newer(position, self.history.follow),
+                        });
+                    }
                 }
+            }
+            if keyboard != 0.0 {
+                ui.scroll_with_delta(vec2(0.0, keyboard));
             }
             // Set the timeline's scroll delta after the nested fence areas
             // have finished, so they cannot consume its jump.
@@ -716,7 +804,10 @@ impl Timeline {
                 let remaining = target.unwrap_or(viewport.top()) - viewport.top();
                 let wheel = ui.rect_contains_pointer(ui.clip_rect())
                     && ui.input(|input| {
-                        input.smooth_scroll_delta().y != 0.0 || input.is_scrolling()
+                        input.events.iter().any(|event| {
+                            matches!(event,
+                            egui::Event::MouseWheel { delta, .. } if delta.y != 0.0)
+                        })
                     });
                 if remaining.abs() < 1.0 || wheel {
                     if self.page.is_some() {
@@ -742,44 +833,85 @@ impl Timeline {
         self.state = Some(output.state);
         let top = self.next_offset.unwrap_or(offset);
         self.at_end = top >= max - 2.0;
+        self.painted_end =
+            self.at_end && painted_bottom >= self.total() - 2.0 && self.jump.is_none();
         let rows = self.offsets.len() - 1;
         self.below = rows > 0 && self.offsets[rows - 1] >= top + output.inner_rect.height();
-        output.inner
+        let went_down =
+            user_end && (scroll_down || previous_top.is_some_and(|previous| top > previous + 1.0));
+        if self.history.browsing && went_down && self.at_end {
+            self.history.follow = true;
+        } else if user_end
+            && (scroll_up || previous_top.is_some_and(|previous| top < previous - 1.0))
+        {
+            self.history.follow = false;
+        }
+        let can_follow =
+            self.history.browsing && self.history.follow && self.at_end && self.painted_end;
+        if top >= OVERSCAN {
+            self.history.leave_edge(Edge::Earlier);
+        }
+        if max - top >= OVERSCAN {
+            self.history.leave_edge(Edge::Newer);
+        }
+        let newer = self.history.requestable(Edge::Newer)
+            && (can_follow || (self.newer && max - top < OVERSCAN));
+        let older = self.history.requestable(Edge::Earlier)
+            && top < OVERSCAN
+            && self.page.as_ref().is_some_and(|page| page.older);
+        output.inner.or_else(|| {
+            if newer && (!older || went_down) {
+                self.boundary(Edge::Newer)
+                    .map(|position| Action::Newer(position, can_follow))
+            } else if older {
+                self.boundary(Edge::Earlier).map(Action::Earlier)
+            } else {
+                None
+            }
+        })
     }
 }
 
-/// A quiet link that scrolls with the end of the page it extends.
-fn page_link(ui: &Ui, origin: egui::Pos2, width: f32, label: &str, direction: f32) -> bool {
+fn edge_notice(
+    ui: &mut Ui,
+    origin: egui::Pos2,
+    width: f32,
+    notice: history::Notice,
+    edge: Edge,
+) -> bool {
     let row = Rect::from_min_size(origin, vec2(width, PAGE_LINK_HEIGHT));
     if !ui.is_rect_visible(row) {
         return false;
     }
-    let painter = ui.painter();
-    let color = theme::accent();
-    let text = painter.layout_no_wrap(label.into(), FontId::proportional(12.5), color);
-    let rect = Rect::from_center_size(row.center(), vec2(text.size().x + 38.0, 28.0));
-    let response = ui
-        .interact(rect, ui.scope_id().with(label), egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if response.hovered() || response.has_focus() {
-        painter.rect_filled(rect, 14.0, theme::HOVER);
-    }
-    let center = rect.left_center() + vec2(15.0, 0.0);
-    painter.add(egui::Shape::line(
-        vec![
-            center + vec2(-4.0, -2.0 * direction),
-            center + vec2(0.0, 2.0 * direction),
-            center + vec2(4.0, -2.0 * direction),
-        ],
-        Stroke::new(1.5, color),
-    ));
-    painter.galley(
-        rect.left_center() + vec2(27.0, -text.size().y * 0.5),
-        text,
-        color,
+    let label = match (notice, edge) {
+        (history::Notice::Loading, Edge::Earlier) => "Loading earlier messages…",
+        (history::Notice::Loading, Edge::Newer) => "Loading newer messages…",
+        (history::Notice::Gap, _) => "Ignored messages hide more history",
+        (history::Notice::Full, _) => "Scroll further to load more history",
+        (history::Notice::Failed, Edge::Earlier) => "Retry earlier messages",
+        (history::Notice::Failed, Edge::Newer) => "Retry newer messages",
+    };
+    let mut overlay = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(row)
+            .id_salt(edge)
+            .layout(egui::Layout::top_down(egui::Align::Center)),
     );
-    response.clicked()
+    let frame = egui::Frame::new()
+        .fill(theme::BACKGROUND)
+        .stroke(egui::Stroke::new(1.0, BORDER))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(8, 3));
+    frame
+        .show(&mut overlay, |ui| {
+            if notice == history::Notice::Failed {
+                ui.link(label).clicked()
+            } else {
+                ui.label(crate::theme::caption(label));
+                false
+            }
+        })
+        .inner
 }
 
 /// Start the timer on the first focused frame that actually draws the row.
@@ -807,12 +939,16 @@ pub(crate) const LATEST: &str = "timeline-latest";
 /// its newest message. It is drawn over the messages: a row of its own
 /// would change the height of the pane, and with it the place of every
 /// message, as it comes and goes.
-pub(crate) fn latest_button(ui: &Ui, pane: Rect) -> egui::Response {
+pub(crate) fn latest_button(ui: &Ui, pane: Rect, thread: bool) -> egui::Response {
     const RADIUS: f32 = 18.0;
     let center = egui::pos2(pane.center().x, pane.bottom() - RADIUS - 12.0);
     let rect = Rect::from_center_size(center, vec2(RADIUS * 2.0, RADIUS * 2.0));
     let response = ui
-        .interact(rect, egui::Id::unique(LATEST), egui::Sense::click())
+        .interact(
+            rect,
+            egui::Id::unique(if thread { "thread-latest" } else { LATEST }),
+            egui::Sense::click(),
+        )
         .on_hover_text("Jump to latest");
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Jump to latest"));
     let fill = if response.hovered() || response.has_focus() {

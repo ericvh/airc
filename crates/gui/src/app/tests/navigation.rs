@@ -223,7 +223,7 @@ fn reading_a_thread_clears_trailing_replies_without_skipping_another_thread() {
         (screen.chat.app.activity.unread() == 0).then_some(())
     });
     assert_eq!(screen.chat.app.channel().unwrap().unread, 1);
-    screen.click_control(egui::Id::unique("conversation-latest"));
+    screen.click_control(egui::Id::unique(crate::timeline::LATEST));
     unread(&mut screen, 0);
 
     reply(&second, "Elsewhere");
@@ -536,4 +536,49 @@ fn loading_an_unsubscribed_mention_leaves_the_source_unread() {
             .iter()
             .any(|(text, _)| text.contains("Revised summary"))
     );
+}
+
+#[test]
+fn scrolling_the_conversation_prefetches_a_page_over_the_real_daemon() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("continuous-history");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Continuous");
+    for number in 0..PAGE_SIZE + 8 {
+        daemon.send(&channel, &format!("Continuous history {number:03}"), &[]);
+    }
+    let mut screen = Screen::new(&paths);
+    let latest = format!("Continuous history {:03}", PAGE_SIZE + 7);
+    screen.wait_for_label("initial live history end", |label, _| label == latest);
+    let cursor = screen.wait_for("loaded latest page", |screen| {
+        Some(screen.chat.app.timeline.page.as_ref()?.cursor)
+    });
+    let pointer = egui::pos2(590.0, 300.0);
+    screen.paint(vec![
+        egui::Event::PointerMoved(pointer),
+        egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 50_000.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    screen.wait_for(
+        "prefetched a page without replacing the latest rows",
+        |screen| {
+            let history = screen.chat.app.timeline.page.as_ref()?;
+            (history.items.len() > PAGE_SIZE).then_some(())
+        },
+    );
+    assert_eq!(screen.chat.app.anchor, Anchor::Latest);
+    let page = screen.chat.app.timeline.page.as_ref().unwrap();
+    assert!(
+        page.items
+            .iter()
+            .any(|item| item.text == "Continuous history 000")
+    );
+    assert!(page.cursor >= cursor);
+    screen.click_control(egui::Id::unique(crate::timeline::LATEST));
+    screen.wait_for_label("return to the live history end", |label, _| label == latest);
 }
