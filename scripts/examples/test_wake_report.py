@@ -45,13 +45,53 @@ class ReportTests(TestCase):
         self.assertEqual(row["held"], 1)
         self.assertEqual(row["person_turns"], 1)
         self.assertEqual((row["responses"], row["unanswered"]), (1, 2))
-        self.assertEqual(row["response_median_s"], 12.0)
-        self.assertEqual(row["signalled_tokens"], 700)
-        self.assertEqual(row["other_tokens"], 0)
+        self.assertEqual(row["response_median_s"], 11.0)
+        self.assertEqual((row["signalled_tokens"], row["signalled_tokens_missing"]), (700, 0))
+        # The person's turn holds the first update after binding: no baseline.
+        self.assertEqual((row["other_tokens"], row["other_tokens_missing"]), (0, 1))
         self.assertEqual(row["empty_wakeups"], 1)
 
     def test_a_log_without_a_binding_has_no_row(self):
         self.assertIsNone(session(self.events[1:], self.channel.get))
+
+    def test_response_starts_at_the_receivers_observation(self):
+        channel = {"ch:a": [entry("m1", PEER, 100), entry("r0", ME, 105), entry("r1", ME, 111)]}
+        events = [self.events[0], {"t": 110, "event": "arrival", "message": "m1"}]
+        row = session(events, channel.get)
+        self.assertEqual((row["responses"], row["response_median_s"]), (1, 1.0))
+
+    def tokens(self, *updates):
+        """A bound log with one signalled turn per `(turn, total)` update, or a raw event."""
+        events = [self.events[0]]
+        for update in updates:
+            if isinstance(update, dict):
+                events.append(update)
+                continue
+            turn, total = update
+            if not any(e.get("turn") == turn for e in events):
+                events += [{"t": 0, "event": "signal", "turn": turn},
+                           {"t": 0, "event": "turn/started", "turn": turn}]
+            events.append({"t": 0, "event": "tokens", "thread": "th", "turn": turn, "total": total})
+        return session(events, {"ch:a": []}.get)
+
+    def test_a_single_update_without_baseline_is_missing_not_zero(self):
+        row = self.tokens(("s1", 500))
+        self.assertEqual((row["signalled_tokens"], row["signalled_tokens_missing"]), (0, 1))
+
+    def test_a_reconnect_starts_a_new_baseline(self):
+        rebind = dict(self.events[0], t=1)
+        row = self.tokens(("s1", 100), ("s2", 300), {"t": 1, "event": "disconnected", "thread": "th"},
+                          rebind, ("s3", 900), ("s4", 1000))
+        # s1 and s3 have no baseline; s2 and s4 rise by 200 and 100.
+        self.assertEqual((row["signalled_tokens"], row["signalled_tokens_missing"]), (300, 2))
+
+    def test_a_falling_total_is_missing_not_negative(self):
+        row = self.tokens(("s1", 100), ("s2", 300), ("s3", 50), ("s4", 80))
+        self.assertEqual((row["signalled_tokens"], row["signalled_tokens_missing"]), (230, 2))
+
+    def test_a_started_turn_without_updates_is_missing(self):
+        row = self.tokens(("s1", 100), {"t": 0, "event": "turn/started", "turn": "person"})
+        self.assertEqual((row["other_tokens"], row["other_tokens_missing"]), (0, 1))
 
 
 class LookupTests(IsolatedAsyncioTestCase):

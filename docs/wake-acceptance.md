@@ -13,8 +13,8 @@ the examples in `scripts/examples`.
 | Metric | Source |
 |---|---|
 | Manual interventions | Turns a person started in a bound session, from the launcher log |
-| Arrival to response | An arrival's send time to the session identity's next entry in the same channel |
-| Tokens while waiting | Tokens of turns that a signal started, and of other turns |
+| Arrival to response | The launcher's first observation of an arrival to the session identity's next entry in the same channel |
+| Tokens while waiting | Tokens of turns that a signal started, and of other turns, with the number of each whose usage is missing |
 | Unnecessary wake-ups | Signalled turns in which the identity wrote no entry in a watched channel |
 
 [`wake_report.py`](../scripts/examples/wake_report.py) computes them. Its
@@ -93,8 +93,13 @@ Post the output on #31 with:
   report cannot tell an intervention from unrelated work.
 - The response time is to the next entry of the identity in that channel,
   whatever it answers. Replies in sub-channels are not read.
-- Token counts start at the first usage update after the launcher binds, and
-  cover the bound thread, not its subagents.
+- The response time excludes delay before the launcher saw the arrival:
+  transport, sync and the launcher's polling.
+- Token usage is the rise in the thread's cumulative total over the previous
+  update on the same connection. The first update after a bind or reconnect,
+  and one after the total fell, set a new baseline; their turns, and started
+  turns with no update, are reported as missing. Counts cover the bound
+  thread, not its subagents.
 - A turn the person starts in the moment between the launcher's status read
   and its signal receives the signal as added input.
 - The launcher watches the members a channel has when it starts. Restart it
