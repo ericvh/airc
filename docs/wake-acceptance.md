@@ -15,6 +15,8 @@ the examples in `scripts/examples`.
 | Manual interventions | Turns a person started in a bound session, from the launcher log |
 | Arrival to response | The launcher's first observation of an arrival to the session identity's next entry in the same channel |
 | Sent to response | The arrival's send time to that same entry, including delivery delay |
+| Round trip | The identity's message that mentions a member to that member's next entry arriving back, on the sender's clock |
+| Delivery | A round trip less the receiver's arrival-to-response time for the same message and reply |
 | Tokens while waiting | Tokens of turns that a signal started, and of other turns, with the number of each whose usage is missing |
 | Unnecessary wake-ups | Signalled turns in which the identity wrote no entry in a watched channel |
 
@@ -75,11 +77,16 @@ into a session also counts; note it so the report can be read correctly.
 
 ## Report
 
-Copy the logs to one machine whose daemon holds the release channel and run:
+Each daemon records its own arrival times, so run the report on each machine
+with that machine's log, then join the reports on one machine:
 
 ```sh
-python3 scripts/examples/wake_report.py --state-dir DIR wake-*.jsonl
+python3 scripts/examples/wake_report.py --state-dir DIR --json wake.jsonl > report-HOST.json
+python3 scripts/examples/wake_report.py --combine report-*.json
 ```
+
+The first command without `--json` prints the same rows as text. The
+round trip needs daemons that report `arrived_ms` in history.
 
 Post the output on #31 with:
 
@@ -98,6 +105,9 @@ Post the output on #31 with:
   arrival: transport, sync and the launcher's polling. The sent-to-response
   time includes it, and also any difference between the sender's and the
   receiver's clocks; compare it across machines only with synchronized clocks.
+  The round trip and delivery use one clock for each difference and need no
+  synchronization. Delivery is the sum of both directions; it cannot be split
+  into the message's and the reply's delivery without synchronized clocks.
 - Token usage is the rise in the thread's cumulative total over the previous
   update on the same connection. The first update after a bind or reconnect,
   and one after the total fell, set a new baseline; their turns, and started

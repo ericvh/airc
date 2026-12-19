@@ -4,13 +4,14 @@ import asyncio
 from unittest import IsolatedAsyncioTestCase, TestCase
 
 from airc_shared_wake import candidates
-from wake_report import session
+from wake_report import combine, session
 
 ME, PEER = "0001:me", "0001:peer"
 
 
-def entry(id, author, seconds):
-    return {"id": id, "author": author, "timestamp_ms": int(seconds * 1000), "position": 0}
+def entry(id, author, seconds, **fields):
+    return {"id": id, "author": author, "timestamp_ms": int(seconds * 1000), "position": 0,
+            **fields}
 
 
 class ReportTests(TestCase):
@@ -62,6 +63,29 @@ class ReportTests(TestCase):
         self.assertEqual((row["responses"], row["response_median_s"]), (1, 1.0))
         # The same reply, from the sender's timestamp: it skips the write at 105 s.
         self.assertEqual(row["sent_to_response_median_s"], 11.0)
+
+    def test_round_trip_is_the_reply_arrival_on_this_clock(self):
+        # This identity asks the peer at 100 s; the reply, stamped 140 s by the
+        # peer's clock, arrived here at 112 s. A reply without a recorded
+        # arrival is unavailable, not zero.
+        channel = {"ch:a": [entry("q1", ME, 100, mentions=[PEER]),
+                            entry("a1", PEER, 140, arrived_ms=112_000),
+                            entry("q2", ME, 200, mentions=[PEER]), entry("a2", PEER, 205)]}
+        row = session([self.events[0]], channel.get)
+        self.assertEqual((row["round_trips"], row["round_trips_unavailable"]), (1, 1))
+        self.assertEqual(row["round_trip_median_s"], 12.0)
+        self.assertEqual(row["round_trip_list"], [{"message": "q1", "reply": "a1", "s": 12.0}])
+
+    def test_combined_reports_subtract_the_receivers_response(self):
+        sender = {"response_list": [],
+                  "round_trip_list": [{"message": "q1", "reply": "a1", "s": 12.0},
+                                      {"message": "q2", "reply": "a2", "s": 9.0}]}
+        receiver = {"response_list": [{"message": "q1", "reply": "a1", "s": 10.5},
+                                      {"message": "q2", "reply": "other", "s": 1.0}],
+                    "round_trip_list": []}
+        self.assertEqual(combine([sender, receiver]),
+                         {"deliveries": 1, "round_trips_unmatched": 1,
+                          "delivery_median_s": 1.5, "delivery_max_s": 1.5})
 
     def tokens(self, *updates):
         """A bound log with one signalled turn per `(turn, total)` update, or a raw event."""
