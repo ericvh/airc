@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "mcp/behaviour.rs"]
+mod behaviour;
 #[path = "mcp/channel_guides.rs"]
 mod channel_guides;
 mod common;
