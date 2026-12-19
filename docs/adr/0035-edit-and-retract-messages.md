@@ -246,9 +246,11 @@ A daemon of the build before sync 9 (`fb5497c`, sync 8) receives the version not
 
 A body discarded before a checkpoint and restart comes back once its
 retraction is voided (`a_body_discarded_before_a_restart_comes_back_when_its_retraction_is_voided`).
-Not tested: an entry before envelope 21 discarded whole under a retraction
-that is later voided. This build writes no earlier envelope, so the test
-needs a fixture of a version 17 chat entry.
+An entry before envelope 21, discarded whole under a retraction that is
+later voided, comes back the same way
+(`a_version_17_entry_discarded_before_a_restart_comes_back_when_its_retraction_is_voided`).
+This build writes no earlier envelope, so that test restores a stored
+version 17 chat entry.
 
 Required:
 
