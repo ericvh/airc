@@ -325,6 +325,7 @@ A wait also reads back the ordinary message before it checks the pending request
 | Then | `the request is still waiting` | [Local socket waits](../local_requests/wait.rs) |
 | When | `^the primary identity writes "([^"]+)" in (\w+)$` | [Local socket waits](../local_requests/wait.rs) |
 | Then | `^the read returns the new message from (\w+)$` | [Local socket waits](../local_requests/wait.rs) |
+| Then | `^the history of (\w+) records the message's arrival during the write$` | [Local socket waits](../local_requests/wait.rs) |
 
 ## Wait for addressed inbox changes
 
