@@ -3,7 +3,7 @@
 import asyncio
 import json
 from dataclasses import replace
-from unittest import IsolatedAsyncioTestCase, skip
+from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from airc_subscription import InboxSubscription, SUBSCRIPTION, URI
@@ -89,6 +89,20 @@ class WakeTests(IsolatedAsyncioTestCase):
                  "author": "sender", "entry": {"channel": "channel",
                                               "message": f"peer data {seq}"}}
         return {**value, **extras}
+
+    def observer(self, seq, **extras):
+        """A subscription whose baseline is `sample(seq)` for the first sender.
+
+        Other senders get the quiet sample that `rpc` gives them.
+        """
+        async def tool(name, arguments):
+            self.assertEqual(name, "inbox_arrival")
+            source = (arguments["channel"], arguments["author"])
+            if source == self.binding.sources[0]:
+                return self.sample(seq, **extras)
+            return self.sample(0, channel=source[0], author=source[1], entry=None)
+
+        return AsyncMock(**{"tool.side_effect": tool})
 
     async def play(self, *steps, error=ConnectionError):
         self.current, *self.steps = steps
@@ -188,8 +202,7 @@ class WakeTests(IsolatedAsyncioTestCase):
     async def test_subscription_replaces_wait_and_ends_with_registration(self):
         closed = asyncio.Event()
         self.current = self.sample(0)
-        subscription = AsyncMock()
-        subscription.tool.return_value = self.sample(0)
+        subscription = self.observer(0)
         waiting = asyncio.Event()
 
         async def updated(pending):
@@ -212,8 +225,7 @@ class WakeTests(IsolatedAsyncioTestCase):
 
     async def test_arrival_between_subscription_and_host_check_is_not_backlog(self):
         self.current = self.sample(1)
-        subscription = AsyncMock()
-        subscription.tool.return_value = self.sample(0)
+        subscription = self.observer(0)
         subscription.wait.side_effect = [None, ConnectionError()]
         with self.assertRaises(ConnectionError):
             await self.wake.run(self.host, subscription)
@@ -221,8 +233,7 @@ class WakeTests(IsolatedAsyncioTestCase):
 
     async def test_first_host_sample_after_restart_only_rebaselines(self):
         self.current = self.sample(7, epoch="restarted")
-        subscription = AsyncMock()
-        subscription.tool.return_value = self.sample(1)
+        subscription = self.observer(1)
         subscription.wait.side_effect = [None, ConnectionError()]
         with self.assertRaises(ConnectionError):
             await self.wake.run(self.host, subscription)
@@ -231,8 +242,7 @@ class WakeTests(IsolatedAsyncioTestCase):
     async def test_observer_eof_propagates_while_registration_is_live(self):
         closed = asyncio.Event()
         self.current = self.sample(0)
-        subscription = AsyncMock()
-        subscription.tool.return_value = self.sample(0)
+        subscription = self.observer(0)
         subscription.wait.side_effect = ConnectionError("observer ended")
         with self.assertRaisesRegex(ConnectionError, "observer ended"):
             await self.wake.run(self.host, subscription, closed=closed)
@@ -240,8 +250,7 @@ class WakeTests(IsolatedAsyncioTestCase):
 
     async def test_registration_replaced_during_the_final_check_cannot_signal(self):
         closed = asyncio.Event()
-        subscription = AsyncMock()
-        subscription.tool.return_value = self.sample(0)
+        subscription = self.observer(0)
 
         async def replace_registration(*args, **kwargs):
             closed.set()
@@ -253,15 +262,11 @@ class WakeTests(IsolatedAsyncioTestCase):
         self.assertFalse(self.host.submissions.locked())
 
     async def test_wrong_observer_identity_never_arms_the_host(self):
-        subscription = AsyncMock()
-        subscription.tool.return_value = self.sample(0, identity="other")
+        subscription = self.observer(0, identity="other")
         with self.assertRaises(PermissionError):
             await self.wake.run(self.host, subscription)
         subscription.wait.assert_not_called()
         self.assertEqual(self.signals, [])
-
-
-INHERITED = "its subscription mock answers every sender with one sample; WakeTests runs it"
 
 
 class SourcesTests(WakeTests):
@@ -336,6 +341,13 @@ class SourcesTests(WakeTests):
         self.assertEqual(baselines, list(self.binding.sources))
         self.assertEqual(len(self.signals), 1)
 
+    async def test_a_held_arrival_is_logged_once_across_busy_retries(self):
+        await self.play(self.sample(1), *(self.sample(2, status="active") for _ in range(3)),
+                        self.sample(2, time=30))
+        # The first sample is the baseline; the busy retries add no log events.
+        self.assertEqual(len(self.signals), 1)
+        self.assertEqual(self.events, ["arrival", "held", "signal"])
+
     def test_repeated_or_self_sources_are_refused(self):
         with self.assertRaises(ValueError):
             Binding("t", "airc", "reader", "owner", "channel", "sender",
@@ -343,27 +355,6 @@ class SourcesTests(WakeTests):
         with self.assertRaises(ValueError):
             Binding("t", "airc", "reader", "owner", "channel", "sender",
                     also=(("channel", "reader"),))
-
-
-    @skip(INHERITED)
-    async def test_subscription_replaces_wait_and_ends_with_registration(self):
-        pass
-
-    @skip(INHERITED)
-    async def test_arrival_between_subscription_and_host_check_is_not_backlog(self):
-        pass
-
-    @skip(INHERITED)
-    async def test_first_host_sample_after_restart_only_rebaselines(self):
-        pass
-
-    @skip(INHERITED)
-    async def test_observer_eof_propagates_while_registration_is_live(self):
-        pass
-
-    @skip(INHERITED)
-    async def test_registration_replaced_during_the_final_check_cannot_signal(self):
-        pass
 
 
 class SharedCodexTests(WakeTests):

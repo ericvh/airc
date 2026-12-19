@@ -24,27 +24,22 @@ DIR, which must hold the watched channels. Metrics, per session and in total:
 import argparse
 import json
 import statistics
-import subprocess
 import sys
 from collections import defaultdict
+
+from airc_shared_wake import airc
 
 
 def history(args, channel):
     """Every main-stream entry of a channel, oldest first."""
-    entries, before = [], None
+    entries, before = [], []
     while True:
-        command = [args.airc, "--json"] + (["--state-dir", args.state_dir] if args.state_dir else [])
-        command += ["message", "history", channel, "--limit", "100"]
-        if before is not None:
-            command += ["--before", str(before)]
-        frame = json.loads(subprocess.run(command, capture_output=True, text=True).stdout or "{}")
-        if not frame.get("ok"):
-            raise SystemExit(f"history {channel}: {frame.get('error')}")
-        items = frame["result"]["items"]
+        result = airc(args, "message", "history", channel, "--limit", "100", *before)
+        items = result["items"]
         entries = items + entries
-        if not frame["result"].get("older") or not items:
+        if not result.get("older") or not items:
             return entries
-        before = items[0]["position"]
+        before = ["--before", str(items[0]["position"])]
 
 
 def session(events, read):

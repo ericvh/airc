@@ -42,8 +42,12 @@ class Log:
 
 
 def airc(args, *command):
+    """Run one airc command and return its result.
+
+    `args` carries `airc` and `state_dir`, and optionally `act_as`.
+    """
     base = [args.airc, "--json"] + (["--state-dir", args.state_dir] if args.state_dir else [])
-    if args.act_as:
+    if getattr(args, "act_as", None):
         base += ["--as", args.act_as]
     result = subprocess.run([*base, *command], capture_output=True, text=True)
     frame = json.loads(result.stdout or "{}")
@@ -91,21 +95,20 @@ async def candidates(socket, cwd):
         roots = [Path(e["cwd"]).resolve() for e in read.get("environments") or [] if e.get("cwd")]
         if (Path(cwd).resolve() in roots and read.get("preview")
                 and read["status"]["type"] in ("idle", "active")):
-            found.append((thread, read.get("preview") or ""))
+            found.append((thread, read["preview"]))
     return found
 
 
 async def run(args):
     log = Log(args.log)
     identity, owner, sources = resolve(args)
-    env = dict(os.environ)
     wakes = {}
     while True:
-        bound = {"thread": None}
+        bound = None
 
         def notify(method, params):
             thread = params.get("threadId")
-            if thread != bound["thread"]:
+            if thread != bound:
                 return
             if method in ("turn/started", "turn/completed"):
                 log(method, thread=thread, turn=params["turn"]["id"],
@@ -120,7 +123,7 @@ async def run(args):
                 log("closed", thread=thread)
 
         try:
-            socket = await Socket.connect(args.socket or daemon_socket(env), notify)
+            socket = await Socket.connect(args.socket or daemon_socket(), notify)
         except (OSError, ConnectionError, subprocess.CalledProcessError) as error:
             log("unavailable", reason=str(error)[:200])
             await asyncio.sleep(5)
@@ -138,7 +141,7 @@ async def run(args):
                     await asyncio.sleep(2)
             (channel, author), *also = sources
             binding = Binding(thread, args.server, identity, owner, channel, author, tuple(also))
-            bound["thread"] = thread
+            bound = thread
             # Subscribe this connection to the thread's turn and token events.
             # Without overrides, resuming a loaded thread changes none of its settings.
             await socket.rpc("thread/resume", {"threadId": thread, "excludeTurns": True})
@@ -152,9 +155,9 @@ async def run(args):
             if str(error) != "bound thread unavailable":
                 log("refused", reason=str(error))
                 raise
-            log("unbound", thread=bound["thread"])
+            log("unbound", thread=bound)
         except (ConnectionError, TimeoutError, RuntimeError) as error:
-            log("disconnected", thread=bound["thread"], reason=str(error)[:200])
+            log("disconnected", thread=bound, reason=str(error)[:200])
         finally:
             await socket.close()
         await asyncio.sleep(2)

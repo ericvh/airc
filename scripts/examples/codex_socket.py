@@ -13,9 +13,9 @@ import subprocess
 from pathlib import Path
 
 
-def daemon_socket(env=None):
+def daemon_socket():
     """Start the daemon if needed and return its control socket path."""
-    result = subprocess.run(["codex", "app-server", "daemon", "start"], env=env,
+    result = subprocess.run(["codex", "app-server", "daemon", "start"],
                             capture_output=True, text=True, check=True)
     return json.loads(result.stdout.splitlines()[-1])["socketPath"]
 

@@ -12,6 +12,9 @@ import json
 import time
 from dataclasses import dataclass
 
+#: The fixed text of every signal. It carries no message content.
+SIGNAL = "Addressed AiRC messages are ready."
+
 
 @dataclass(frozen=True)
 class Binding:
@@ -77,8 +80,7 @@ class Codex:
     async def signal(self, binding):
         return await self.rpc("turn/start", {
             "threadId": binding.thread, "input": [],
-            "toolOutput": {"name": "airc_inbox",
-                           "output": "Addressed AiRC messages are ready."},
+            "toolOutput": {"name": "airc_inbox", "output": SIGNAL},
         })
 
 
@@ -91,8 +93,6 @@ class SharedCodex(Codex):
     The signal is a visible fixed user message.
     """
 
-    SIGNAL = "Addressed AiRC messages are ready."
-
     def __init__(self, rpc, authorized):
         super().__init__(rpc, asyncio.Lock(), authorized)
 
@@ -102,7 +102,7 @@ class SharedCodex(Codex):
             return False
         return await self.rpc("turn/start", {
             "threadId": binding.thread,
-            "input": [{"type": "text", "text": self.SIGNAL}],
+            "input": [{"type": "text", "text": SIGNAL}],
         })
 
 
@@ -163,7 +163,7 @@ class ClaudeStream:
     async def signal(self, binding):
         if not await self.idle(binding):
             raise RuntimeError("Claude session busy")
-        await self._write("Addressed AiRC messages are ready.")
+        await self._write(SIGNAL)
 
 
 class Wake:
@@ -177,7 +177,9 @@ class Wake:
         self._closed = None
         self._next_signal = 0.0
         self._last = {}
-        self._noted = {}
+        # What was last logged, so that retries do not repeat log events.
+        self._noted_arrivals = {}
+        self._noted_held = None
 
     def _check(self, host, binding):
         if self._closed is not None and self._closed.is_set():
@@ -241,8 +243,8 @@ class Wake:
     def _held(self, pending):
         """Note a held set of arrivals once, not on every retry."""
         messages = [m for _, _, m in pending]
-        if messages != self._noted.get("held"):
-            self._noted["held"] = messages
+        if messages != self._noted_held:
+            self._noted_held = messages
             self._note("held", messages=messages)
 
     async def _receive(self, host, binding, subscription):
@@ -284,8 +286,8 @@ class Wake:
                         state[source] = (epoch, sequence)
                     elif sequence > consumed:
                         pending.append((source, sequence, entry["message"]))
-                        if self._noted.get(source) != entry["message"]:
-                            self._noted[source] = entry["message"]
+                        if self._noted_arrivals.get(source) != entry["message"]:
+                            self._noted_arrivals[source] = entry["message"]
                             self._note("arrival", channel=source[0], author=source[1],
                                        sequence=sequence, message=entry["message"])
                 if pending and idle and time.monotonic() >= self._next_signal:

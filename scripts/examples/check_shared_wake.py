@@ -21,10 +21,11 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack
 from pathlib import Path
 
-from airc_wake import SharedCodex
+from airc_wake import SIGNAL
+from check_host_wake import child
 
 HOLD = "HOLD"
 
@@ -62,23 +63,11 @@ class Model:
             writer.close()
 
 
-@asynccontextmanager
-async def child(*args, **kwargs):
-    process = await asyncio.create_subprocess_exec(*args, **kwargs)
-    try:
-        yield process
-    finally:
-        if process.returncode is None:
-            process.terminate()
-            await process.wait()
-
-
 async def until(check, seconds=20):
-    deadline = time.monotonic() + seconds
-    while not await check():
-        if time.monotonic() > deadline:
-            raise TimeoutError(check.__name__)
-        await asyncio.sleep(0.2)
+    """Poll the synchronous `check` until it holds."""
+    async with asyncio.timeout(seconds):
+        while not check():
+            await asyncio.sleep(0.2)
 
 
 async def main(root, binary):
@@ -166,27 +155,27 @@ shell_tool = false
         def events(kind):
             if not log.exists():
                 return []
-            return [json.loads(line) for line in log.read_text().splitlines()
-                    if json.loads(line)["event"] == kind]
+            return [event for event in map(json.loads, log.read_text().splitlines())
+                    if event["event"] == kind]
 
-        await until(lambda: asyncio.sleep(0, bool(events("bind"))))
+        await until(lambda: events("bind"))
         bind, = events("bind")
         assert sorted(a for _, a in bind["sources"]) == sorted([author, second]), bind
         await asyncio.sleep(2)
 
-        async def signalled():
-            return model.inputs.count(SharedCodex.SIGNAL) == want
+        def signalled():
+            return model.inputs.count(SIGNAL) == want
         want = 1
         await cli("message", "send", channel, "first arrival", "--mention", reader)
         await until(signalled)
-        await until(lambda: asyncio.sleep(0, SharedCodex.SIGNAL in pane()))
+        await until(lambda: SIGNAL in pane())
         print("PASS: the first sender woke the idle session, which shows the fixed signal")
 
         type_text(f"{HOLD} person works")
-        await until(lambda: asyncio.sleep(0, model.inputs[-1:] == [f"{HOLD} person works"]))
+        await until(lambda: model.inputs[-1:] == [f"{HOLD} person works"])
         await cli("--as", second, "message", "send", channel, "second sender", "--mention", reader)
         await asyncio.sleep(4)
-        assert model.inputs.count(SharedCodex.SIGNAL) == 1, model.inputs
+        assert model.inputs.count(SIGNAL) == 1, model.inputs
         assert events("held"), "no held event"
         want = 2
         # The second signal also waits out the 30 s cooldown after the first.
@@ -195,7 +184,7 @@ shell_tool = false
         print("PASS: the second sender's message during the person's turn was held, then signalled once")
 
         try:
-            await until(lambda: asyncio.sleep(0, len(events("turn/completed")) >= 3), 20)
+            await until(lambda: len(events("turn/completed")) >= 3)
         except TimeoutError:
             seen = Counter(json.loads(line)["event"] for line in log.read_text().splitlines())
             print(f"launcher events so far: {dict(seen)}", file=sys.stderr)
