@@ -76,6 +76,12 @@ const FEATURES: &[Features] = &[
         test: &["--test", "cli", "cases::behaviour::gherkin::scenarios"],
     },
     Features {
+        name: "mcp",
+        selector: "AIRC_MCP_SCENARIO",
+        package: "airc-cli",
+        test: &["--test", "mcp", "behaviour::scenarios"],
+    },
+    Features {
         name: "state-backups",
         selector: "AIRC_STATE_SCENARIO",
         package: "airc-state",
@@ -109,6 +115,12 @@ const FEATURES: &[Features] = &[
         name: "crypto",
         selector: "AIRC_CRYPTO_SCENARIO",
         package: "airc-crypto",
+        test: &["--test", "behaviour", "scenarios"],
+    },
+    Features {
+        name: "api",
+        selector: "AIRC_API_SCENARIO",
+        package: "airc-api",
         test: &["--test", "behaviour", "scenarios"],
     },
     Features {

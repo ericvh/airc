@@ -100,7 +100,7 @@ fn read(paths: &Paths) -> Result<Option<(Option<Location>, Heads)>, Error> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_at(&path)(error)),
     };
-    version_of_json(&path, &bytes, VERSION)?;
+    version_of_json(&path, &bytes, VERSION..=VERSION)?;
     let file: File = serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
     let heads = file
         .heads

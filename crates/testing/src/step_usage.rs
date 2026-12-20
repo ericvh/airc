@@ -28,7 +28,10 @@ where
     }
 }
 
-fn feature_files(path: &Path, out: &mut Vec<PathBuf>) {
+fn feature_files(path: &Path, excluded: Option<&Path>, out: &mut Vec<PathBuf>) {
+    if excluded == Some(path) {
+        return;
+    }
     if path.is_file() {
         if path
             .extension()
@@ -42,7 +45,7 @@ fn feature_files(path: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(path).unwrap_or_else(|error| panic!("{}: {error}", path.display())) {
         let entry = entry.unwrap();
         if !entry.file_type().unwrap().is_symlink() {
-            feature_files(&entry.path(), out);
+            feature_files(&entry.path(), excluded, out);
         }
     }
 }
@@ -84,6 +87,13 @@ fn phase(step: &Step) -> &'static str {
 /// Emits distinct authored usages after expanding outline examples. The
 /// world, hooks, and step bodies are never run in this mode.
 pub fn report<W: WorldInventory + Debug>(directory: &Path) {
+    report_excluding::<W>(directory, None);
+}
+
+pub(crate) fn report_excluding<W: WorldInventory + Debug>(
+    directory: &Path,
+    excluded: Option<&Path>,
+) {
     let Ok(runner) = std::env::var(ENV) else {
         return;
     };
@@ -94,7 +104,7 @@ pub fn report<W: WorldInventory + Debug>(directory: &Path) {
     assert!(!rows.is_empty(), "{runner} has no registered steps");
 
     let mut files = Vec::new();
-    feature_files(directory, &mut files);
+    feature_files(directory, excluded, &mut files);
     assert!(!files.is_empty(), "{} has no features", directory.display());
 
     let collection = W::collection();
