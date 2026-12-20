@@ -112,6 +112,12 @@ const FEATURES: &[Features] = &[
         test: &["--test", "behaviour", "scenarios"],
     },
     Features {
+        name: "api",
+        selector: "AIRC_API_SCENARIO",
+        package: "airc-api",
+        test: &["--test", "behaviour", "scenarios"],
+    },
+    Features {
         name: "runtime-journal",
         selector: "AIRC_RUNTIME_SCENARIO",
         package: "airc-runtime",
