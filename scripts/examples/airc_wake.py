@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 #: The fixed text of every signal. It carries no message content.
 SIGNAL = "Addressed AiRC messages are ready."
+COOLDOWN_SECONDS = 30
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,8 @@ class Codex:
             raise ConnectionError("AiRC observation unavailable")
         return result["structuredContent"]
 
-    async def signal(self, binding):
+    async def signal(self, binding, check):
+        check()
         return await self.rpc("turn/start", {
             "threadId": binding.thread, "input": [],
             "toolOutput": {"name": "airc_inbox", "output": SIGNAL},
@@ -96,10 +98,11 @@ class SharedCodex(Codex):
     def __init__(self, rpc, authorized):
         super().__init__(rpc, asyncio.Lock(), authorized)
 
-    async def signal(self, binding):
+    async def signal(self, binding, check):
         """Return False when the thread is busy and nothing was submitted."""
         if not await self.idle(binding):
             return False
+        check()
         return await self.rpc("turn/start", {
             "threadId": binding.thread,
             "input": [{"type": "text", "text": SIGNAL}],
@@ -160,9 +163,10 @@ class ClaudeStream:
         self.process.stdin.write(json.dumps(frame).encode() + b"\n")
         await self.process.stdin.drain()
 
-    async def signal(self, binding):
+    async def signal(self, binding, check):
         if not await self.idle(binding):
             raise RuntimeError("Claude session busy")
+        check()
         await self._write(SIGNAL)
 
 
@@ -295,8 +299,8 @@ class Wake:
                     for source, sequence, message in pending:
                         state[source] = (state[source][0], sequence)
                         self._last[source] = message
-                    self._next_signal = time.monotonic() + 30
-                    result = await host.signal(binding)
+                    self._next_signal = time.monotonic() + COOLDOWN_SECONDS
+                    result = await host.signal(binding, lambda: self._check(host, binding))
                     if result is False:
                         # Nothing was submitted: keep the arrivals pending.
                         state, self._last, self._next_signal = before

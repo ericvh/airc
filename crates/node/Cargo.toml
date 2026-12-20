@@ -8,7 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# Encoders of earlier checkpoint versions, for upgrade tests of other crates.
+# Encoders of earlier checkpoint versions, for upgrade tests of other crates,
+# and queued datagrams for tests of the processes that send them.
 test-utils = []
 
 [dependencies]

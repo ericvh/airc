@@ -170,11 +170,11 @@ class WakeTests(IsolatedAsyncioTestCase):
         stream.observe(init)
         await stream.submit("fixture")
         with self.assertRaises(RuntimeError):
-            await stream.signal(self.binding)
+            await stream.signal(self.binding, lambda: self.wake._check(stream, self.binding))
         with self.assertRaises(PermissionError):
             stream.observe({"type": "result", "session_id": "other", "is_error": False})
         with self.assertRaises(ConnectionError):
-            await stream.signal(self.binding)
+            await stream.signal(self.binding, lambda: self.wake._check(stream, self.binding))
         process.stdin.write.assert_called_once()
 
     def set_live(self):
@@ -367,6 +367,24 @@ class SharedCodexTests(WakeTests):
     def fixed(self):
         return {"threadId": "session",
                 "input": [{"type": "text", "text": "Addressed AiRC messages are ready."}]}
+
+    async def test_revocation_during_the_final_status_read_prevents_submission(self):
+        idle = self.host.idle
+        reads = 0
+
+        async def read_status(binding):
+            nonlocal reads
+            result = await idle(binding)
+            reads += 1
+            if reads == 3:
+                # Baseline, candidate sample, and the final read before submit.
+                self.allowed = False
+            return result
+
+        self.host.idle = read_status
+        await self.play(self.sample(1), self.sample(2), error=PermissionError)
+        self.assertEqual(reads, 3)
+        self.assertEqual(self.signals, [])
 
     async def test_fixed_signal_busy_coalescing_and_cooldown(self):
         await self.play(self.sample(1), self.sample(2, status="active"), self.sample(3),

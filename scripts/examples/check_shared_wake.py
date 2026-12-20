@@ -24,7 +24,7 @@ from collections import Counter
 from contextlib import AsyncExitStack
 from pathlib import Path
 
-from airc_wake import SIGNAL
+from airc_wake import COOLDOWN_SECONDS, SIGNAL
 from check_host_wake import child
 
 HOLD = "HOLD"
@@ -35,6 +35,7 @@ class Model:
 
     def __init__(self):
         self.inputs = []
+        self.release = asyncio.Event()
 
     async def respond(self, reader, writer):
         try:
@@ -47,7 +48,7 @@ class Model:
             last = texts[-1] if texts else ""
             self.inputs.append(last)
             if HOLD in last:
-                await asyncio.sleep(8)
+                await self.release.wait()
             rid = f"resp_{time.time_ns()}"
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                          b"Connection: close\r\n\r\n")
@@ -171,16 +172,30 @@ shell_tool = false
         await until(lambda: SIGNAL in pane())
         print("PASS: the first sender woke the idle session, which shows the fixed signal")
 
+        await until(lambda: events("signal") and events("turn/completed"))
+        # The initial wake must have no influence on the busy-turn decision.
+        await asyncio.sleep(COOLDOWN_SECONDS)
+        started = len(events("turn/started"))
         type_text(f"{HOLD} person works")
-        await until(lambda: model.inputs[-1:] == [f"{HOLD} person works"])
-        await cli("--as", second, "message", "send", channel, "second sender", "--mention", reader)
-        await asyncio.sleep(4)
-        assert model.inputs.count(SIGNAL) == 1, model.inputs
-        assert events("held"), "no held event"
+        await until(lambda: len(events("turn/started")) > started
+                    and model.inputs[-1:] == [f"{HOLD} person works"])
+        person = events("turn/started")[-1]["turn"]
+        try:
+            await cli("--as", second, "message", "send", channel, "second sender", "--mention", reader)
+            await until(lambda: events("held"))
+            assert len(events("signal")) == 1 and model.inputs.count(SIGNAL) == 1
+            assert not any(event["turn"] == person for event in events("turn/completed"))
+        finally:
+            model.release.set()
         want = 2
-        # The second signal also waits out the 30 s cooldown after the first.
-        await until(signalled, 45)
-        assert model.inputs.index(f"{HOLD} person works") < len(model.inputs) - 1
+        await until(signalled)
+        await until(lambda: len(events("signal")) == 2)
+        journal = list(map(json.loads, log.read_text().splitlines()))
+        completed = next(i for i, event in enumerate(journal)
+                         if event["event"] == "turn/completed" and event["turn"] == person)
+        second_signal = next(i for i, event in enumerate(journal)
+                             if event == events("signal")[1])
+        assert completed < second_signal, "the wake preceded completion of the person's turn"
         print("PASS: the second sender's message during the person's turn was held, then signalled once")
 
         try:

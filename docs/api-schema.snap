@@ -6336,6 +6336,15 @@ source: crates/cli/tests/cli/output.rs
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
               "items": {
@@ -8609,6 +8618,15 @@ source: crates/cli/tests/cli/output.rs
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
               "items": {
@@ -9830,6 +9848,15 @@ source: crates/cli/tests/cli/output.rs
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
               "items": {
@@ -10452,6 +10479,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -11964,6 +12000,15 @@ source: crates/cli/tests/cli/output.rs
           "description": "Whether the entry addresses this identity; absent when it does not.",
           "type": "boolean"
         },
+        "arrived_ms": {
+          "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "attachments": {
           "description": "Verified metadata references signed in the entry.",
           "items": {
@@ -12392,6 +12437,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -13006,6 +13060,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -16555,6 +16618,15 @@ source: crates/cli/tests/cli/output.rs
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
               "items": {
@@ -17200,6 +17272,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -17932,6 +18013,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",

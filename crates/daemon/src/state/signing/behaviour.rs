@@ -29,7 +29,7 @@ struct Signing {
     sent: Option<Result<(), airc_node::Error>>,
     last_positions: Option<Vec<u8>>,
     saved_heads: Option<Heads>,
-    newer_marker: Option<Vec<u8>>,
+    refused_marker: Option<Vec<u8>>,
     _directory: tempfile::TempDir,
 }
 
@@ -60,7 +60,7 @@ impl Signing {
             sent: None,
             last_positions: None,
             saved_heads: None,
-            newer_marker: None,
+            refused_marker: None,
             _directory: directory,
         };
         s.append();
@@ -333,23 +333,40 @@ fn no_positions(s: &mut Signing) {
 
 #[given("the signing marker was written by a newer build")]
 fn newer_marker(s: &mut Signing) {
-    let newer = br#"{"version":2,"journal":null,"heads":[]}"#.to_vec();
+    refuse_marker(s, br#"{"version":2,"journal":null,"heads":[]}"#.to_vec());
+}
+
+#[given("the signing marker has version 0")]
+fn version_zero_marker(s: &mut Signing) {
+    refuse_marker(s, br#"{"version":0,"journal":null,"heads":[]}"#.to_vec());
+}
+
+fn refuse_marker(s: &mut Signing, marker: Vec<u8>) {
     assert!(!s.paths.signing().exists());
-    fs::write(s.paths.signing(), &newer).unwrap();
-    s.newer_marker = Some(newer);
+    fs::write(s.paths.signing(), &marker).unwrap();
+    s.refused_marker = Some(marker);
 }
 
 #[then("the daemon reports the newer file version and the highest supported version")]
-fn refused_marker(s: &mut Signing) {
+fn refused_newer_marker(s: &mut Signing) {
     let error = s.checked.take().unwrap().unwrap_err();
     crate::state::assert_newer(error, s.paths.signing(), 2, 1);
+}
+
+#[then("the daemon reports the signing marker as malformed")]
+fn malformed_marker(s: &mut Signing) {
+    let error = s.checked.take().unwrap().unwrap_err();
+    assert!(
+        matches!(&error, Error::Malformed(path) if path == &s.paths.signing()),
+        "{error}"
+    );
 }
 
 #[then("the original file stays byte for byte unchanged")]
 fn unchanged_marker(s: &mut Signing) {
     assert_eq!(
         fs::read(s.paths.signing()).unwrap(),
-        s.newer_marker.as_ref().unwrap().as_slice()
+        s.refused_marker.as_ref().unwrap().as_slice()
     );
 }
 

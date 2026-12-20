@@ -3,10 +3,10 @@
 ## Status
 
 Proposed. The CLI runner covers [thread watching](../../crates/cli/tests/features/threads/watching.feature),
-[chat ignores](../../crates/cli/tests/features/ignores/private-chat.feature)
-and [compact key sharing](../../crates/cli/tests/features/compact/key-sharing.feature).
-The migration of the existing command tests, starting with channel
-membership, is pending.
+[chat ignores](../../crates/cli/tests/features/ignores/private-chat.feature),
+[compact key sharing](../../crates/cli/tests/features/compact/key-sharing.feature)
+and [channel membership](../../crates/cli/tests/features/channels/membership.feature).
+The remaining command tests are not yet migrated.
 
 ## Context
 
