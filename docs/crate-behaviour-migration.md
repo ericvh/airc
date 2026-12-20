@@ -1054,3 +1054,14 @@ on Linux, excluding compilation.
 
 [Feature](../crates/cli/tests/features/mcp/protocol.feature) ·
 [Bindings](../crates/cli/tests/mcp/behaviour.rs)
+
+### Integration
+
+[ADR 0040](adr/0040-integration-behaviour-tests.md) starts with MCP task
+exchange over stdio. The feature preserves the pending wait's request
+identity, the returned task and result IDs, provenance, and a ping while
+the wait is pending. The second scenario reuses the same wait steps and
+observes an empty wait after acknowledgement. The native mixed test
+stays for the families ADR 0048 owns. Desktop notifications are not
+migrated.
+[Study](integration-behaviour-study.md#mcp-assertion-map)

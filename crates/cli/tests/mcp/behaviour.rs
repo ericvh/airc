@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 use super::Mcp;
 use super::common::Party;
 
+#[path = "behaviour/task_exchange.rs"]
+mod task_exchange;
+
 const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/mcp");
 
 #[derive(cucumber::World, Default)]
@@ -18,6 +21,7 @@ struct Scenario {
     answers: BTreeMap<String, Value>,
     tools: Option<Vec<String>>,
     exit: Option<i32>,
+    task_exchange: task_exchange::State,
 }
 
 impl std::fmt::Debug for Scenario {
@@ -370,6 +374,7 @@ fn scenarios() {
     cucumber::Features::<Scenario>::new("AIRC_MCP_SCENARIO", FEATURES)
         .after(|world, _passed| {
             world.close();
+            world.task_exchange.close();
             Box::pin(async {})
         })
         .run_blocking();

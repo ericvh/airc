@@ -10,3 +10,4 @@ Reference: [docs/mcp.md](../../docs/mcp.md).
 - Failures of an operation are results with `isError` and `{code, message, retryable}`. Paths and system error text are not included.
 - At most eight tools wait for an entry at a time. On each stdio connection, at most four inbox subscriptions share one scoped daemon wait. An update carries only the resource URI and protocol metadata.
 - Tests are in `crates/cli/tests/mcp.rs`. Answers arrive in the order calls end; match by `id`. The `tools/list` result is the snapshot `crates/cli/tests/snapshots/mcp-tools.snap`. The protocol scenarios are `crates/cli/tests/features/mcp/protocol.feature`.
+- The task-exchange scenarios are in `crates/cli/tests/features/mcp/task-exchange.feature`.

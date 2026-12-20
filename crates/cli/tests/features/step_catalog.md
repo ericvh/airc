@@ -209,6 +209,19 @@ The binding matches the answer by JSON-RPC ID.
 | `request R1 fails with JSON-RPC code -32602` | Then | Read the answer whose ID is `R1` and require that code. |
 | `the client has initialized with protocol version "2025-06-18"` | Given | Initialize and send `notifications/initialized`. |
 
+## MCP task exchange
+
+[Bindings](../mcp/behaviour/task_exchange.rs) drive real `airc mcp` processes.
+[Task exchange](mcp/task-exchange.feature) names each wait, such as `W1`.
+The binding matches the answer by JSON-RPC ID.
+
+| Example | Phase | Effect |
+|---|---|---|
+| `Ben starts wait W1` | When | Send `wait` and keep the request ID. |
+| `wait W1 is still pending` | Then | Probe that the named wait has no answer yet. |
+| `wait W1 completes` | When | Read the answer whose ID is the named wait. |
+| `Ben's wait returns no addressed entries` | Given, Then | Call `wait` with no `wait_ms` and require an empty item list. |
+
 ## Enroll and rotate owners
 
 | Keyword | Step or matcher | Binding |

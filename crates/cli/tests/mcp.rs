@@ -129,6 +129,32 @@ impl Mcp {
         }
     }
 
+    /// Whether request `id` still has no answer after a short probe.
+    ///
+    /// A completed answer is set aside so a later [`Self::answer`] still
+    /// finds it. Unrelated frames stay aside as [`Self::answer`] does.
+    fn pending(&mut self, id: u64) -> bool {
+        if self.aside.iter().any(|frame| frame["id"] == id) {
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_millis(200);
+        loop {
+            match self.process.read_before(deadline) {
+                Ok(line) => {
+                    let message: Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(message["jsonrpc"], "2.0");
+                    let matched = message["id"] == id;
+                    self.aside.push(message);
+                    if matched {
+                        return false;
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::TimedOut => return true,
+                Err(error) => panic!("probing MCP request {id}: {error}"),
+            }
+        }
+    }
+
     /// Sends a request without reading its answer; returns its ID.
     fn send(&mut self, method: &str, mut params: Value) -> u64 {
         self.next += 1;
