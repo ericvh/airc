@@ -8,6 +8,7 @@ mod compact;
 mod ignores;
 mod mailbox;
 mod owner_ignore;
+mod process;
 
 #[derive(cucumber::World, Default)]
 struct Scenario {
@@ -17,6 +18,7 @@ struct Scenario {
     compact: compact::Exchange,
     admission: Option<admission::Exchange>,
     mailbox: Option<mailbox::Delivery>,
+    process: process::State,
 }
 
 impl std::fmt::Debug for Scenario {
@@ -27,20 +29,21 @@ impl std::fmt::Debug for Scenario {
 
 impl Scenario {
     fn party_mut(&mut self, name: &str) -> &mut Party {
-        if let Some(channel) = self.channel.as_mut()
-            && let Some(party) = channel.parties.get_mut(name)
-        {
-            return party;
-        }
-        if let Some(party) = self.compact.parties.get_mut(name) {
-            return party;
-        }
-        if let Some(mailbox) = self.mailbox.as_mut()
-            && let Some(party) = mailbox.parties.get_mut(name)
-        {
-            return party;
-        }
-        panic!("unknown participant {name}");
+        let channel = self.channel.as_mut().and_then(|c| c.parties.get_mut(name));
+        let mailbox = self.mailbox.as_mut().and_then(|m| m.parties.get_mut(name));
+        let mut parties = [
+            channel,
+            mailbox,
+            self.compact.parties.get_mut(name),
+            self.process.parties.get_mut(name),
+        ]
+        .into_iter()
+        .flatten();
+        let party = parties
+            .next()
+            .unwrap_or_else(|| panic!("unknown participant {name}"));
+        assert!(parties.next().is_none(), "ambiguous participant {name}");
+        party
     }
 
     fn channel(&mut self) -> &mut Channel {
@@ -168,6 +171,9 @@ fn scenarios() {
             }
             if passed && let Some(delivery) = world.mailbox.take() {
                 delivery.stop();
+            }
+            if passed {
+                world.process.stop();
             }
             Box::pin(async {})
         })

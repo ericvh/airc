@@ -182,7 +182,9 @@ fn holds(s: &mut Scenario, message: String) {
     let delivery = s.delivery();
     let Some(id) = delivery.messages.get(&message).cloned() else {
         let held: Vec<_> = delivery.messages.keys().cloned().collect();
-        panic!("actual held messages: {held:?}; expected the header and body of {message:?}");
+        panic!(
+            "messages sent in this scenario: {held:?}; expected the header and body of {message:?}"
+        );
     };
     let address = delivery.address.clone();
     let channel = delivery.channel.clone();
