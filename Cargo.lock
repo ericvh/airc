@@ -218,6 +218,7 @@ dependencies = [
  "airc-net",
  "airc-proto",
  "airc-state",
+ "airc-testing",
  "base64 0.22.1",
  "etcetera",
  "futures-core",
@@ -451,6 +452,7 @@ version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-proto",
+ "airc-testing",
  "bytes",
  "iroh",
  "iroh-mdns-address-lookup",

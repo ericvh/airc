@@ -356,7 +356,25 @@ pub(super) enum Choice {
     Open(picker::Pending),
 }
 
+/// The interval and exact redacted observations shown before saving.
+pub(super) struct Preview {
+    from: u64,
+    to: u64,
+    snapshot: FileData,
+}
+
 impl Inspector {
+    fn prepare_snapshot(&mut self) {
+        self.freeze();
+        let to = self.at();
+        let from = self.scope_start(to);
+        self.snapshot_preview = Some(Preview {
+            from,
+            to,
+            snapshot: FileData::capture(&self.data, from, to, self.through),
+        });
+    }
+
     pub(super) fn snapshot_controls(&mut self, ui: &mut egui::Ui, online: bool) {
         if let Some(job) = &self.file_job {
             match job.try_recv() {
@@ -438,22 +456,8 @@ impl Inspector {
                     )
                     .clicked()
                 {
-                    if self.snapshot_preview.is_some() {
-                        self.snapshot_preview = None;
-                    } else {
-                        let to = self.at();
-                        let from = self.scope_start(to);
-                        let count = self
-                            .data
-                            .events()
-                            .filter(|entry| {
-                                entry.at_ms >= from
-                                    && entry.at_ms <= to
-                                    && self.data.included(entry, to, self.through)
-                            })
-                            .count();
-                        self.snapshot_preview = Some((from, to, count));
-                        self.freeze();
+                    if self.snapshot_preview.take().is_none() {
+                        self.prepare_snapshot();
                     }
                 }
             }
@@ -461,23 +465,24 @@ impl Inspector {
         if let Some(error) = &self.file_error {
             ui.label(caption(crate::theme::literal(error, false)));
         }
-        if let Some((from, to, count)) = self.snapshot_preview.filter(|_| self.offline.is_none()) {
+        if let Some(preview) = self
+            .snapshot_preview
+            .as_ref()
+            .filter(|_| self.offline.is_none())
+        {
             ui.label(caption(format!(
-                "{count} observations · {} to {}",
-                crate::time::stamp(from),
-                crate::time::stamp(to)
+                "{} observations · {} to {}",
+                preview.snapshot.observations.len(),
+                crate::time::stamp(preview.from),
+                crate::time::stamp(preview.to)
             )));
             ui.label(caption("The file replaces identifiers with aliases and omits message content. Timing, sizes and relationships can still identify a session."));
-            if ui.button("Choose file…").clicked() {
-                if let Some(choice) =
+            if ui.button("Choose file…").clicked()
+                && let Some(choice) =
                     picker::Pending::save_named(ui.ctx(), "Save activity snapshot")
-                {
-                    self.file_choice = Some(Choice::Save(
-                        choice,
-                        FileData::capture(&self.data, from, to, self.through),
-                    ));
-                }
-                self.snapshot_preview = None;
+                && let Some(preview) = self.snapshot_preview.take()
+            {
+                self.file_choice = Some(Choice::Save(choice, preview.snapshot));
             }
         }
     }
@@ -511,6 +516,58 @@ impl Inspector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_keeps_its_observations_after_stepping_and_a_new_capture_run() {
+        let entry = |sequence, record: &str| DaemonEvent {
+            sequence,
+            at_ms: 100,
+            event: Event::Recorded {
+                record: record.into(),
+                channel: None,
+                message: None,
+                kind: None,
+                received: None,
+            },
+        };
+        let activity = |run: &str, events: Vec<DaemonEvent>| DaemonActivity {
+            run: run.into(),
+            now_ms: 100,
+            dropped_through: 0,
+            participants: None,
+            latest: events.last().unwrap().sequence,
+            events,
+        };
+        let mut inspector = Inspector::default();
+        inspector.data.update(activity(
+            "initial",
+            vec![entry(1, "retention"), entry(2, "renewal")],
+        ));
+        inspector.paused = Some(100);
+        inspector.through = Some(1);
+        inspector.prepare_snapshot();
+
+        inspector.through = Some(2);
+        let preview = inspector.snapshot_preview.as_ref().unwrap();
+        let current =
+            FileData::capture(&inspector.data, preview.from, preview.to, inspector.through);
+        assert_eq!(current.observations.len(), 2);
+
+        inspector
+            .data
+            .update(activity("replacement", vec![entry(1, "subscription")]));
+        let preview = inspector.snapshot_preview.take().unwrap();
+        assert!(matches!(
+            preview.snapshot.observations.as_slice(),
+            [Observation {
+                event: ObservationKind::Journal {
+                    record: Record::Retention,
+                    ..
+                },
+                ..
+            }]
+        ));
+    }
 
     #[test]
     fn snapshots_use_only_aliases_and_reject_bad_links_and_versions() {

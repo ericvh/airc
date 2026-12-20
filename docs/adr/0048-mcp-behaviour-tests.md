@@ -99,3 +99,7 @@ assertion to a scenario observation, the snapshot, or a retained test.
 Change an expected request ID or error code and check that the failure
 names the feature line, the request, and the actual response. Review
 each binding against its step text.
+
+The first family is `protocol.feature`. The native protocol test stays
+until every assertion is mapped. The `tools/list` snapshot stays in
+`mcp-tools.snap`.

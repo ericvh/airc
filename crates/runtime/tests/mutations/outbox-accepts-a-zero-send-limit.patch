@@ -1,9 +1,9 @@
 --- a/crates/runtime/src/driver.rs
 +++ b/crates/runtime/src/driver.rs
-@@ -75,5 +75,5 @@
-             sends: JoinSet::new(),
-             pending: VecDeque::new(),
+@@ -150,5 +150,5 @@
+                 SEND_TIMEOUT.as_millis() as u64,
+             ),
 -            limit: limit.max(1),
 +            limit,
-         }
-     }
+             started: tokio::time::Instant::now(),
+             done: Arc::new(Notify::new()),

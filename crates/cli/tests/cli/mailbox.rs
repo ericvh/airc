@@ -18,27 +18,28 @@ use super::journal;
 use crate::common::process::LineProcess;
 use crate::common::*;
 
-struct Mailbox {
+/// A mailbox process and its state directory.
+pub(super) struct Mailbox {
     // End the process before cleaning up its state directory.
     process: Option<LineProcess>,
     state: tempfile::TempDir,
 }
 
 impl Mailbox {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             process: None,
             state: tempfile::tempdir().unwrap(),
         }
     }
 
-    fn start(&mut self, channel: &str, peer: &str) -> String {
+    pub(super) fn start(&mut self, channel: &str, peer: &str) -> String {
         text(&self.start_with(&[channel], peer, &[]), "addr")
     }
 
     /// Starts the mailbox for `channels`, dialing `peer`, with `options`
     /// added, and returns its ready result.
-    fn start_with(&mut self, channels: &[&str], peer: &str, options: &[&str]) -> Value {
+    pub(super) fn start_with(&mut self, channels: &[&str], peer: &str, options: &[&str]) -> Value {
         assert!(self.process.is_none(), "mailbox already started");
         let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
         command
@@ -125,6 +126,39 @@ impl Mailbox {
         );
     }
 
+    /// The mailbox state directory.
+    pub(super) fn state_path(&self) -> &std::path::Path {
+        self.state.path()
+    }
+
+    /// Whether the mailbox process is running.
+    pub(super) fn running(&self) -> bool {
+        self.process.is_some()
+    }
+
+    /// Waits until the mailbox holds the header and the body of `id`.
+    pub(super) fn holds_header_and_body(&self, addr: &str, channel: &str, id: &str) {
+        eventually(
+            "mailbox did not store the header and body",
+            || {
+                self.held_entry(addr, channel, id).is_some_and(|entry| {
+                    Envelope::open(&entry, &Registry::default())
+                        .is_ok_and(|verified| verified.envelope.has_body())
+                })
+            },
+            || match self.held_entry(addr, channel, id) {
+                None => format!("absent entry {id}"),
+                Some(entry) => match Envelope::open(&entry, &Registry::default()) {
+                    Ok(verified) if verified.envelope.has_body() => {
+                        format!("header and body of {id}")
+                    }
+                    Ok(_) => format!("header only of {id}"),
+                    Err(error) => format!("unreadable entry {id}: {error}"),
+                },
+            },
+        );
+    }
+
     /// Whether the mailbox's database or its write-ahead log contains
     /// `bytes`, read from the files as they are.
     fn stores(&self, bytes: &[u8]) -> bool {
@@ -145,7 +179,7 @@ impl Mailbox {
         );
     }
 
-    fn stop(&mut self) -> String {
+    pub(super) fn stop(&mut self) -> String {
         let mut process = self.process.take().unwrap();
         #[cfg(unix)]
         {

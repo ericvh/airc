@@ -24,8 +24,9 @@ impl Shared {
         self.owner_show(owner.as_deref())
     }
 
-    /// Assembles and pins a submitted owner record. The path is journaled
-    /// when the request is flushed, and retirement applies at once.
+    /// Assembles and pins a submitted owner record. The reply's flush
+    /// journals the path, and a failed write stops the daemon; retirement
+    /// applies at once.
     fn owner_submit(
         &self,
         statement: &str,
@@ -50,9 +51,6 @@ impl Shared {
         core.node
             .pin_owner(owner.clone(), &records)
             .map_err(super::node_error)?;
-        let (stored, ids) = core.take_stored();
-        core.journal.append(&stored)?;
-        self.recorded(&mut core, &stored, ids);
         owner_history::view(&core.node, &owner, &self.me)
             .ok_or_else(|| api::Error::internal("submitted owner not pinned"))
     }

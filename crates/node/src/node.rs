@@ -1051,6 +1051,19 @@ pub struct OutboundDatagram {
 }
 
 impl OutboundDatagram {
+    /// A datagram of `class` that needs no proof and holds a permit no
+    /// node revokes, for tests of the processes that send what a node
+    /// queues.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn for_test(datagram: Datagram, class: crate::SendClass) -> Self {
+        Self {
+            datagram,
+            required_proof: None,
+            class,
+            permit: DatagramPermit::default(),
+        }
+    }
+
     /// Permission to send the queued frame, which the node can revoke.
     pub fn permit(&self) -> &DatagramPermit {
         &self.permit

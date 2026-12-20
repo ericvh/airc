@@ -76,7 +76,7 @@ pub(super) struct Inspector {
     selected_start: Option<u64>,
     drag_start: Option<u64>,
     file_choice: Option<snapshot::Choice>,
-    snapshot_preview: Option<(u64, u64, usize)>,
+    snapshot_preview: Option<snapshot::Preview>,
     file_error: Option<String>,
     file_job: Option<snapshot::FileJob>,
     relative_clock: bool,
