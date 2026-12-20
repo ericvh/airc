@@ -844,6 +844,19 @@ encapsulation and the largest hybrid update. All three suites exercise
 detachment and wrapping. The Protocol runner passed 488 scenarios and
 1,839 steps on macOS.
 
+Seven native wire tests from `protocol.rs` became
+[sync datagram scenarios](../crates/proto/tests/features/wire/sync.feature).
+They check that the default writer emits sync 11, keep round trips of
+envelope batches, forks, and summaries at sync 9 to 11, and cover the
+sync 9 loss of bare positions, refusal of an empty datagram
+and of a version this build does not read, payload cut and join, keyless
+batches, run signatures, batch bounds named from `limits.rs`, and the
+sync 11 summary fingerprint size. The fetch round trip uses the same
+steps. `the_sync_9_mirror_follows_the_sync_tag` stays in Rust: a byte
+layout check against an internal tag. The unsupported-version mutation
+checks that the rejection scenarios can detect a wrong decoder decision.
+Canonical encoding, migration, and the other native Protocol cases remain.
+
 - **First family.** `tests/features/body/`: the stateless rules of the
   bodies, in eight features with 63 rules and 336 scenarios. A
   `cargo-mutants` run on `body/validate.rs` and `limits.rs` chose it:
@@ -897,6 +910,7 @@ detachment and wrapping. The Protocol runner passed 488 scenarios and
 - **Not covered.**
   - Forge addresses, forge links of a sub-channel edit, cards,
     statuses and key requests remain with `tests/protocol.rs`.
+  - Canonical encoding and `migration/` have not moved.
   - A list of recipients, dependents, or observers that is out of
     order in a key update: the binding sorts the wraps, so a scenario
     states only a recipient that appears two times.
