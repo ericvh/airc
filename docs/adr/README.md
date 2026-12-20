@@ -108,4 +108,5 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0088](0088-owner-quotas-from-measured-capacity.md) | Derive owner quotas from measured capacity, and stop them throttling catch-up | Proposed |
 | [0089](0089-carry-text-not-overhead.md) | Carry text, not overhead: a route to cut sync memory, bytes and the hybrid gap | Accepted |
 | [0090](0090-signed-runs.md) | Sign runs of an author's entries once, under a Merkle root | Accepted |
+| [0092](0092-agent-chosen-turn-delivery.md) | Let an agent accept addressed arrivals during its turn | Accepted |
 | [0093](0093-time-proven-messages.md) | Prove when a particular message was written | Proposed |
