@@ -1060,6 +1060,8 @@ impl OutboundDatagram {
             datagram,
             required_proof: None,
             class,
+            observed_messages: Vec::new(),
+            observed_messages_truncated: false,
             permit: DatagramPermit::default(),
         }
     }
