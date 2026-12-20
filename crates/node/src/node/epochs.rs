@@ -176,6 +176,10 @@ impl Node {
         } else {
             None
         };
+        // A group channel's key updates name their recipients, whose keys
+        // its membership holds (envelope version 22); a direct channel's
+        // carry them, as they tell each party the other's key.
+        let named = !slot.channel.is_direct();
         recipients.sort_by(|a, b| a.identity.cmp(&b.identity));
         let mut wraps = Vec::with_capacity(recipients.len());
         for Recipient {
@@ -190,13 +194,14 @@ impl Node {
             };
             wraps.push(Wrap::seal(
                 slot,
-                &identity,
+                airc_proto::Recipient::of(&identity, named),
                 &kem_key,
                 &bundle,
                 &self.registry,
                 &mut *self.entropy,
             )?);
         }
+        wraps.sort_by(|a, b| a.recipient.cmp(&b.recipient));
         Ok(KeyUpdate { fresh, wraps })
     }
 

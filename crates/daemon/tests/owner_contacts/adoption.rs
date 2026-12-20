@@ -5,7 +5,10 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use airc_api::{api::Request, client, text};
+use airc_api::{
+    api::{Request, op},
+    client, text,
+};
 use airc_daemon::{
     identity::{self, Terms},
     state::{Journal, Keys},
@@ -176,10 +179,13 @@ async fn adopt(s: &mut Adoption, signer: String, method: String) {
     } else {
         assert!(s.daemon.is_some());
         let delegation = text::delegation(&s.chains[&signer]);
-        client::call(&s.agent, &Request::IdentityAdopt { delegation })
-            .await
-            .map(drop)
-            .map_err(Refusal::Live)
+        client::call(
+            &s.agent,
+            &Request::IdentityAdopt(op::IdentityAdopt { delegation }),
+        )
+        .await
+        .map(drop)
+        .map_err(Refusal::Live)
     });
 }
 

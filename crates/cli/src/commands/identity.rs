@@ -54,6 +54,19 @@ pub(super) fn execute(
 ) -> Result<Output, Failure> {
     let paths = &session.paths;
     match command {
+        IdentityCommand::SignAdmission { challenge } => {
+            if session.acting.is_some() {
+                return Err(failure(
+                    "invalid_argument",
+                    "use the state directory of the requester",
+                ));
+            }
+            super::admission::sign(&challenge, paths, input)
+        }
+        IdentityCommand::VerifyAdmission {
+            challenge,
+            signature,
+        } => super::admission::verify(&challenge, &signature),
         IdentityCommand::Show { no_name } => {
             let identity = identity::load(paths, now_ms())?;
             let mut value = identity_value(paths, &identity);
@@ -121,9 +134,9 @@ pub(super) fn execute(
             };
             let result = match Client::connect(paths) {
                 Ok(mut client) => {
-                    let request = Request::IdentityAdopt {
+                    let request = Request::IdentityAdopt(api::op::IdentityAdopt {
                         delegation: delegation.clone(),
-                    };
+                    });
                     let value = match client.call_as::<api::Status>(&request) {
                         Ok(status) => json!({
                             "identity": status.identity,
@@ -134,7 +147,7 @@ pub(super) fn execute(
                         }),
                         Err(error) if error.unknown_operation("identity_adopt") => {
                             return Err(failure(
-                                "invalid_request",
+                                airc_api::api::code::INVALID_REQUEST,
                                 "restart the daemon with this build to adopt a delegation",
                             ));
                         }
@@ -173,7 +186,9 @@ pub(super) fn execute(
             })
         }
         IdentityCommand::RotationProof { channel, former } => {
-            let value = session.call(Request::IdentityRotationProof { channel, former })?;
+            let value = session.call(Request::IdentityRotationProof(
+                api::op::IdentityRotationProof { channel, former },
+            ))?;
             let consent: api::RotationOffer = typed(&value)?;
             Ok(Output::single(
                 value,

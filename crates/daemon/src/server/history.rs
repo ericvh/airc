@@ -7,7 +7,7 @@ use airc_proto::{ChannelId, MsgId};
 use serde_json::Value;
 use tokio::time::Instant;
 
-use super::{MAX_WAIT, Shared, api, now, result};
+use super::{Shared, api, now, result, waiting};
 
 impl Shared {
     pub(super) fn message_context(
@@ -28,7 +28,7 @@ impl Shared {
             .map_err(super::node_error)?
         else {
             return Err(api::Error::new(
-                "not_found",
+                api::code::NOT_FOUND,
                 "message is unavailable in local history",
             ));
         };
@@ -72,7 +72,7 @@ impl Shared {
         wait_ms: u64,
         include_ignored: bool,
     ) -> Result<Value, api::Error> {
-        let deadline = Instant::now() + Duration::from_millis(wait_ms).min(MAX_WAIT);
+        let deadline = waiting::deadline(wait_ms);
         loop {
             {
                 let mut core = self.core();
@@ -91,7 +91,7 @@ impl Shared {
                 if Instant::now() >= deadline {
                     core.node.cancel_history(channel, message);
                     return Err(api::Error::retryable(
-                        "not_found",
+                        api::code::NOT_FOUND,
                         "no reachable peer returned a readable entry",
                     ));
                 }

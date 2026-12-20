@@ -89,14 +89,14 @@ fn daemon_inspector_follows_live_commits_and_links_a_message_to_its_record() {
     // puts the author and the text together in this label.
     screen.until("·  Fresh observation");
     daemon
-        .call(&Request::StatusSet {
+        .call(&Request::StatusSet(api::op::StatusSet {
             channel: channel.clone(),
             status: api::StatusText {
                 text: "Testing".into(),
                 ..Default::default()
             },
             idem: None,
-        })
+        }))
         .unwrap();
     screen.click("Status 1");
     screen.until("Status   # Workshop");
@@ -299,12 +299,14 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
         },
     );
 
-    let history = |channel: String| Request::MessageHistory {
-        include_ignored: false,
-        channel,
-        sub: None,
-        before: None,
-        limit: Some(20),
+    let history = |channel: String| {
+        Request::MessageHistory(api::op::MessageHistory {
+            include_ignored: false,
+            channel,
+            sub: None,
+            before: None,
+            limit: Some(20),
+        })
     };
     let second_history: api::HistoryPage = second_daemon.call_as(&history(second_channel)).unwrap();
     assert!(second_history.items.iter().any(|message| {
@@ -473,11 +475,11 @@ exit 1
     );
     assert!(mute_list(&local_api).is_empty());
     remote_api
-        .call(&Request::MuteSet {
+        .call(&Request::MuteSet(api::op::MuteSet {
             channel: channel.clone(),
             sub: None,
             active: false,
-        })
+        }))
         .unwrap();
     screen.wait_for("the imported mute cleared at the daemon", |screen| {
         (!screen.chat.app.muted.lists(&shared_rule)).then_some(())
@@ -510,14 +512,14 @@ exit 1
             .then_some(())
     });
     let history: api::HistoryPage = remote_api
-        .call_as(&Request::MessageHistory {
+        .call_as(&Request::MessageHistory(api::op::MessageHistory {
             include_ignored: false,
             channel,
 
             sub: None,
             before: None,
             limit: Some(20),
-        })
+        }))
         .unwrap();
     assert!(history.items.iter().any(|message| {
         message.text == "Written through the SSH connection"
@@ -585,9 +587,11 @@ exit 1
     })
     .unwrap();
     let proposal = remote_api
-        .call_as(&Request::ChannelDeletePrepare {
-            channel: deleted.clone(),
-        })
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare {
+                channel: deleted.clone(),
+            },
+        ))
         .unwrap();
     super::commands::submit_lifecycle(&remote_api, &remote, proposal, None);
     attach(
@@ -710,19 +714,19 @@ fn mailboxes_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
     admin_api.share(&sponsor_api, &sponsored);
     let channel = admin_api.create("Reader group");
     let invite: api::Invite = admin_api
-        .call_as(&Request::ChannelInvite {
+        .call_as(&Request::ChannelInvite(api::op::ChannelInvite {
             channel,
             role: api::Role::Reader,
             history: api::History::Full,
             ttl_ms: 60_000,
             uses: 1,
             name: true,
-        })
+        }))
         .unwrap();
     sponsor_api
-        .call(&Request::ChannelJoin {
+        .call(&Request::ChannelJoin(api::op::ChannelJoin {
             channel: super::loopback_ticket(&invite),
-        })
+        }))
         .unwrap();
     sponsor_api.until(
         &Request::ChannelList,
@@ -778,15 +782,15 @@ fn mailboxes_settings_distinguishes_sponsors_and_revokes_the_endpoint() {
     let channel = admin_api.create("Mailbox channel with a wide title that fits the channel limit");
     admin_api.share(&writer_api, &channel);
     writer_api.send(&channel, "Writer joined", &[]);
-    let register = Request::MailboxRegister {
+    let register = Request::MailboxRegister(api::op::MailboxRegister {
         channel,
         addr: airc_api::text::peer_addr(&address),
         key: Some(auth.key),
-    };
+    });
     admin_api.call(&register).unwrap();
     writer_api.call(&register).unwrap();
     admin_api
-        .call(&Request::PeerAdd { addr: remote.addr })
+        .call(&Request::PeerAdd(api::op::PeerAdd { addr: remote.addr }))
         .unwrap();
     admin_api.until(
         &Request::MailboxList,
@@ -947,7 +951,8 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
             .join("\n"),
     )]);
     receiver.until("Routing");
-    // At the smallest window the rows of the pane scroll.
+    receiver.until("Maximum retry delay");
+    // At minimum height the custom relay editor pushes Discovery below the fold.
     let scroll = |screen: &mut Screen, down: f32| {
         let over = screen.wait_for_label("Routing or Discovery", |label, _| {
             label == "Discovery" || label == "Routing"
@@ -1017,9 +1022,9 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
         .unwrap();
     peer.add_peer(&address).unwrap();
     let saved: api::Peer = daemon
-        .call_as(&Request::PeerAdd {
+        .call_as(&Request::PeerAdd(api::op::PeerAdd {
             addr: airc_api::text::peer_addr(&peer.addr()),
-        })
+        }))
         .unwrap();
     runtime.block_on(async {
         tokio::time::timeout(

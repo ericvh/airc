@@ -191,7 +191,8 @@ impl Channel {
             for entry in self.entries.values().filter(|entry| entry.holds_body()) {
                 sample.envelopes += 1;
                 if let Some(sealed) = entry.envelope.body.sealed() {
-                    sample.ciphertext_bytes += sealed.ciphertext.len() as u64;
+                    sample.ciphertext_bytes +=
+                        entry.shed.map_or(sealed.ciphertext.len() as u64, u64::from);
                 }
             }
             *volume = Some(sample);

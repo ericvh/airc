@@ -1,4 +1,5 @@
 mod activity;
+mod attachment_profile;
 mod attachments;
 mod batch;
 mod behaviour;

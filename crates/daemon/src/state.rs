@@ -30,7 +30,7 @@ pub use saved::{
     ClosedInvite, IssuedInvite, Later, Reads, ReadsMut, ReadsRef, Saved, SavedMessage,
     ThreadWatches,
 };
-pub use subs::{SubRecord, SubStore};
+pub use subs::{NewSub, SubRecord, SubStore};
 
 /// Finishes the upgrades of the files read at startup, once the node is
 /// restored: writes the saved state in this build's format, upgrades the

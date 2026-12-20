@@ -195,7 +195,10 @@ fn validate_history_keys(
     let suite = channel.suite();
     if source == channel
         || cutover.0.suite != source.suite()
-        || wrap.recipient.suite != suite
+        || wrap
+            .recipient
+            .key()
+            .is_none_or(|recipient| recipient.suite != suite)
         || wrap.encapsulation.suite != suite
         || wrap.ciphertext.is_empty()
     {
@@ -253,7 +256,8 @@ impl AclOp {
             let Self::Rekey(keys) = self else {
                 return Err(Error::Invalid("ACL operation in a direct channel"));
             };
-            if !keys.fresh || keys.wraps.len() != 2 || !keys.recipients().any(|r| r == author) {
+            if !keys.fresh || keys.wraps.len() != 2 || keys.is_named() || !keys.delivers_to(author)
+            {
                 return Err(Error::Invalid(
                     "direct channel epoch must be wrapped to its two members",
                 ));
@@ -265,10 +269,8 @@ impl AclOp {
                 let rotation = consent.open(registry)?.value;
                 if rotation.channel != *channel
                     || rotation.former != *author
-                    || keys.recipients().any(|recipient| recipient == author)
-                    || !keys
-                        .recipients()
-                        .any(|recipient| recipient == &rotation.replacement)
+                    || keys.delivers_to(author)
+                    || !keys.delivers_to(&rotation.replacement)
                     || (!keys.fresh && keys.wraps.len() != 1)
                 {
                     return Err(Error::Invalid("invalid identity rotation delivery"));
@@ -282,14 +284,13 @@ impl AclOp {
                 if genesis.channel_id(registry)? != *channel {
                     return Err(Error::Invalid("genesis does not hash to the channel ID"));
                 }
-                let mut expected: Vec<&PublicKey> = genesis
+                let expected: Vec<&PublicKey> = genesis
                     .observers
                     .iter()
                     .map(|o| &o.identity)
                     .chain([&genesis.creator])
                     .collect();
-                expected.sort();
-                if !keys.fresh || !keys.recipients().eq(expected) {
+                if !keys.fresh || !keys.is_for(expected) {
                     return Err(Error::Invalid(
                         "first epoch must be wrapped to the creator and every observer",
                     ));

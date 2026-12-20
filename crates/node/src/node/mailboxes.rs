@@ -474,7 +474,7 @@ mod tests {
         let datagram = Datagram {
             from,
             to: own,
-            bytes: Vec::new(),
+            bytes: Default::default(),
         };
         node.handle_with_peer_key(&datagram, Some(key(4)), 0, || false);
         assert_eq!(node.mailbox_peer_keys, snapshot);
@@ -518,6 +518,8 @@ mod tests {
             }),
         )
         .unwrap();
+        // A driver takes what each event queued, pushes among it.
+        node.take_outbound();
 
         let request = Datagram {
             from: peer.clone(),
@@ -528,7 +530,8 @@ mod tests {
                 reply: false,
             }
             .to_bytes()
-            .unwrap(),
+            .unwrap()
+            .into(),
         };
         let proofs = |node: &mut Node| {
             node.handle_with_peer_key(&request, Some(mailbox_key.clone()), 5, || false);
@@ -544,6 +547,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(proofs(&mut node), [Some(fingerprint)]);
+        // The entries just sent would be passed over in a repeated answer.
+        node.in_transit.clear();
         node.peers.entry(peer).or_default().insert(member, 10);
         assert_eq!(proofs(&mut node), [None]);
     }

@@ -22,6 +22,7 @@ use crate::channel::{Channel, Locals, Reader, Reject, Retention};
 pub(crate) mod activity_feed;
 mod attachments;
 mod authoring;
+mod bounded;
 mod checkpoint;
 mod contacts;
 mod continuity;
@@ -80,6 +81,7 @@ pub use stored::Stored;
 pub use subchannels::SubchannelDraft;
 pub use subs::{SubGrant, SubIdentityAdmission};
 pub use succession::{CutoverEvidence, Succession};
+pub use sync::RELAY_WINDOW_MS;
 pub use versions::{UnsupportedSuccessor, VersionKind, VersionObservation};
 
 /// Join requests held for the driver. Further ones are dropped.
@@ -199,6 +201,26 @@ pub struct Node {
     subscriptions: BTreeMap<ChannelId, subchannels::ChannelSubscriptions>,
     peer_interest: BTreeMap<PeerId, BTreeMap<ChannelId, sync::PeerInterest>>,
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
+    /// When this node last started a sync round with each peer.
+    own_rounds: BTreeMap<PeerId, u64>,
+    /// Where the signed envelopes of saved entries are read back from.
+    saved_rows: Option<Arc<dyn crate::SavedRows>>,
+    /// When this node last sent its transport bindings to each peer, their
+    /// latest expiry then, and whether the peer has shown it holds them.
+    bindings_sent: BTreeMap<PeerId, sync::BindingsSent>,
+    /// Entries stored since the outbound datagrams were last taken, to be
+    /// forwarded in shared frames.
+    pushes: Vec<sync::QueuedPush>,
+    /// Entries whose rows the driver wrote, to leave memory once queued
+    /// pushes are sent.
+    written_rows: Vec<(ChannelId, MsgId)>,
+    /// Entries recently sent to each peer, by channel.
+    in_transit: BTreeMap<(PeerId, ChannelId), sync::InTransit>,
+    /// Peers whose earlier responses still wait in the driver's queue.
+    bulk_waiting: BTreeSet<PeerId>,
+    /// Summaries of each peer, with their sync version, whose responses
+    /// continue once the earlier ones have left.
+    pending_pages: BTreeMap<PeerId, Vec<(u8, airc_proto::Summary)>>,
     versions: versions::Observations,
     names: names::Names,
     /// The mailbox process's own key, independent of live connections.
@@ -212,6 +234,9 @@ pub struct Node {
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<OutboundDatagram>,
+    /// Class given to datagrams queued now; control unless a push or a
+    /// sync response sets it.
+    sending: crate::SendClass,
     outbound_permit: DatagramPermit,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
@@ -232,7 +257,9 @@ pub struct Node {
     renewing: BTreeSet<(PublicKey, ChannelId, MsgId)>,
     /// Entries of discarded replicas, removed since the last checkpoint
     /// was written.
-    removed_rows: BTreeSet<MsgId>,
+    /// Keys of rows to delete at the next checkpoint: of removed replicas'
+    /// entries and authors.
+    removed_rows: BTreeSet<Vec<u8>>,
     /// Transport bindings whose signature verified. A peer sends its
     /// bindings with every sync frame.
     opened_bindings: sync::OpenedBindings,
@@ -281,6 +308,14 @@ impl Node {
             subscriptions: BTreeMap::new(),
             peer_interest: BTreeMap::new(),
             sync_offsets: BTreeMap::new(),
+            own_rounds: BTreeMap::new(),
+            saved_rows: None,
+            bindings_sent: BTreeMap::new(),
+            pushes: Vec::new(),
+            written_rows: Vec::new(),
+            in_transit: BTreeMap::new(),
+            bulk_waiting: BTreeSet::new(),
+            pending_pages: BTreeMap::new(),
             versions: versions::Observations::default(),
             names: names::Names::default(),
             mailbox_key: None,
@@ -291,6 +326,7 @@ impl Node {
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),
+            sending: crate::SendClass::Control,
             outbound_permit: DatagramPermit::default(),
             stored: Vec::new(),
             stored_envelopes: Vec::new(),
@@ -449,6 +485,8 @@ impl Node {
 
     /// Takes queued datagrams with any proof required by their authorization.
     pub fn take_outbound(&mut self) -> Vec<OutboundDatagram> {
+        self.send_pushes();
+        self.release_written_rows();
         std::mem::take(&mut self.outbox)
     }
 
@@ -458,6 +496,7 @@ impl Node {
         self.outbound_permit.revoke();
         self.outbound_permit = DatagramPermit::default();
         self.outbox.clear();
+        self.pushes.clear();
     }
 
     /// Channels this node holds a live replica of.
@@ -550,7 +589,7 @@ impl Node {
                 if self.channels[&id].awaiting_genesis()
                     && let Some(replica) = self.channels.remove(&id)
                 {
-                    self.removed_rows.extend(replica.entry_ids().cloned());
+                    self.removed_rows.extend(replica.row_keys());
                 }
                 return Err(error);
             }
@@ -1002,10 +1041,25 @@ pub struct OutboundDatagram {
     pub datagram: Datagram,
     /// Fingerprint that the sending connection must have proven.
     pub required_proof: Option<KeyFingerprint>,
+    /// What the datagram carries, which orders a peer's sends (ADR 0086).
+    pub class: crate::SendClass,
     permit: DatagramPermit,
 }
 
 impl OutboundDatagram {
+    /// A datagram of `class` that needs no proof and holds a permit no
+    /// node revokes, for tests of the processes that send what a node
+    /// queues.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn for_test(datagram: Datagram, class: crate::SendClass) -> Self {
+        Self {
+            datagram,
+            required_proof: None,
+            class,
+            permit: DatagramPermit::default(),
+        }
+    }
+
     /// Permission to send the queued frame, which the node can revoke.
     pub fn permit(&self) -> &DatagramPermit {
         &self.permit

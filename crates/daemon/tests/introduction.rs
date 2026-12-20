@@ -3,7 +3,7 @@
 mod common;
 
 use airc_api::{
-    api::{Request, Written},
+    api::{Request, Written, op},
     text,
 };
 use airc_crypto::{OsEntropy, PublicKey, Registry};
@@ -688,11 +688,11 @@ async fn connect(from: &Daemon, to: &Daemon, contact: &Contact) -> String {
 
 async fn send(from: &Daemon, to: &Daemon, contact: String, message: &str) -> String {
     let written: Written = from
-        .request(Request::MessageDm {
+        .request(Request::MessageDm(op::MessageDm {
             contact,
             text: message.to_owned(),
             idem: None,
-        })
+        }))
         .await;
     time::timeout(Duration::from_secs(25), async {
         loop {
@@ -748,7 +748,7 @@ async fn loopback(s: &mut Scenario) {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["kind"] == "chat")
+            .filter(|item| item.get("kind").is_none_or(|kind| kind == "chat"))
             .filter_map(|item| item["text"].as_str())
             .collect();
         assert_eq!(messages, ["hello Cedar", "hello Bob"]);

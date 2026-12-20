@@ -87,21 +87,27 @@ impl Job {
         let channel_token =
             || text::parse_channel(channel).ok_or_else(|| "Invalid group token.".to_owned());
         let result = match self {
-            Self::Status => call(Request::ChannelLifecycleStatus {
-                channel: channel.to_owned(),
-            })
+            Self::Status => call(Request::ChannelLifecycleStatus(
+                api::op::ChannelLifecycleStatus {
+                    channel: channel.to_owned(),
+                },
+            ))
             .and_then(decode)
             .map(Reply::Status),
-            Self::Preview { accept_partial } => call(Request::ChannelArchivePreview {
-                channel: channel.to_owned(),
-                accept_partial,
-                wait_ms: if accept_partial { 0 } else { 1_000 },
-            })
+            Self::Preview { accept_partial } => call(Request::ChannelArchivePreview(
+                api::op::ChannelArchivePreview {
+                    channel: channel.to_owned(),
+                    accept_partial,
+                    wait_ms: if accept_partial { 0 } else { 1_000 },
+                },
+            ))
             .and_then(decode)
             .map(|preview| Reply::Draft(Draft::Archive(Arc::new(preview)))),
-            Self::PrepareDeletion => call(Request::ChannelDeletePrepare {
-                channel: channel.to_owned(),
-            })
+            Self::PrepareDeletion => call(Request::ChannelDeletePrepare(
+                api::op::ChannelDeletePrepare {
+                    channel: channel.to_owned(),
+                },
+            ))
             .and_then(decode)
             .map(|statement| Reply::Draft(Draft::Delete(Arc::new(statement)))),
             Self::SaveDraft(draft, path) => return draft.save(&path).map(|()| Reply::Saved),

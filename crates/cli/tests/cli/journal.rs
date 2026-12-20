@@ -9,11 +9,12 @@ pub(super) fn chat_ciphertext(paths: &Paths, message: &str) -> Vec<u8> {
     let id = airc_api::text::parse_message(message).unwrap();
     let (_journal, contents) = airc_daemon::state::Journal::open(paths).unwrap();
     let registry = airc_crypto::Registry::default();
+    let rows = contents.rows.as_deref().unwrap();
     let chat = contents
         .records
         .iter()
-        .filter_map(airc_node::Stored::envelope)
-        .map(|signed| airc_proto::Envelope::open(signed, &registry).unwrap())
+        .filter_map(|record| record.envelope_in(rows))
+        .map(|signed| airc_proto::Envelope::open(&signed, &registry).unwrap())
         .find(|opened| opened.id == id)
         .unwrap();
     chat.envelope.body.sealed().unwrap().ciphertext.clone()

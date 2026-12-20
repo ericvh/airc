@@ -1,7 +1,7 @@
 //! One bounded run of observations, independent of the visible page.
 //! Store sequence numbers in the indexes so a rollover cannot alias a selection.
 use airc_api::{
-    api::{DaemonActivity, DaemonEvent, DaemonEventKind as Event, Request},
+    api::{DaemonActivity, DaemonEvent, DaemonEventKind as Event, Request, op},
     client::Client,
 };
 use std::collections::{BTreeMap, VecDeque};
@@ -16,7 +16,9 @@ pub(super) fn read(
     client.check_version().map_err(|e| e.to_string())?;
     let page = |client: &mut Client, after| {
         client
-            .call_as::<DaemonActivity>(&Request::DaemonActivity { after: Some(after) })
+            .call_as::<DaemonActivity>(&Request::DaemonActivity(op::DaemonActivity {
+                after: Some(after),
+            }))
             .map_err(|e| {
                 if e.unknown_operation("daemon_activity") {
                     "Update the daemon to inspect activity.".into()

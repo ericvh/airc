@@ -26,6 +26,7 @@
 | `gui.yaml` fields, typography and format upgrades | [gui-settings.md](gui-settings.md) |
 | Visual studies, desktop inspectors, rendering, performance measurements and macOS packaging | [gui-development.md](gui-development.md) |
 | Preparing, publishing, and verifying a release | [release.md](release.md) |
+| Writing GitHub issues: kinds, sections, links, what to leave out | [issues.md](issues.md) |
 | GitHub and GitLab links and the forge bridge | [forge.md](forge.md) |
 | Libraries used and what stays written here | [dependencies.md](dependencies.md) |
 | Library and performance review: findings, evidence, decisions | [library-review.md](library-review.md) |

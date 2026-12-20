@@ -34,18 +34,19 @@ enum Wake {
 }
 
 /// Generates `classify` and `Shared::route` from one row per request: its
-/// variant with the channel arguments its scope checks, its scope, the
-/// readers a successful request wakes, and its handler.
+/// variant with the channel arguments its scope checks (`_` for none), its
+/// scope, the readers a successful request wakes, and its handler. A
+/// handler receives the operation's arguments, if it has any.
 /// Listing every request requires a new one to choose its authority,
 /// whether it changes local state, and its handler.
 macro_rules! requests {
-    ($($variant:ident $({ $($field:ident),+ })? => [$scope:expr $(, $local:ident)?]
+    ($($variant:ident $(($($field:tt),+))? => [$scope:expr $(, $local:ident)?]
         $handler:ident $(.$wait:tt)?;)+) => {
         /// The one classification of requests.
         fn classify(request: &mut Request) -> RequestClass<'_> {
             use RequestScope::{Channel, Daemon, DaemonChannel, Forward, Identity};
             let (scope, wake) = match request {
-                $(Request::$variant { $($($field,)+)? .. } => {
+                $(Request::$variant $((requests!(@fields $variant $($field),+)))? => {
                     ($scope, requests!(@wake $($local)?))
                 })+
             };
@@ -56,13 +57,17 @@ macro_rules! requests {
             /// Answers an authorized request with its handler.
             async fn route(self: &Arc<Self>, request: Request) -> Result<Answer, api::Error> {
                 match request {
-                    $(request @ Request::$variant { .. } => {
-                        self.$handler(request)$(.$wait)?.map(Answer::from)
+                    $(Request::$variant $((requests!(@bind op $($field),+)))? => {
+                        self.$handler($(requests!(@bind op $($field),+))?)$(.$wait)?
+                            .map(Answer::from)
                     })+
                 }
             }
         }
     };
+    (@fields $variant:ident _) => { api::op::$variant { .. } };
+    (@fields $variant:ident $($field:ident),+) => { api::op::$variant { $($field,)+ .. } };
+    (@bind $op:ident $($field:tt),+) => { $op };
     (@wake) => { Wake::None };
     (@wake local) => { Wake::Readers };
     (@wake addressed) => { Wake::Addressed };
@@ -70,191 +75,192 @@ macro_rules! requests {
 
 // `Identity` requests use only the acting identity and its channel view.
 requests! {
-    WebIssue => [Daemon, local] handle_web;
-    WebRevoke => [Daemon, local] handle_web;
-    WebOffer { channel } => [DaemonChannel(channel), local] handle_web;
-    WebWithdraw { channel } => [DaemonChannel(channel), local] handle_web;
-    WebList => [Daemon] handle_web;
-    SubCreate { channel } => [DaemonChannel(channel)] handle_sub;
-    SubRenew { channel } => [DaemonChannel(channel)] handle_sub;
-    SubList => [Identity] handle_sub;
+    WebIssue(_) => [Daemon, local] handle_web_issue;
+    WebRevoke(_) => [Daemon, local] handle_web_revoke;
+    WebOffer(channel) => [DaemonChannel(channel), local] handle_web_offer;
+    WebWithdraw(channel) => [DaemonChannel(channel), local] handle_web_withdraw;
+    WebList => [Daemon] handle_web_list;
+    SubCreate(channel) => [DaemonChannel(channel)] handle_sub_create;
+    SubRenew(channel) => [DaemonChannel(channel)] handle_sub_renew;
+    SubList => [Identity] handle_sub_list;
 
-    IdentityRotationProof { channel } => [DaemonChannel(channel)] handle_rotation;
-    ChannelRotate { channel } => [DaemonChannel(channel)] handle_rotation;
+    IdentityRotationProof(channel) => [DaemonChannel(channel)] handle_identity_rotation_proof;
+    ChannelRotate(channel) => [DaemonChannel(channel)] handle_channel_rotate;
 
-    IdentityReload => [Daemon, local] handle_identity;
-    IdentityAdopt => [Daemon, local] handle_identity;
+    IdentityReload => [Daemon, local] handle_identity_reload;
+    IdentityAdopt(_) => [Daemon, local] handle_identity_adopt;
 
-    Status => [Identity] handle_daemon.await;
-    DaemonActivity => [Daemon] handle_daemon.await;
-    Stop => [Daemon] handle_daemon.await;
-    DaemonBackup => [Daemon] handle_daemon.await;
-    SigningRelease => [Daemon, local] handle_daemon.await;
-    SubBind => [Daemon] handle_daemon.await;
-    Changes => [Daemon] handle_daemon.await;
+    Status => [Identity] handle_status.await;
+    DaemonActivity(_) => [Daemon] handle_daemon_activity.await;
+    Stop => [Daemon] handle_stop.await;
+    DaemonBackup(_) => [Daemon] handle_daemon_backup.await;
+    SigningRelease(_) => [Daemon, local] handle_signing_release.await;
+    SubBind(_) => [Daemon] handle_sub_bind.await;
+    Changes(_) => [Daemon] handle_changes.await;
 
-    ActivityList => [Identity] handle_activity;
-    ActivityRead => [Identity, local] handle_activity;
+    ActivityList(_) => [Identity] handle_activity_list;
+    ActivityRead(_) => [Identity, local] handle_activity_read;
 
-    PeerAdd => [Daemon, local] handle_peer.await;
-    PeerList => [Daemon] handle_peer.await;
-    PeerDiscover => [Daemon] handle_peer.await;
-    PeerLookup => [Daemon] handle_peer.await;
-    PeerPin => [Daemon, local] handle_peer.await;
-    PeerUnpin => [Daemon, local] handle_peer.await;
-    PeerAuthShow => [Daemon] handle_peer.await;
-    PeerAuthRotate => [Daemon, local] handle_peer.await;
+    PeerAdd(_) => [Daemon, local] handle_peer_add.await;
+    PeerList => [Daemon] handle_peer_list.await;
+    PeerDiscover(_) => [Daemon] handle_peer_discover.await;
+    PeerLookup(_) => [Daemon] handle_peer_lookup.await;
+    PeerPin(_) => [Daemon, local] handle_peer_pin.await;
+    PeerUnpin(_) => [Daemon, local] handle_peer_unpin.await;
+    PeerAuthShow => [Daemon] handle_peer_auth_show.await;
+    PeerAuthRotate => [Daemon, local] handle_peer_auth_rotate.await;
 
-    ChannelCreate => [Daemon] handle_channel;
-    ChannelInvite { channel } => [DaemonChannel(channel)] handle_channel;
-    ChannelJoin => [Daemon, local] handle_join.await;
-    ChannelJoinStage => [Daemon] handle_join_approval;
-    ChannelJoinApproved => [Daemon, local] handle_join_approval;
-    ChannelInviteCompact { channel } => [DaemonChannel(channel), local] handle_compact.await;
-    IntroductionStart => [Daemon, local] handle_introduction;
-    IntroductionActivity => [Daemon] handle_introduction;
-    IntroductionEvidence => [Daemon] handle_introduction;
-    IntroductionPermit => [Daemon] handle_introduction;
-    IntroductionPrivate => [Daemon, local] handle_private_introduction.await;
-    IntroductionSuppress => [Daemon, local] handle_introduction;
-    IntroductionRequests => [Daemon] handle_introduction;
-    IntroductionAccept => [Daemon, local] handle_introduction;
-    IntroductionDecline => [Daemon, local] handle_introduction;
-    IntroductionDismiss => [Daemon, local] handle_introduction;
-    IntroductionBlock => [Daemon, local] handle_introduction;
-    ContactIntroduced => [Daemon] handle_daemon.await;
-    ContactIssue => [Daemon, local] handle_compact.await;
-    ContactResolve => [Daemon, local] handle_compact.await;
-    ContactStage => [Daemon, local] handle_compact.await;
-    ContactResolveReference => [Daemon, local] handle_compact.await;
-    ContactWithdraw => [Daemon, local] handle_compact.await;
-    ChannelJoinResume => [Daemon, local] handle_compact.await;
-    ChannelJoinCancel => [Daemon, local] handle_compact.await;
-    ChannelMigrate => [Daemon, local] handle_channel;
-    ChannelList => [Identity] handle_channel;
-    ChannelDirect => [Daemon, local] handle_channel;
-    ChannelMembers { channel } => [Channel(channel)] handle_channel;
-    ChannelGrant { channel } => [DaemonChannel(channel)] handle_channel;
-    ChannelChangeMemberRole { channel } => [DaemonChannel(channel)] handle_channel;
-    ChannelRevoke { channel } => [DaemonChannel(channel)] handle_channel;
-    ChannelRequestKeys { channel } => [Channel(channel)] handle_channel;
-    ChannelLeave { channel } => [Channel(channel), addressed] handle_channel;
-    MailboxSet { channel } => [DaemonChannel(channel)] handle_channel;
-    MailboxRegister { channel } => [DaemonChannel(channel)] handle_mailboxes;
-    MailboxList => [Daemon] handle_mailboxes;
-    MailboxRetry { channel } => [DaemonChannel(channel)] handle_mailboxes;
-    ChannelRevokePlan => [Daemon] handle_mailboxes;
-    ChannelRevokeBatch => [Daemon] handle_mailboxes;
-    ChannelRetention { channel } => [Channel(channel)] handle_channel;
-    ChannelRetain { channel } => [DaemonChannel(channel), local] handle_channel;
-    HistoryExport { channel } => [DaemonChannel(channel)] handle_channel;
-    HistoryExportPart => [Daemon] handle_channel;
-    HistoryImport => [Daemon, local] handle_channel;
-    HistoryImportPart => [Daemon, local] handle_channel;
+    ChannelCreate(_) => [Daemon] handle_channel_create;
+    ChannelInvite(channel) => [DaemonChannel(channel)] handle_channel_invite;
+    ChannelJoin(_) => [Daemon, local] handle_channel_join.await;
+    ChannelJoinStage(_) => [Daemon] handle_channel_join_stage;
+    ChannelJoinApproved(_) => [Daemon, local] handle_channel_join_approved;
+    ChannelInviteCompact(channel) => [DaemonChannel(channel), local] handle_channel_invite_compact.await;
+    IntroductionStart(_) => [Daemon, local] handle_introduction_start;
+    IntroductionActivity(_) => [Daemon] handle_introduction_activity;
+    IntroductionEvidence(_) => [Daemon] handle_introduction_evidence;
+    IntroductionPermit(_) => [Daemon] handle_introduction_permit;
+    IntroductionPrivate(_) => [Daemon, local] handle_introduction_private.await;
+    IntroductionSuppress(_) => [Daemon, local] handle_introduction_suppress;
+    IntroductionRequests(_) => [Daemon] handle_introduction_requests;
+    IntroductionAccept(_) => [Daemon, local] handle_introduction_accept;
+    IntroductionDecline(_) => [Daemon, local] handle_introduction_decline;
+    IntroductionDismiss(_) => [Daemon, local] handle_introduction_dismiss;
+    IntroductionBlock(_) => [Daemon, local] handle_introduction_block;
+    ContactIntroduced => [Daemon] handle_contact_introduced.await;
+    ContactIssue(_) => [Daemon, local] handle_contact_issue.await;
+    ContactResolve(_) => [Daemon, local] handle_contact_resolve.await;
+    ContactStage(_) => [Daemon, local] handle_contact_stage.await;
+    ContactResolveReference(_) => [Daemon, local] handle_contact_resolve_reference.await;
+    ContactWithdraw(_) => [Daemon, local] handle_contact_withdraw.await;
+    ChannelJoinResume(_) => [Daemon, local] handle_channel_join_resume.await;
+    ChannelJoinCancel(_) => [Daemon, local] handle_channel_join_cancel.await;
+    ChannelMigrate(_) => [Daemon, local] handle_channel_migrate;
+    ChannelList => [Identity] handle_channel_list;
+    ChannelDirect(_) => [Daemon, local] handle_channel_direct;
+    ChannelMembers(channel) => [Channel(channel)] handle_channel_members;
+    ChannelGrant(channel) => [DaemonChannel(channel)] handle_channel_grant;
+    ChannelChangeMemberRole(channel) => [DaemonChannel(channel)] handle_channel_change_member_role;
+    ChannelRevoke(channel) => [DaemonChannel(channel)] handle_channel_revoke;
+    ChannelRequestKeys(channel) => [Channel(channel)] handle_channel_request_keys;
+    ChannelLeave(channel) => [Channel(channel), addressed] handle_channel_leave;
+    MailboxSet(channel) => [DaemonChannel(channel)] handle_mailbox_set;
+    MailboxRegister(channel) => [DaemonChannel(channel)] handle_mailbox_register;
+    MailboxList => [Daemon] handle_mailbox_list;
+    MailboxRetry(channel) => [DaemonChannel(channel)] handle_mailbox_retry;
+    ChannelRevokePlan(_) => [Daemon] handle_channel_revoke_plan;
+    ChannelRevokeBatch(_) => [Daemon] handle_channel_revoke_batch;
+    ChannelRetention(channel) => [Channel(channel)] handle_channel_retention;
+    ChannelRetain(channel) => [DaemonChannel(channel), local] handle_channel_retain;
+    HistoryExport(channel) => [DaemonChannel(channel)] handle_history_export;
+    HistoryExportPart(_) => [Daemon] handle_history_export_part;
+    HistoryImport(_) => [Daemon, local] handle_history_import;
+    HistoryImportPart(_) => [Daemon, local] handle_history_import_part;
 
-    OwnerSubmit => [Daemon, local] handle_owner;
-    OwnerShow => [Identity] handle_owner;
+    OwnerSubmit(_) => [Daemon, local] handle_owner_submit;
+    OwnerShow(_) => [Identity] handle_owner_show;
 
-    MigrationPolicy { channel } => [DaemonChannel(channel)] handle_migration;
-    MigrationApprove => [Daemon, local] handle_migration;
-    MigrationPin => [Daemon, local] handle_migration;
-    MigrationPropose { channel } => [DaemonChannel(channel)] handle_migration;
-    MigrationCheck => [Daemon] handle_migration;
-    MigrationUnlock { channel } => [DaemonChannel(channel), local] handle_migration;
-    MigrationActivation => [Daemon] handle_migration;
-    MigrationActivate => [Daemon, local] handle_migration;
-    MigrationCertify => [Daemon] handle_migration;
-    MigrationStatus { channel } => [Channel(channel)] handle_migration;
+    MigrationPolicy(channel) => [DaemonChannel(channel)] handle_migration_policy;
+    MigrationApprove(_) => [Daemon, local] handle_migration_approve;
+    MigrationPin(_) => [Daemon, local] handle_migration_pin;
+    MigrationPropose(channel) => [DaemonChannel(channel)] handle_migration_propose;
+    MigrationCheck(_) => [Daemon] handle_migration_check;
+    MigrationUnlock(channel) => [DaemonChannel(channel), local] handle_migration_unlock;
+    MigrationActivation(_) => [Daemon] handle_migration_activation;
+    MigrationActivate(_) => [Daemon, local] handle_migration_activate;
+    MigrationCertify(_) => [Daemon] handle_migration_certify;
+    MigrationStatus(channel) => [Channel(channel)] handle_migration_status;
 
-    ChannelArchivePreview { channel } => [DaemonChannel(channel)] handle_lifecycle.await;
-    ChannelDeletePrepare { channel } => [DaemonChannel(channel)] handle_lifecycle.await;
-    ChannelLifecycleStatus { channel } => [DaemonChannel(channel)] handle_lifecycle.await;
-    ChannelLifecycleSubmit { channel } => [DaemonChannel(channel), local] handle_lifecycle.await;
+    ChannelArchivePreview(channel) => [DaemonChannel(channel)] handle_channel_archive_preview.await;
+    ChannelDeletePrepare(channel) => [DaemonChannel(channel)] handle_channel_delete_prepare.await;
+    ChannelLifecycleStatus(channel) => [DaemonChannel(channel)] handle_channel_lifecycle_status.await;
+    ChannelLifecycleSubmit(channel) => [DaemonChannel(channel), local] handle_channel_lifecycle_submit.await;
 
-    SubchannelCreate { channel } => [Channel(channel)] handle_subchannel;
-    SubchannelList { channel } => [Channel(channel)] handle_subchannel;
-    SubchannelRename { channel } => [Channel(channel)] handle_subchannel;
-    SubchannelDescribe { channel } => [Channel(channel)] handle_subchannel;
-    SubchannelArchive { channel } => [Channel(channel)] handle_subchannel;
-    ChannelForge { channel } => [Channel(channel)] handle_subchannel;
-    ChannelGuide { channel } => [Channel(channel)] handle_subchannel;
-    ChannelGuideSet { channel } => [Channel(channel)] handle_subchannel;
-    SubchannelSubscribe { channel } => [Channel(channel), local] handle_subchannel;
-    SubchannelSubscriptions { channel } => [Channel(channel)] handle_subchannel;
+    SubchannelCreate(channel) => [Channel(channel)] handle_subchannel_create;
+    SubchannelList(channel) => [Channel(channel)] handle_subchannel_list;
+    SubchannelRename(channel) => [Channel(channel)] handle_subchannel_rename;
+    SubchannelDescribe(channel) => [Channel(channel)] handle_subchannel_describe;
+    SubchannelArchive(channel) => [Channel(channel)] handle_subchannel_archive;
+    ChannelForge(channel) => [Channel(channel)] handle_channel_forge;
+    ChannelGuide(channel) => [Channel(channel)] handle_channel_guide;
+    ChannelGuideSet(channel) => [Channel(channel)] handle_channel_guide_set;
+    SubchannelSubscribe(channel) => [Channel(channel), local] handle_subchannel_subscribe;
+    SubchannelSubscriptions(channel) => [Channel(channel)] handle_subchannel_subscriptions;
 
-    MessageAttach { channel } => [Channel(channel)] handle_attachment.await;
-    AttachmentGet { channel } => [Channel(channel)] handle_attachment.await;
+    MessageAttach(channel) => [Channel(channel)] handle_message_attach.await;
+    AttachmentGet(channel) => [Channel(channel)] handle_attachment_get.await;
 
-    MessageSend { channel } => [Channel(channel)] handle_message.await;
-    IgnoreSet => [Identity, local] handle_ignore;
-    IgnoreList => [Identity] handle_ignore;
-    MuteSet { channel } => [Channel(channel)] handle_mute;
-    MuteList => [Identity] handle_mute;
-    MessageForward { channel, from } => [Forward { channel, from }] handle_message.await;
-    MessageDm => [Daemon] handle_message.await;
-    MessagePending { channel } => [Channel(channel)] handle_message.await;
-    MessageResend { channel } => [Channel(channel)] handle_message.await;
-    MessageFetch { channel } => [Channel(channel)] handle_message.await;
-    MessageThread { channel } => [Channel(channel)] handle_message.await;
-    MessageWatch { channel } => [Channel(channel), local] handle_message.await;
-    MessageSave { channel } => [Channel(channel), addressed] handle_message.await;
-    MessageLater => [Identity] handle_message.await;
-    MessageReact { channel } => [Channel(channel)] handle_message.await;
-    MessageEdit { channel } => [Channel(channel)] handle_message.await;
-    MessageRetract { channel } => [Channel(channel)] handle_message.await;
-    MessageRevisions { channel } => [Channel(channel)] handle_message.await;
-    ChannelPolicy { channel } => [Channel(channel)] handle_message.await;
-    ChannelPolicySet { channel } => [Channel(channel)] handle_message.await;
-    MessageSearch => [Identity] handle_message.await;
-    MessageAt { channel } => [Channel(channel)] handle_message.await;
-    MessageContext { channel } => [Channel(channel)] handle_message.await;
-    MessageMentions => [Identity] handle_message.await;
-    MessageMentionRead { channel } => [Channel(channel), local] handle_message.await;
-    MessageWait => [Identity] handle_message.await;
-    InboxRead => [Identity] handle_inbox.await;
-    InboxArrival { channel } => [Channel(channel)] handle_inbox.await;
-    InboxWait => [Identity] handle_inbox.await;
-    MessageAck { channel } => [Channel(channel), local] handle_message.await;
-    MessageUnread { channel } => [Channel(channel), local] handle_message.await;
+    MessageSend(channel) => [Channel(channel)] handle_message_send.await;
+    MessageSendBatch(channel) => [Channel(channel)] handle_message_send_batch.await;
+    IgnoreSet(_) => [Identity, local] handle_ignore_set;
+    IgnoreList => [Identity] handle_ignore_list;
+    MuteSet(channel) => [Channel(channel)] handle_mute_set;
+    MuteList => [Identity] handle_mute_list;
+    MessageForward(channel, from) => [Forward { channel, from }] handle_message_forward;
+    MessageDm(_) => [Daemon] handle_message_dm.await;
+    MessagePending(channel) => [Channel(channel)] handle_message_pending.await;
+    MessageResend(channel) => [Channel(channel)] handle_message_resend.await;
+    MessageFetch(channel) => [Channel(channel)] handle_message_fetch.await;
+    MessageThread(channel) => [Channel(channel)] handle_message_thread.await;
+    MessageWatch(channel) => [Channel(channel), local] handle_message_watch.await;
+    MessageSave(channel) => [Channel(channel), addressed] handle_message_save.await;
+    MessageLater(_) => [Identity] handle_message_later.await;
+    MessageReact(channel) => [Channel(channel)] handle_message_react.await;
+    MessageEdit(channel) => [Channel(channel)] handle_message_edit.await;
+    MessageRetract(channel) => [Channel(channel)] handle_message_retract;
+    MessageRevisions(channel) => [Channel(channel)] handle_message_revisions.await;
+    ChannelPolicy(channel) => [Channel(channel)] handle_channel_policy.await;
+    ChannelPolicySet(channel) => [Channel(channel)] handle_channel_policy_set.await;
+    MessageSearch(_) => [Identity] handle_message_search.await;
+    MessageAt(channel) => [Channel(channel)] handle_message_at.await;
+    MessageContext(channel) => [Channel(channel)] handle_message_context.await;
+    MessageMentions(_) => [Identity] handle_message_mentions.await;
+    MessageMentionRead(channel) => [Channel(channel), local] handle_message_mention_read.await;
+    MessageWait(_) => [Identity] handle_message_wait.await;
+    InboxRead(_) => [Identity] handle_inbox_read.await;
+    InboxArrival(channel) => [Channel(channel)] handle_inbox_arrival.await;
+    InboxWait(_) => [Identity] handle_inbox_wait.await;
+    MessageAck(channel) => [Channel(channel), local] handle_message_ack.await;
+    MessageUnread(channel) => [Channel(channel), local] handle_message_unread.await;
 
-    MessageRead { channel } => [Channel(channel)] handle_page.await;
-    MessageHistory { channel } => [Channel(channel)] handle_page.await;
-    MessageTimeline { channel } => [Channel(channel)] handle_page.await;
+    MessageRead(channel) => [Channel(channel)] handle_message_read.await;
+    MessageHistory(channel) => [Channel(channel)] handle_message_history.await;
+    MessageTimeline(channel) => [Channel(channel)] handle_message_timeline.await;
 
-    TaskRequest { channel } => [Channel(channel)] handle_task;
-    TaskProgress { channel } => [Channel(channel)] handle_task;
-    TaskResult { channel } => [Channel(channel)] handle_task;
-    TaskCancel { channel } => [Channel(channel)] handle_task;
-    TaskList { channel } => [Channel(channel)] handle_task;
+    TaskRequest(channel) => [Channel(channel)] handle_task_request;
+    TaskProgress(channel) => [Channel(channel)] handle_task_progress;
+    TaskResult(channel) => [Channel(channel)] handle_task_result;
+    TaskCancel(channel) => [Channel(channel)] handle_task_cancel;
+    TaskList(channel) => [Channel(channel)] handle_task_list;
 
-    VoteDeclare { channel } => [Channel(channel)] handle_quorum;
-    VoteCast { channel } => [Channel(channel)] handle_quorum;
-    VoteCastInEpoch { channel } => [Channel(channel)] handle_quorum;
-    QuorumDeclare { channel } => [Channel(channel)] handle_quorum;
-    QuorumList { channel } => [Channel(channel)] handle_quorum;
-    VoteList { channel } => [Channel(channel)] handle_quorum;
-    QuorumAcquire { channel } => [Channel(channel)] handle_quorum;
-    QuorumRenew { channel } => [Channel(channel)] handle_quorum;
-    QuorumRelease { channel } => [Channel(channel)] handle_quorum;
-    QuorumPropose { channel } => [Channel(channel)] handle_quorum;
-    QuorumAck { channel } => [Channel(channel)] handle_quorum;
+    VoteDeclare(channel) => [Channel(channel)] handle_vote_declare;
+    VoteCast(channel) => [Channel(channel)] handle_vote_cast;
+    VoteCastInEpoch(channel) => [Channel(channel)] handle_vote_cast_in_epoch;
+    QuorumDeclare(channel) => [Channel(channel)] handle_quorum_declare;
+    QuorumList(channel) => [Channel(channel)] handle_quorum_list;
+    VoteList(channel) => [Channel(channel)] handle_vote_list;
+    QuorumAcquire(channel) => [Channel(channel)] handle_quorum_acquire;
+    QuorumRenew(channel) => [Channel(channel)] handle_quorum_renew;
+    QuorumRelease(channel) => [Channel(channel)] handle_quorum_release;
+    QuorumPropose(channel) => [Channel(channel)] handle_quorum_propose;
+    QuorumAck(channel) => [Channel(channel)] handle_quorum_ack;
 
-    ContractDeclare { channel } => [Channel(channel)] handle_lease;
-    ContractList { channel } => [Channel(channel)] handle_lease;
-    LeaseRequest { channel } => [Channel(channel)] handle_lease;
-    LeaseRenew { channel } => [Channel(channel)] handle_lease;
-    LeaseRelease { channel } => [Channel(channel)] handle_lease;
+    ContractDeclare(channel) => [Channel(channel)] handle_contract_declare;
+    ContractList(channel) => [Channel(channel)] handle_contract_list;
+    LeaseRequest(channel) => [Channel(channel)] handle_lease_request;
+    LeaseRenew(channel) => [Channel(channel)] handle_lease_renew;
+    LeaseRelease(channel) => [Channel(channel)] handle_lease_release;
 
-    CardSet { channel } => [Channel(channel)] handle_profile;
-    CardList { channel } => [Channel(channel)] handle_profile;
-    CardGet { channel } => [Channel(channel)] handle_profile;
-    AvatarGet { channel } => [Channel(channel)] handle_profile;
-    ParticipantGet => [Identity] handle_profile;
-    StatusSet { channel } => [Channel(channel)] handle_profile;
-    StatusList { channel } => [Channel(channel)] handle_profile;
-    ProfileGet => [Daemon] handle_profile;
-    ProfileSet => [Daemon, local] handle_profile;
-    ProfileStatus => [Daemon, local] handle_profile;
+    CardSet(channel) => [Channel(channel)] handle_card_set;
+    CardList(channel) => [Channel(channel)] handle_card_list;
+    CardGet(channel) => [Channel(channel)] handle_card_get;
+    AvatarGet(channel) => [Channel(channel)] handle_avatar_get;
+    ParticipantGet(_) => [Identity] handle_participant_get;
+    StatusSet(channel) => [Channel(channel)] handle_status_set;
+    StatusList(channel) => [Channel(channel)] handle_status_list;
+    ProfileGet => [Daemon] handle_profile_get;
+    ProfileSet(_) => [Daemon, local] handle_profile_set;
+    ProfileStatus(_) => [Daemon, local] handle_profile_status;
 }
 
 impl Shared {
@@ -476,46 +482,74 @@ impl Shared {
         .map_err(api::Error::internal)?
     }
 
-    /// Answers the requests about the daemon itself.
-    async fn handle_daemon(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::ContactIntroduced => {
-                let core = self.core();
-                let key = core
-                    .node
-                    .private_contact_selector(&self.main)
-                    .map_err(super::node_error)?;
-                let row = core
-                    .journal
-                    .private(&key)
-                    .map_err(|_| api::Error::internal("cannot read the private contact"))?
-                    .ok_or_else(|| {
-                        api::Error::new("not_found", "no introduced contact for this identity")
-                    })?;
-                let peer = core
-                    .node
-                    .open_private_contact(&self.main, &row)
-                    .map_err(|_| api::Error::internal("cannot verify the private contact"))?;
-                // This is a saved contact, not a current transport binding.
-                result(api::CompactContactResolved {
-                    contact: text::contact(&peer.route.identity, &peer.kem_key, &[]),
-                    identity: text::identity(&peer.route.identity),
-                })
-            }
-            Request::Status => self.status(),
-            Request::DaemonActivity { after } => {
-                result(self.inspection.page(after.unwrap_or_default()))
-            }
-            Request::Stop => Ok(json!({})),
-            Request::DaemonBackup { to } => self.backup_to(to.into_absolute_path()?).await,
-            Request::SigningRelease { channel } => self.release_signing(channel),
-            Request::SubBind { .. } => Err(api::Error::new(
-                "invalid_request",
-                "a helper can only be bound on a trusted connection",
-            )),
-            Request::Changes { after, wait_ms } => self.wait_changes(after, wait_ms).await,
-            _ => unreachable!("request belongs to the daemon dispatcher"),
-        }
+    async fn handle_contact_introduced(self: &Arc<Self>) -> Result<Value, api::Error> {
+        let core = self.core();
+        let key = core
+            .node
+            .private_contact_selector(&self.main)
+            .map_err(super::node_error)?;
+        let row = core
+            .journal
+            .private(&key)
+            .map_err(|_| api::Error::internal("cannot read the private contact"))?
+            .ok_or_else(|| {
+                api::Error::new(
+                    api::code::NOT_FOUND,
+                    "no introduced contact for this identity",
+                )
+            })?;
+        let peer = core
+            .node
+            .open_private_contact(&self.main, &row)
+            .map_err(|_| api::Error::internal("cannot verify the private contact"))?;
+        // This is a saved contact, not a current transport binding.
+        result(api::CompactContactResolved {
+            contact: text::contact(&peer.route.identity, &peer.kem_key, &[]),
+            identity: text::identity(&peer.route.identity),
+        })
+    }
+
+    async fn handle_status(self: &Arc<Self>) -> Result<Value, api::Error> {
+        self.status()
+    }
+
+    async fn handle_daemon_activity(
+        self: &Arc<Self>,
+        api::op::DaemonActivity { after }: api::op::DaemonActivity,
+    ) -> Result<Value, api::Error> {
+        result(self.inspection.page(after.unwrap_or_default()))
+    }
+
+    async fn handle_stop(self: &Arc<Self>) -> Result<Value, api::Error> {
+        Ok(json!({}))
+    }
+
+    async fn handle_daemon_backup(
+        self: &Arc<Self>,
+        api::op::DaemonBackup { to }: api::op::DaemonBackup,
+    ) -> Result<Value, api::Error> {
+        self.backup_to(to.into_absolute_path()?).await
+    }
+
+    async fn handle_signing_release(
+        self: &Arc<Self>,
+        api::op::SigningRelease { channel }: api::op::SigningRelease,
+    ) -> Result<Value, api::Error> {
+        self.release_signing(channel)
+    }
+
+    async fn handle_sub_bind(self: &Arc<Self>, _: api::op::SubBind) -> Result<Value, api::Error> {
+        Err(api::Error::new(
+            api::code::INVALID_REQUEST,
+            "a helper can only be bound on a trusted connection",
+        ))
+    }
+
+    async fn handle_changes(
+        self: &Arc<Self>,
+        api::op::Changes { after, wait_ms }: api::op::Changes,
+    ) -> Result<Value, api::Error> {
+        self.wait_changes(after, wait_ms).await
     }
 }
 
@@ -526,7 +560,7 @@ impl Shared {
     ) -> Result<Answer, api::Error> {
         // Requests that do not wait for an entry go before the next datagram.
         // The guard ends before change notifications and the socket write.
-        let dispatching = (!waits_for_change(&request)).then(|| self.precedence.dispatching());
+        let dispatching = (!request.waits()).then(|| self.precedence.dispatching());
         let RequestClass { scope, wake } = classify(&mut request);
         let outcome = match self.authorize_request(scope) {
             Ok(()) => self.route(request).await,
@@ -545,11 +579,6 @@ impl Shared {
         }
         outcome
     }
-}
-
-/// Whether the daemon may hold this request until its state changes.
-pub(super) fn waits_for_change(request: &Request) -> bool {
-    request.waits() || matches!(request, Request::Changes { wait_ms, .. } if *wait_ms > 0)
 }
 
 /// An identity and a channel as the local API reports them.

@@ -105,10 +105,10 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
 
     // Read by another client of the identity: the notification goes.
     owner_api
-        .call(&Request::ActivityRead {
+        .call(&Request::ActivityRead(api::op::ActivityRead {
             event: Some(first.clone()),
             through: None,
-        })
+        }))
         .unwrap();
     screen.wait_for("the read row's notification withdrawn", |screen| {
         Recording::of(&screen.ctx)
@@ -174,11 +174,11 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
     screen.chat.set_visible(false);
     let external_mute = |active| {
         owner_api
-            .call(&Request::MuteSet {
+            .call(&Request::MuteSet(api::op::MuteSet {
                 channel: shared.clone(),
                 sub: None,
                 active,
-            })
+            }))
             .unwrap();
     };
     external_mute(true);
@@ -352,13 +352,13 @@ fn an_addressed_countdown_reuses_its_write_when_the_answer_is_lost() {
         Settings::load(&owner).unwrap().countdowns.pop()
     });
     let page: api::HistoryPage = owner_api
-        .call_as(&Request::MessageHistory {
+        .call_as(&Request::MessageHistory(api::op::MessageHistory {
             include_ignored: false,
             channel,
             sub: None,
             before: None,
             limit: None,
-        })
+        }))
         .unwrap();
     let countdowns: Vec<_> = page
         .items
@@ -386,13 +386,13 @@ fn a_channel_countdown_without_other_members_stays_local() {
     assert_eq!(countdown.channel, None);
     assert_eq!(countdown.message, None);
     let history: api::HistoryPage = daemon
-        .call_as(&Request::MessageHistory {
+        .call_as(&Request::MessageHistory(api::op::MessageHistory {
             include_ignored: false,
             channel,
             sub: None,
             before: None,
             limit: None,
-        })
+        }))
         .unwrap();
     assert!(
         history
@@ -417,7 +417,7 @@ fn an_out_of_view_countdown_ends_according_to_its_revised_message() {
     let retracted = daemon.send(&channel, &message(due, "retract me"), &[]);
     let edited = daemon.send(&channel, &message(due, "edit me"), &[]);
     daemon
-        .call(&Request::MessageRetract {
+        .call(&Request::MessageRetract(api::op::MessageRetract {
             channel: channel.clone(),
             message: retracted.clone(),
             visibility: api::Visibility::default(),
@@ -425,16 +425,16 @@ fn an_out_of_view_countdown_ends_according_to_its_revised_message() {
             reason_text: None,
             public: false,
             idem: None,
-        })
+        }))
         .unwrap();
     daemon
-        .call(&Request::MessageEdit {
+        .call(&Request::MessageEdit(api::op::MessageEdit {
             channel: channel.clone(),
             message: edited.clone(),
             text: message(later, "new text and deadline"),
             mentions: Vec::new(),
             idem: None,
-        })
+        }))
         .unwrap();
 
     let mut screen = Screen::new(&owner);
@@ -484,14 +484,14 @@ fn a_deleted_countdown_rejects_an_older_activity_page_before_settings_are_update
     let text = crate::countdown::message(airc_api::text::now_ms() + 60_000, "shared countdown");
     mention(&friend_api, &owner_api, &identity, &shared, &text);
     let page: api::ActivityPage = owner_api
-        .call_as(&Request::ActivityList {
+        .call_as(&Request::ActivityList(api::op::ActivityList {
             include_mutes: true,
             kind: None,
             unread_only: true,
             query: None,
             before: None,
             limit: None,
-        })
+        }))
         .unwrap();
     let mut screen = Screen::new(&owner);
     screen.until("Connected");
@@ -543,12 +543,12 @@ fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
     // client keeps it, and the reader's counts it from Activity.
     let message = author.wait_for("kept countdown", |_| kept().pop()?.message);
     let sent: airc_api::api::Message = owner_api
-        .call_as(&Request::MessageFetch {
+        .call_as(&Request::MessageFetch(api::op::MessageFetch {
             include_ignored: false,
             channel: shared.clone(),
             message: message.clone(),
             wait_ms: None,
-        })
+        }))
         .unwrap();
     let (at_ms, text) = crate::countdown::read(&sent.text).unwrap();
     assert_eq!(text, "@channel tea");
@@ -600,7 +600,7 @@ fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
         screen.chat.countdowns.next_ms()
     });
     owner_api
-        .call(&Request::MessageRetract {
+        .call(&Request::MessageRetract(api::op::MessageRetract {
             channel: shared.clone(),
             message: retracted,
             visibility: airc_api::api::Visibility::default(),
@@ -608,7 +608,7 @@ fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
             reason_text: None,
             public: false,
             idem: None,
-        })
+        }))
         .unwrap();
     author.wait_for("countdown gone with its message", |_| {
         kept().is_empty().then_some(())

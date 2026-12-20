@@ -361,6 +361,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `save` | `message_save` | save a message for later, with a reminder or without |
 | `later` | `message_later` | messages saved for later |
 | `send` | `message_send` | entry; a closed channel refuses with `channel_succeeded` |
+| `send_batch` | `message_send_batch` | the entries written, in order; written together, they are signed once |
 | `pending` | `message_pending` | this identity's entries a closed channel holds outside its boundary |
 | `resend` | `message_resend` | entry in the successor, with its attachments published again there |
 | `owner_show` | `owner_show` | pinned owner key histories |
@@ -520,7 +521,7 @@ CLI and hand back the signed files for submission. [Lifecycle requests](daemon.m
 
 ## Provenance
 
-- Every entry returned names its `author`, the `owner` answerable for the author, and the `author_kind` the owner asserts.
+- Every entry returned names its `author` and the `owner` answerable for the author, and the `author_kind` the owner asserts where a delegation records one. Fields at their default are left out: `kind` for a chat message, `owner` when it is the author, and `refers_to`, `mentions`, `addressed` and `hops`.
 - Each contract listing identifies the declaration's signing identity, its owner, and the kind asserted by that owner when recorded.
 - The server adds a provenance notice to successful results of tools marked
   as carrying peer text in the [tool catalogue](../crates/mcp/src/catalog.rs).

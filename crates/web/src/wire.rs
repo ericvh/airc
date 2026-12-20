@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 pub const INPUT: usize = 64 * 1024;
 /// Maximum encoded response size in bytes.
 pub const OUTPUT: usize = 256 * 1024;
+/// Maximum bytes of a chat message's text. The daemon checks that this
+/// equals the protocol's limit.
+pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 
 /// The complete browser request grammar, including the wire version.
 #[derive(Serialize, Deserialize)]

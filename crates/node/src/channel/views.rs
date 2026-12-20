@@ -8,7 +8,7 @@ use airc_proto::{
     Body, Envelope, EpochKeys, MsgId, ParticipantKind, Role, Sealed, Verified, verify_chain,
 };
 
-use super::{Channel, Locals, Revision, View};
+use super::{Channel, Locals, MAX_OPENED, Revision, View};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Reader<'a> {
@@ -55,12 +55,114 @@ fn claimed_hops(body: &Body, kind: Option<ParticipantKind>) -> bool {
         && kind != Some(ParticipantKind::Agent)
 }
 
+/// Whether each position of a stream counts as unread, as far as known: one
+/// byte per position, unknown until counted.
+#[derive(Default)]
+pub(super) struct Counted(Vec<u8>);
+
+impl Counted {
+    const NO: u8 = 1;
+    const YES: u8 = 2;
+
+    fn get(&self, position: usize) -> Option<bool> {
+        match self.0.get(position) {
+            Some(&Self::NO) => Some(false),
+            Some(&Self::YES) => Some(true),
+            _ => None,
+        }
+    }
+
+    fn set(&mut self, position: usize, counts: bool) {
+        if self.0.len() <= position {
+            self.0.resize(position + 1, 0);
+        }
+        self.0[position] = if counts { Self::YES } else { Self::NO };
+    }
+}
+
 impl View {
-    pub(super) fn stream(&self, sub: Option<&MsgId>) -> &[MsgId] {
+    /// Forgets what counts as unread: a change can alter an entry's
+    /// validity, revision or visibility.
+    pub(super) fn forget_counted(&mut self) {
+        self.counted = Counted::default();
+        self.tagged_counted.clear();
+    }
+
+    fn counted(&mut self, sub: Option<&MsgId>) -> &mut Counted {
+        match sub {
+            Some(sub) => self.tagged_counted.entry(sub.clone()).or_default(),
+            None => &mut self.counted,
+        }
+    }
+
+    /// A stream's arrival indices.
+    pub(super) fn positions(&self, sub: Option<&MsgId>) -> &[u32] {
         match sub {
             Some(sub) => self.tagged.get(sub).map_or(&[], Vec::as_slice),
             None => &self.order,
         }
+    }
+
+    /// A stream as entry IDs, resolved against the replica's arrival
+    /// `order`.
+    pub(super) fn stream<'a>(&'a self, sub: Option<&MsgId>, order: &'a [MsgId]) -> Ids<'a> {
+        Ids {
+            positions: self.positions(sub),
+            order,
+        }
+    }
+
+    /// Whether the view holds `entry`.
+    pub(super) fn sees(&self, entry: &super::Entry) -> bool {
+        u32::try_from(entry.arrival).is_ok_and(|arrival| self.seen.contains(arrival))
+    }
+
+    /// Adds `entry` to the entries the view holds.
+    fn see(&mut self, entry: &super::Entry) {
+        if let Ok(arrival) = u32::try_from(entry.arrival) {
+            self.seen.insert(arrival);
+        }
+    }
+}
+
+/// A view's stream as entry IDs: its arrival indices resolved against the
+/// replica's arrival order, which only grows.
+#[derive(Clone, Copy)]
+pub(super) struct Ids<'a> {
+    positions: &'a [u32],
+    order: &'a [MsgId],
+}
+
+impl<'a> Ids<'a> {
+    pub(super) fn len(self) -> usize {
+        self.positions.len()
+    }
+
+    /// The ID at stream position `index`, counted from 0.
+    pub(super) fn get(self, index: usize) -> Option<&'a MsgId> {
+        self.order
+            .get(usize::try_from(*self.positions.get(index)?).ok()?)
+    }
+
+    /// The IDs in stream order.
+    pub(super) fn iter(self) -> impl DoubleEndedIterator<Item = &'a MsgId> + ExactSizeIterator {
+        let order = self.order;
+        self.positions
+            .iter()
+            .map(move |arrival| &order[*arrival as usize])
+    }
+
+    /// The positions within `range`, clamped to the stream.
+    pub(super) fn range(self, range: std::ops::Range<usize>) -> Ids<'a> {
+        let end = range.end.min(self.positions.len());
+        Ids {
+            positions: &self.positions[range.start.min(end)..end],
+            order: self.order,
+        }
+    }
+
+    pub(super) fn to_vec(self) -> Vec<MsgId> {
+        self.iter().cloned().collect()
     }
 }
 
@@ -144,7 +246,10 @@ impl Channel {
                 } else {
                     accepted.clone()
                 };
-                let seen = self.views.get(local).is_some_and(|v| v.seen.contains(&id));
+                let seen = self
+                    .views
+                    .get(local)
+                    .is_some_and(|v| v.sees(&self.entries[&id]));
                 if seen && &id != accepted {
                     continue;
                 }
@@ -152,21 +257,29 @@ impl Channel {
                     // A retracted entry keeps its position for a reader
                     // that holds its key, where a placeholder can show.
                     if !seen && self.keeps_retracted(local, &id) {
-                        let sub = self.entries[&id].envelope.sub.clone();
+                        let entry = &self.entries[&id];
+                        let sub = entry.envelope.sub.clone();
                         let view = self.views.entry(local.clone()).or_default();
-                        view.seen.insert(id.clone());
+                        view.see(entry);
+                        let Ok(arrival) = u32::try_from(entry.arrival) else {
+                            continue;
+                        };
                         match sub {
                             Some(sub) => {
                                 view.sub_addressed.queue(&sub, false);
-                                view.tagged.entry(sub).or_default().push(id);
+                                view.tagged.entry(sub).or_default().push(arrival);
                             }
-                            None => view.order.push(id),
+                            None => view.order.push(arrival),
                         }
                     }
                     continue;
                 };
                 {
-                    let sub = &self.entries[&id].envelope.sub;
+                    let entry = &self.entries[&id];
+                    let sub = &entry.envelope.sub;
+                    let Ok(arrival) = u32::try_from(entry.arrival) else {
+                        continue;
+                    };
                     if !matches!(
                         body,
                         Body::BlobChunk(_) | Body::Reaction { .. } | Body::Status(_)
@@ -188,9 +301,9 @@ impl Channel {
                         continue;
                     }
                     let view = self.views.entry(local.clone()).or_default();
-                    view.seen.insert(id.clone());
+                    view.see(entry);
                     if super::activity_feed::feed_candidate(&body, sub.is_some()) {
-                        let position = view.stream(sub.as_ref()).len() as u64 + 1;
+                        let position = view.positions(sub.as_ref()).len() as u64 + 1;
                         if let Some(feed) = &mut view.feed {
                             feed.insert(id.clone(), position);
                         }
@@ -201,15 +314,13 @@ impl Channel {
                     // stream learn of it.
                     if let Body::Retract { target, .. } = &body
                         && sub.is_none()
-                        && view.seen.contains(target)
-                        && let Some(tagged) = self
-                            .entries
-                            .get(target)
-                            .and_then(|entry| entry.envelope.sub.clone())
+                        && let Some(held) = self.entries.get(target)
+                        && view.sees(held)
+                        && let Some(tagged) = held.envelope.sub.clone()
                     {
                         readable.insert((local.clone(), Some(tagged.clone())));
                         view.sub_addressed.queue(&tagged, false);
-                        view.tagged.entry(tagged).or_default().push(id.clone());
+                        view.tagged.entry(tagged).or_default().push(arrival);
                     }
                     match body {
                         Body::BlobChunk(_) => continue,
@@ -223,9 +334,9 @@ impl Channel {
                     }
                     if let Some(sub) = sub {
                         view.sub_addressed.queue(sub, false);
-                        view.tagged.entry(sub.clone()).or_default().push(id);
+                        view.tagged.entry(sub.clone()).or_default().push(arrival);
                     } else {
-                        view.order.push(id);
+                        view.order.push(arrival);
                     }
                 }
             }
@@ -288,14 +399,26 @@ impl Channel {
         if let Some(body) = self.opened.get(id) {
             return Some(body.clone());
         }
-        let body = self.open_sealed_valid(reader, envelope, registry)?;
+        let full = self.full_envelope(id)?;
+        let body = self.open_sealed_valid(reader, &full, registry)?;
         if self.note_body(id, &body, registry) {
             return None;
         }
-        if !matches!(body, Body::BlobChunk(_)) {
-            self.opened.insert(id.clone(), body.clone());
-        }
+        self.keep_opened(id, &body);
         Some(body)
+    }
+
+    /// Keeps a body that a reader may see, decrypted as entry `id`, so
+    /// that it is not decrypted again, within [`MAX_OPENED`]. Attachment
+    /// pieces are not kept.
+    pub(super) fn keep_opened(&mut self, id: &MsgId, body: &Body) {
+        if matches!(body, Body::BlobChunk(_)) {
+            return;
+        }
+        self.opened.insert(id.clone(), body.clone());
+        if self.opened.len() > MAX_OPENED {
+            self.opened.pop_front();
+        }
     }
 
     /// The keys of `reader` for the epoch of `sealed`, if they include the
@@ -349,7 +472,12 @@ impl Channel {
             .then_some(body)
     }
 
-    fn valid_decrypted(&self, envelope: &Envelope, body: &Body, registry: &Registry) -> bool {
+    pub(super) fn valid_decrypted(
+        &self,
+        envelope: &Envelope,
+        body: &Body,
+        registry: &Registry,
+    ) -> bool {
         if envelope.opened(body).is_err() {
             return false;
         }
@@ -432,7 +560,7 @@ impl Channel {
         registry: &Registry,
         classify: impl FnOnce(&Body) -> T,
     ) -> Option<T> {
-        if !self.views.get(reader.identity)?.seen.contains(id)
+        if !self.views.get(reader.identity)?.sees(self.entries.get(id)?)
             || !self.is_valid(id)
             || self.is_retracted(id, registry)
         {
@@ -443,9 +571,15 @@ impl Channel {
         if !entry.holds_body() {
             return None;
         }
-        let envelope = &entry.envelope;
-        let body = if let Some(sealed) = envelope.body.sealed() {
+        if let Some(sealed) = entry.envelope.body.sealed() {
             self.sealing_keys(reader.identity, sealed)?;
+            if !self.opened.contains_key(id) {
+                // Dropped from the bounded cache, or never kept.
+                self.held_body(reader.identity, id, registry)?;
+            }
+        }
+        let envelope = &self.entries.get(id)?.envelope;
+        let body = if envelope.body.sealed().is_some() {
             self.opened.get(id)?
         } else {
             &envelope.body
@@ -461,6 +595,13 @@ impl Channel {
         }
     }
 
+    /// Forgets every reader's kept unread counts.
+    pub(super) fn forget_counted(&mut self) {
+        for view in self.views.values_mut() {
+            view.forget_counted();
+        }
+    }
+
     /// Validates and reads an explicitly requested entry without inserting it.
     pub fn history(
         &mut self,
@@ -473,7 +614,7 @@ impl Channel {
             return None;
         }
         if self
-            .slots
+            .slots()
             .get(&(envelope.author.clone(), envelope.seq))
             .is_some_and(|held| held != &id)
             || !self.links_held(&id, &envelope)
@@ -502,7 +643,7 @@ impl Channel {
         let Some(view) = self.views.get(reader) else {
             return 0;
         };
-        let stream = view.stream(sub);
+        let stream = view.stream(sub, &self.order);
         if self.is_archived() {
             return stream
                 .iter()
@@ -527,14 +668,14 @@ impl Channel {
         let Some(view) = self.views.get(reader.identity) else {
             return Vec::new();
         };
-        let stream = view.stream(sub);
+        let stream = view.stream(sub, &self.order);
         let start = usize::try_from(after)
             .unwrap_or(usize::MAX)
             .min(stream.len());
         let end = usize::try_from(through)
             .unwrap_or(usize::MAX)
             .clamp(start, stream.len());
-        let ids = stream[start..end].to_vec();
+        let ids = stream.range(start..end).to_vec();
         let mut targets: Vec<MsgId> = Vec::new();
         for id in ids {
             if !self.is_valid(&id) {
@@ -590,11 +731,12 @@ impl Channel {
         target: &MsgId,
     ) -> Option<(Option<MsgId>, u64)> {
         let view = self.views.get(reader)?;
-        if !view.seen.contains(target) || !self.archive_allows(target) {
+        let entry = self.entries.get(target)?;
+        if !view.sees(entry) || !self.archive_allows(target) {
             return None;
         }
-        let sub = &self.entries.get(target)?.envelope.sub;
-        view.stream(sub.as_ref())
+        let sub = &entry.envelope.sub;
+        view.stream(sub.as_ref(), &self.order)
             .iter()
             .rposition(|id| id == target)
             .map(|index| (sub.clone(), index as u64 + 1))
@@ -611,7 +753,7 @@ impl Channel {
         let Some(view) = self.views.get(reader.identity) else {
             return Vec::new();
         };
-        let len = view.stream(sub).len();
+        let len = view.positions(sub).len();
         let top_level = matches!(order, ReadOrder::TopAfter(_) | ReadOrder::TopBefore(_));
         match order {
             ReadOrder::After(after) | ReadOrder::TopAfter(after) => {
@@ -641,12 +783,14 @@ impl Channel {
                 .read(reader, sub, ReadOrder::TopAfter(0), 1, registry)
                 .pop();
         };
-        let len = self.views.get(reader.identity)?.stream(sub).len();
+        let len = self.views.get(reader.identity)?.positions(sub).len();
         let mut best = None;
         let mut best_time = None;
         for index in 0..len {
-            let id = &self.views[reader.identity].stream(sub)[index];
-            let timestamp = self.entries[id].envelope.timestamp_ms;
+            let arrival = self.views[reader.identity].positions(sub)[index];
+            let timestamp = self.entries[&self.order[arrival as usize]]
+                .envelope
+                .timestamp_ms;
             if timestamp < wanted || best_time.is_some_and(|time| time <= timestamp) {
                 continue;
             }
@@ -684,7 +828,7 @@ impl Channel {
             let Some(id) = self
                 .views
                 .get(reader.identity)
-                .and_then(|view| view.stream(sub).get(index))
+                .and_then(|view| view.stream(sub, &self.order).get(index))
                 .cloned()
             else {
                 break;
@@ -794,34 +938,96 @@ impl Channel {
         registry: &Registry,
     ) -> usize {
         let start = usize::try_from(after).unwrap_or(usize::MAX);
-        let Some(ids) = self
-            .views
-            .get(reader.identity)
-            .map(|view| view.stream(sub).get(start..).unwrap_or_default().to_vec())
-        else {
+        let Some(ids) = self.views.get(reader.identity).map(|view| {
+            let stream = view.stream(sub, &self.order);
+            stream.range(start..stream.len()).to_vec()
+        }) else {
             return 0;
         };
-        ids.iter()
-            .filter(|id| {
-                if self
-                    .entries
-                    .get(*id)
-                    .is_none_or(|entry| entry.envelope.author == *reader.identity)
-                {
-                    return false;
-                }
-                match self.readable(&reader, sub, id, registry, false) {
-                    None => false,
-                    // A card that keeps its author's name is not counted.
-                    Some((Body::Card(card), ..)) => {
-                        let envelope = &self.entries[*id].envelope;
-                        let (author, seq) = (envelope.author.clone(), envelope.seq);
-                        self.card_change(reader, &author, seq, &card, registry)
-                            != super::CardChange::Unchanged
+        // Each position is counted once and kept, so that a count opens
+        // only bodies it has not counted since the last change.
+        let mut count = 0;
+        for (offset, id) in ids.iter().enumerate() {
+            let position = start + offset;
+            let known = self
+                .views
+                .get_mut(reader.identity)
+                .and_then(|view| view.counted(sub).get(position));
+            let counts = match known {
+                Some(counts) => counts,
+                None => {
+                    let (counts, lasting) = self.counts_unread(&reader, sub, id, registry);
+                    if lasting && let Some(view) = self.views.get_mut(reader.identity) {
+                        view.counted(sub).set(position, counts);
                     }
-                    Some(_) => true,
+                    counts
                 }
-            })
-            .count()
+            };
+            count += usize::from(counts);
+        }
+        #[cfg(debug_assertions)]
+        {
+            let fresh = ids
+                .iter()
+                .filter(|id| self.counts_unread(&reader, sub, id, registry).0)
+                .count();
+            assert_eq!(count, fresh, "a kept unread count went stale");
+        }
+        count
+    }
+
+    /// Whether entry `id` counts as unread for `reader`, and whether that
+    /// lasts until a change forgets it: not for a card, which compares with
+    /// its author's other cards, nor for an agent reader where the hops of
+    /// the entry's reply chain decide it, nor for an entry the reader cannot
+    /// read now, which a later entry, a reply to a hidden message or a body
+    /// fetched again, can make readable. Checking such an entry decrypts
+    /// nothing.
+    fn counts_unread(
+        &mut self,
+        reader: &Reader<'_>,
+        sub: Option<&MsgId>,
+        id: &MsgId,
+        registry: &Registry,
+    ) -> (bool, bool) {
+        if self
+            .entries
+            .get(id)
+            .is_none_or(|entry| entry.envelope.author == *reader.identity)
+        {
+            return (false, true);
+        }
+        // A body of these kinds never counts, whatever changes later.
+        let raw = self.raw_body(reader.identity, id, registry);
+        if raw.as_ref().is_some_and(|body| {
+            matches!(
+                body,
+                Body::Reaction { .. } | Body::Status(_) | Body::Edit { .. } | Body::Retract { .. }
+            )
+        }) {
+            return (false, true);
+        }
+        // A sub-channel entry's visibility depends on other entries.
+        let linked = raw
+            .as_ref()
+            .is_some_and(|body| matches!(body, Body::Subchannel(_) | Body::SubMention { .. }));
+        match self.readable(reader, sub, id, registry, false) {
+            None => (false, false),
+            // A card that keeps its author's name is not counted.
+            Some((Body::Card(card), ..)) => {
+                let envelope = &self.entries[id].envelope;
+                let (author, seq) = (envelope.author.clone(), envelope.seq);
+                let changed = self.card_change(*reader, &author, seq, &card, registry)
+                    != super::CardChange::Unchanged;
+                (changed, false)
+            }
+            Some((body, _, _, principal)) => {
+                let kind = principal.and_then(|(_, kind)| kind);
+                (
+                    true,
+                    claimed_hops(&body, kind) || (!reader.agent && !linked),
+                )
+            }
+        }
     }
 }

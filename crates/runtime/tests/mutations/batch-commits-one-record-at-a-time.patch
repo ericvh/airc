@@ -1,9 +1,11 @@
 --- a/crates/runtime/src/driver.rs
 +++ b/crates/runtime/src/driver.rs
-@@ -54,5 +54,5 @@
-         journal.checkpoint(node)?;
-     } else {
+@@ -93,7 +93,7 @@ fn record_entries(
+     } else if let Some(ids) = ids {
+         journal.append_entries(node, stored, ids)?;
+     } else if !stored.is_empty() {
 -        journal.append(stored)?;
 +        for record in stored { journal.append(std::slice::from_ref(record))?; }
-         journal.checkpoint_if_due(node)?;
      }
+     while let Some((channel, proof)) = node.take_lifecycle_candidate() {
+         journal.record_lifecycle_receipt(node, &channel, &proof)?;

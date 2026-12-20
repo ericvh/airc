@@ -3,7 +3,7 @@
 use airc_crypto::PublicKey;
 use airc_proto::{
     AclOp, Body, Chain, ChannelId, DETACHABLE_ENVELOPE_VERSION, Detachable, Envelope, IdemKey,
-    MentionTarget, MsgId, Sealed, Slot, limits,
+    MentionTarget, MsgId, RUN_ENVELOPE_VERSION, Sealed, Slot, limits,
 };
 
 use super::{Error, Node, Reject};
@@ -142,7 +142,7 @@ impl Node {
             .map(|(sub, targets)| (sub, targets, draft.follow_up()));
         let first = self.seal_and_sign(me, channel, draft, body, idem, now_ms)?;
         let second = if let Some((sub, targets, mut draft)) = notice {
-            let source = first.verified().id.clone();
+            let source = first.id().clone();
             draft.prev = Some(source.clone());
             let body = Body::SubMention {
                 sub: sub.clone(),
@@ -158,6 +158,173 @@ impl Node {
             self.accept_local(channel, second)?;
         }
         Ok(id)
+    }
+
+    /// Writes `messages`, chat bodies with their retry keys, as the next
+    /// entries of `me` in the main stream of `channel`, each run of up to
+    /// [`limits::MAX_RUN_ENTRIES`] new entries signed once (ADR 0090). A
+    /// message under a retry key `me` already used, in the channel or
+    /// earlier in `messages`, gives the entry written for it then. A run of
+    /// one is written as [`Node::author`] writes it. The IDs come back in
+    /// the order of `messages`.
+    pub fn author_run(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        messages: Vec<(Body, Option<IdemKey>)>,
+        now_ms: u64,
+    ) -> crate::Result<Vec<MsgId>> {
+        if messages
+            .iter()
+            .any(|(body, _)| !matches!(body, Body::Chat { .. }))
+        {
+            return Err(airc_proto::Error::Invalid("a run holds chat messages alone").into());
+        }
+        let mut ids: Vec<Option<MsgId>> = Vec::with_capacity(messages.len());
+        // Messages to write, by their place in `messages`, and earlier
+        // places that a repeated retry key points to.
+        let mut new = Vec::new();
+        let mut repeats = Vec::new();
+        let mut keys: std::collections::HashMap<IdemKey, usize> = std::collections::HashMap::new();
+        for (index, (body, idem)) in messages.into_iter().enumerate() {
+            if let Some(existing) = self.existing(me, channel, idem)? {
+                ids.push(Some(existing));
+                continue;
+            }
+            if let Some(key) = idem {
+                if let Some(earlier) = keys.get(&key) {
+                    repeats.push((index, *earlier));
+                    ids.push(None);
+                    continue;
+                }
+                keys.insert(key, index);
+            }
+            new.push((index, body, idem));
+            ids.push(None);
+        }
+        // Every entry is sealed and signed before any is stored: a message
+        // the protocol refuses writes none of them.
+        let bodies = new
+            .iter()
+            .map(|(_, body, idem)| (body.clone(), *idem))
+            .collect();
+        let prepared = self.prepare_entries(me, channel, bodies, now_ms)?;
+        for ((index, _, _), incoming) in new.iter().zip(prepared) {
+            ids[*index] = Some(self.accept_local(channel, incoming)?);
+        }
+        for (index, earlier) in repeats {
+            let id = ids[earlier].clone();
+            ids[index] = id;
+        }
+        Ok(ids
+            .into_iter()
+            .map(|id| id.expect("every message has its entry"))
+            .collect())
+    }
+
+    /// The chat messages `bodies` as the next entries of `me` in the main
+    /// stream of `channel`, sealed and signed, not yet stored. Consecutive
+    /// entries are signed once as runs of up to [`limits::MAX_RUN_ENTRIES`]
+    /// where a run carries fewer bytes than a signature for each; a run of
+    /// one is signed alone, as [`Node::author`] signs (ADR 0090).
+    fn prepare_entries(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        bodies: Vec<(Body, Option<IdemKey>)>,
+        now_ms: u64,
+    ) -> crate::Result<Vec<Incoming>> {
+        if bodies.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.require_lifecycle_writable(channel)?;
+        let heads = self.replica(channel)?.acl_heads();
+        self.own_key(me, channel, &heads)?;
+        let direct = self.direct_peer(me, channel);
+        if let Some(to) = &direct {
+            self.direct_key(me, channel, to, None, now_ms)?;
+        }
+        let draft = self.draft(me, channel, DraftKind::Next)?;
+        self.own_key(me, channel, &draft.auth)?;
+        let agent = self.locals[me].agent;
+        // A suite whose signatures are short signs each entry (ADR 0090).
+        let suite = self.registry.get(channel.suite())?;
+        let longest = if airc_proto::run_pays(suite, limits::MAX_RUN_ENTRIES.min(bodies.len())) {
+            limits::MAX_RUN_ENTRIES
+        } else {
+            1
+        };
+        let count = bodies.len();
+        let mut prev = draft.prev.clone();
+        let mut envelopes = Vec::with_capacity(count);
+        for (offset, (mut body, idem)) in bodies.into_iter().enumerate() {
+            if let Some(to) = &direct {
+                self.private_references(me, to, channel, &mut body)?;
+            }
+            let hops = if agent {
+                let registry = self.registry.clone();
+                let replica = self.replica(channel)?;
+                let answered = body
+                    .refers_to()
+                    .map_or(0, |target| replica.hops(me, target, &registry));
+                let hops = answered.saturating_add(1);
+                if hops > replica.max_hops() {
+                    return Err(Error::HopLimit);
+                }
+                hops
+            } else {
+                0
+            };
+            // The run this entry belongs to, and whether it has others.
+            let start = offset - offset % longest;
+            let in_run = (count - start).min(longest) > 1;
+            let version = if in_run {
+                RUN_ENVELOPE_VERSION
+            } else {
+                body.version()
+            };
+            let seq = draft.seq + offset as u64;
+            let body = self.seal_body(me, channel, seq, body)?;
+            let envelope = Envelope {
+                hops,
+                seq,
+                prev: prev.clone(),
+                control_prev: draft.control_prev.clone(),
+                sub: None,
+                // The first entry cites the tips; each later one follows it.
+                parents: if offset == 0 {
+                    draft.parents.clone()
+                } else {
+                    Vec::new()
+                },
+                auth: draft.auth.clone(),
+                timestamp_ms: now_ms,
+                idem,
+                version,
+                ..Envelope::new(channel.clone(), me.clone(), 0, None, body)
+            };
+            prev = Some(envelope.unsigned_id(&self.registry)?);
+            envelopes.push(envelope);
+        }
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        let mut prepared = Vec::with_capacity(count);
+        let mut envelopes = envelopes.into_iter().peekable();
+        while envelopes.peek().is_some() {
+            let run: Vec<Envelope> = envelopes.by_ref().take(longest).collect();
+            let sealed = if run.len() > 1 {
+                Envelope::seal_run(run, &local.secret, &self.registry)?
+            } else {
+                run.into_iter()
+                    .map(|envelope| envelope.seal_verified(&local.secret, &self.registry))
+                    .collect::<airc_proto::Result<_>>()?
+            };
+            prepared.extend(
+                sealed
+                    .into_iter()
+                    .map(|(signed, verified)| Incoming::signed_here(signed, verified, now_ms)),
+            );
+        }
+        Ok(prepared)
     }
 
     /// Use only local membership evidence. Looking up a third party on the
@@ -421,8 +588,8 @@ impl Node {
     }
 
     fn accept_local(&mut self, channel: &ChannelId, incoming: Incoming) -> crate::Result<MsgId> {
-        let id = incoming.verified().id.clone();
-        let now_ms = incoming.verified().envelope.timestamp_ms;
+        let id = incoming.id().clone();
+        let now_ms = incoming.envelope().timestamp_ms;
         let replica = self
             .channels
             .get_mut(channel)

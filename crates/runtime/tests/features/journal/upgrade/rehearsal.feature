@@ -17,6 +17,8 @@ Feature: Rehearse a journal upgrade
         | version 18 | version 18          | journal.db.v18 |
         | version 34 | version 34          | journal.db.v34 |
         | version 35 | version 35          | journal.db.v35 |
+        | version 36 | version 36          | journal.db.v36 |
+        | version 37 | version 37          | journal.db.v37 |
 
     Scenario: Opening after rehearsal creates the predicted backup
       Given the journal is version 18

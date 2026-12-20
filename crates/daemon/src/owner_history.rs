@@ -42,7 +42,7 @@ fn active_path(
             .cloned()
             .ok_or_else(|| {
                 api::Error::new(
-                    "not_found",
+                    api::code::NOT_FOUND,
                     "this state directory pins no owner whose active key is this identity; \
                      name the owner with --owner",
                 )
@@ -50,7 +50,7 @@ fn active_path(
     };
     let OwnerResolution::Active(history) = node.owner_contact(&owner) else {
         return Err(api::Error::new(
-            "not_found",
+            api::code::NOT_FOUND,
             "this state directory pins no active history of the owner",
         ));
     };

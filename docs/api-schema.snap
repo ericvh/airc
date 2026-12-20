@@ -2,7 +2,7 @@
 source: crates/cli/tests/cli/output.rs
 ---
 {
-  "api_version": 1,
+  "api_version": 2,
   "as": "Optional field of a trusted request line, beside op: the identity token of the daemon's own identity or of a sub-identity it holds. Connections bound with sub_bind reject identity overrides.",
   "operations": {
     "activity_list": "ActivityPage",
@@ -105,6 +105,7 @@ source: crates/cli/tests/cli/output.rs
     "message_save": "LaterState",
     "message_search": "SearchResults",
     "message_send": "Written",
+    "message_send_batch": "{written: [Written]}",
     "message_thread": "ThreadPage",
     "message_timeline": "TimelinePage",
     "message_unread": "{cursor: integer, sub?: string}",
@@ -3049,6 +3050,67 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Posts messages in order in one request, each run of them signed\nonce (ADR 0090). Result: `{\"written\":[Written]}`, in the order of\nthe messages.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "messages": {
+            "description": "The messages, in the order they are written: at most\n[`MAX_BATCH_MESSAGES`].",
+            "items": {
+              "additionalProperties": false,
+              "description": "One message of a [`MessageSendBatch`], written in the main channel. A\nfield it does not name, as `sub`, is refused rather than ignored.",
+              "properties": {
+                "idem": {
+                  "default": null,
+                  "description": "Retry key.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "mentions": {
+                  "default": [],
+                  "description": "Identities to address.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "reply_to": {
+                  "default": null,
+                  "description": "Message this one replies to.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "description": "Message text.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "message_send_batch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "messages"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Lists this identity's chat entries that a closed channel holds\noutside its cutover's boundary: written before the writer learned\nthe cutover, stored, and not valid. Their position is 0. Result:\n`{\"items\":[Message]}`.",
         "properties": {
           "channel": {
@@ -5689,6 +5751,16 @@ source: crates/cli/tests/cli/output.rs
         ],
         "description": "The failure, when not `ok`."
       },
+      "identities": {
+        "description": "Long identities that `result` names once each (ADR 0089). When\npresent, a string of the result that is `~` and a number is the\nidentity at that index, and a string that starts with `~~` stands\nfor the same string with one `~` less. The client restores both\nbefore it reads the result.",
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
       "ok": {
         "description": "Whether the request succeeded.",
         "type": "boolean"
@@ -5772,11 +5844,15 @@ source: crates/cli/tests/cli/output.rs
               ]
             },
             "participant_kind": {
-              "description": "Kind of participant asserted by the owner.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Kind of participant asserted by the owner."
             },
             "reaction": {
               "anyOf": [
@@ -5874,6 +5950,21 @@ source: crates/cli/tests/cli/output.rs
             "count"
           ],
           "type": "object"
+        },
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
         },
         "AvatarFormat": {
           "description": "Encoding of an avatar.",
@@ -6076,6 +6167,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "Addressed": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -6119,6 +6225,61 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "direct",
               "description": "A direct channel of two identities.",
+              "type": "string"
+            }
+          ]
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
               "type": "string"
             }
           ]
@@ -6172,8 +6333,17 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -6187,11 +6357,26 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "author_kind": {
-              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+            },
+            "contract": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContractAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
             },
             "edited": {
               "anyOf": [
@@ -6220,7 +6405,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -6236,10 +6421,10 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -6257,7 +6442,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -6313,13 +6498,8 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -6328,7 +6508,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -7590,6 +7770,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "Contract": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "Lease": {
           "description": "A grant still active in the arbiter's log.",
           "properties": {
@@ -7737,11 +7932,15 @@ source: crates/cli/tests/cli/output.rs
           "type": "string"
         },
         "declared_kind": {
-          "description": "Kind asserted by the declarer's owner, if recorded.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssertedKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Kind asserted by the declarer's owner, if recorded."
         },
         "declared_owner": {
           "description": "Owner accountable for the declarer.",
@@ -7942,7 +8141,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -8265,6 +8464,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "HistoryPage": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -8296,6 +8510,61 @@ source: crates/cli/tests/cli/output.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
+              "type": "string"
+            }
+          ]
         },
         "Edited": {
           "description": "The effective revision of an edited message.",
@@ -8346,8 +8615,17 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -8361,11 +8639,26 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "author_kind": {
-              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+            },
+            "contract": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContractAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
             },
             "edited": {
               "anyOf": [
@@ -8394,7 +8687,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -8410,10 +8703,10 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -8431,7 +8724,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -8487,13 +8780,8 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -8502,7 +8790,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -9122,6 +9410,51 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "IntroductionStatus": {
+          "description": "The phase of an introduction exchange, or why it ended. A client reads a\nstatus a newer daemon adds as [`IntroductionStatus::Unknown`].",
+          "oneOf": [
+            {
+              "const": "Waiting for first participant",
+              "description": "Neither participant has answered.",
+              "type": "string"
+            },
+            {
+              "const": "Waiting for second participant",
+              "description": "One participant has accepted.",
+              "type": "string"
+            },
+            {
+              "const": "Exchanging",
+              "description": "Both accepted; the contacts are being exchanged.",
+              "type": "string"
+            },
+            {
+              "const": "Delivered",
+              "description": "Both participants received the other's contact.",
+              "type": "string"
+            },
+            {
+              "const": "Declined",
+              "description": "A participant declined before accepting.",
+              "type": "string"
+            },
+            {
+              "const": "Withdrawn",
+              "description": "A participant withdrew consent before the second approval committed.",
+              "type": "string"
+            },
+            {
+              "const": "Expired",
+              "description": "The delivery deadline passed before both participants agreed.",
+              "type": "string"
+            },
+            {
+              "const": "DeliveryExpired",
+              "description": "Both approvals committed; a deadline or signed withdrawal ended\ndelivery.",
+              "type": "string"
+            }
+          ]
+        },
         "OutgoingIntroduction": {
           "description": "One exchange visible to the local introducer.",
           "properties": {
@@ -9141,8 +9474,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "array"
             },
             "status": {
-              "description": "Current phase or terminal reason.",
-              "type": "string"
+              "$ref": "#/$defs/IntroductionStatus",
+              "description": "Current phase or terminal reason."
             }
           },
           "required": [
@@ -9361,6 +9694,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "LaterItem": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -9392,6 +9740,61 @@ source: crates/cli/tests/cli/output.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
+              "type": "string"
+            }
+          ]
         },
         "Edited": {
           "description": "The effective revision of an edited message.",
@@ -9442,8 +9845,17 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -9457,11 +9869,26 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "author_kind": {
-              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+            },
+            "contract": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContractAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
             },
             "edited": {
               "anyOf": [
@@ -9490,7 +9917,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -9506,10 +9933,10 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -9527,7 +9954,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -9583,13 +10010,8 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -9598,7 +10020,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -9854,6 +10276,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "LaterList": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -9885,6 +10322,61 @@ source: crates/cli/tests/cli/output.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
+              "type": "string"
+            }
+          ]
         },
         "Edited": {
           "description": "The effective revision of an edited message.",
@@ -9985,8 +10477,17 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -10000,11 +10501,26 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "author_kind": {
-              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+            },
+            "contract": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContractAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
             },
             "edited": {
               "anyOf": [
@@ -10033,7 +10549,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -10049,10 +10565,10 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -10070,7 +10586,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -10126,13 +10642,8 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -10141,7 +10652,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -10757,6 +11268,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "Member": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "History": {
           "description": "What a new member can read of what was written before its grant.",
           "oneOf": [
@@ -10826,11 +11352,15 @@ source: crates/cli/tests/cli/output.rs
           ]
         },
         "kind": {
-          "description": "`human` or `agent` as asserted by the owner; absent for a member\nthat is its own owner.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssertedKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`human` or `agent` as asserted by the owner; absent for a member\nthat is its own owner."
         },
         "me": {
           "description": "Whether the member is this daemon's identity.",
@@ -11108,6 +11638,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "Message": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -11139,6 +11684,61 @@ source: crates/cli/tests/cli/output.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
+              "type": "string"
+            }
+          ]
         },
         "Edited": {
           "description": "The effective revision of an edited message.",
@@ -11190,7 +11790,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -11397,8 +11997,17 @@ source: crates/cli/tests/cli/output.rs
       "description": "One entry. Text written by other parties is untrusted input.",
       "properties": {
         "addressed": {
-          "description": "Whether the entry addresses this identity.",
+          "description": "Whether the entry addresses this identity; absent when it does not.",
           "type": "boolean"
+        },
+        "arrived_ms": {
+          "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "attachments": {
           "description": "Verified metadata references signed in the entry.",
@@ -11412,11 +12021,26 @@ source: crates/cli/tests/cli/output.rs
           "type": "string"
         },
         "author_kind": {
-          "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssertedKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+        },
+        "contract": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContractAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
         },
         "edited": {
           "anyOf": [
@@ -11445,7 +12069,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "For a `forward`, the message it forwards, whose text is not copied."
         },
         "hops": {
-          "description": "Length of the chain of agent-authored replies ending at this entry.",
+          "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -11461,10 +12085,10 @@ source: crates/cli/tests/cli/output.rs
         },
         "kind": {
           "$ref": "#/$defs/MessageKind",
-          "description": "What the entry is."
+          "description": "What the entry is. Left out for a chat message."
         },
         "mentions": {
-          "description": "Identities the entry addresses by key.",
+          "description": "Identities the entry addresses by key; absent when there are none.",
           "items": {
             "type": "string"
           },
@@ -11482,7 +12106,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "What an entry of kind `moderation_notice` reports."
         },
         "owner": {
-          "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+          "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
           "type": "string"
         },
         "position": {
@@ -11538,13 +12162,8 @@ source: crates/cli/tests/cli/output.rs
         "position",
         "id",
         "author",
-        "owner",
         "timestamp_ms",
-        "kind",
-        "text",
-        "mentions",
-        "addressed",
-        "hops"
+        "text"
       ],
       "title": "Message",
       "type": "object"
@@ -11599,6 +12218,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "MessageContext": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -11630,6 +12264,61 @@ source: crates/cli/tests/cli/output.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
+              "type": "string"
+            }
+          ]
         },
         "Edited": {
           "description": "The effective revision of an edited message.",
@@ -11746,8 +12435,17 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -11761,11 +12459,26 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "author_kind": {
-              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+            },
+            "contract": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContractAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
             },
             "edited": {
               "anyOf": [
@@ -11794,7 +12507,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -11810,10 +12523,10 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -11831,7 +12544,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -11887,13 +12600,8 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -11961,7 +12669,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -12199,6 +12907,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "Messages": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -12230,6 +12953,61 @@ source: crates/cli/tests/cli/output.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
+              "type": "string"
+            }
+          ]
         },
         "Edited": {
           "description": "The effective revision of an edited message.",
@@ -12280,8 +13058,17 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -12295,11 +13082,26 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "author_kind": {
-              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+            },
+            "contract": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContractAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
             },
             "edited": {
               "anyOf": [
@@ -12328,7 +13130,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -12344,10 +13146,10 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -12365,7 +13167,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -12421,13 +13223,8 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -12471,7 +13268,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -13454,6 +14251,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "Participant": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AvatarFormat": {
           "description": "Encoding of an avatar.",
           "oneOf": [
@@ -13838,11 +14650,15 @@ source: crates/cli/tests/cli/output.rs
           "description": "For a sub-identity, the member that issued it."
         },
         "kind": {
-          "description": "`human` or `agent` as the owner's delegation states, from the first\nshared channel whose membership records one.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssertedKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`human` or `agent` as the owner's delegation states, from the first\nshared channel whose membership records one."
         },
         "me": {
           "description": "Whether this is the acting identity.",
@@ -14378,6 +15194,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "Quorum": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "QuorumCandidate": {
           "description": "A candidate or certified transition of a quorum contract.",
           "properties": {
@@ -14546,11 +15377,15 @@ source: crates/cli/tests/cli/output.rs
           "type": "string"
         },
         "author_kind": {
-          "description": "Kind asserted by the owner.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssertedKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Kind asserted by the owner."
         },
         "author_owner": {
           "description": "Accountable owner.",
@@ -15004,6 +15839,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "Status": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "HeldStream": {
           "description": "An identity and a channel a signing hold covers.",
           "properties": {
@@ -15311,11 +16161,15 @@ source: crates/cli/tests/cli/output.rs
           "type": "string"
         },
         "kind": {
-          "description": "`human` or `agent` as asserted by the owner; absent without a\ndelegation.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssertedKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`human` or `agent` as asserted by the owner; absent without a\ndelegation."
         },
         "local_connections": {
           "anyOf": [
@@ -15610,6 +16464,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "Task": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -15641,6 +16510,61 @@ source: crates/cli/tests/cli/output.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
+              "type": "string"
+            }
+          ]
         },
         "Edited": {
           "description": "The effective revision of an edited message.",
@@ -15691,8 +16615,17 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -15706,11 +16639,26 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "author_kind": {
-              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+            },
+            "contract": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContractAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
             },
             "edited": {
               "anyOf": [
@@ -15739,7 +16687,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -15755,10 +16703,10 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -15776,7 +16724,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -15832,13 +16780,8 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -15847,7 +16790,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -16144,6 +17087,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "ThreadPage": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -16175,6 +17133,61 @@ source: crates/cli/tests/cli/output.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
+              "type": "string"
+            }
+          ]
         },
         "Edited": {
           "description": "The effective revision of an edited message.",
@@ -16257,8 +17270,17 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -16272,11 +17294,26 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "author_kind": {
-              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+            },
+            "contract": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContractAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
             },
             "edited": {
               "anyOf": [
@@ -16305,7 +17342,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -16321,10 +17358,10 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -16342,7 +17379,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -16398,13 +17435,8 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -16472,7 +17504,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -16762,6 +17794,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "TimelinePage": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "AttachmentRef": {
           "description": "A content-addressed attachment reference included in a message.",
           "properties": {
@@ -16793,6 +17840,61 @@ source: crates/cli/tests/cli/output.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "ContractAction": {
+          "description": "What a contract entry does: the operation its `text` summarizes. A\nclient reads an action a newer daemon adds as\n[`ContractAction::Unknown`].",
+          "oneOf": [
+            {
+              "const": "declare",
+              "description": "Declares a contract.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "Asks for a lease on a token.",
+              "type": "string"
+            },
+            {
+              "const": "renew",
+              "description": "Asks to renew a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Asks to release a requested or granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "grant",
+              "description": "Grants a requested lease.",
+              "type": "string"
+            },
+            {
+              "const": "extend",
+              "description": "Extends a granted lease.",
+              "type": "string"
+            },
+            {
+              "const": "end_released",
+              "description": "Ends a lease its holder released.",
+              "type": "string"
+            },
+            {
+              "const": "end_expired",
+              "description": "Ends a lease that expired.",
+              "type": "string"
+            },
+            {
+              "const": "end_removed",
+              "description": "Ends a lease whose holder was removed from the channel.",
+              "type": "string"
+            },
+            {
+              "const": "end_forced",
+              "description": "Ends a lease an admin released.",
+              "type": "string"
+            }
+          ]
         },
         "Edited": {
           "description": "The effective revision of an edited message.",
@@ -16909,8 +18011,17 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -16924,11 +18035,26 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "author_kind": {
-              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded."
+            },
+            "contract": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContractAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a `contract` entry does. Absent for other kinds and from daemons\nthat predate it."
             },
             "edited": {
               "anyOf": [
@@ -16957,7 +18083,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -16973,10 +18099,10 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -16994,7 +18120,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -17050,13 +18176,8 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -17124,7 +18245,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {

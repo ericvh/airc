@@ -86,13 +86,17 @@ impl Disk {
     fn restored(&self, seed: &[u8]) -> Node {
         let held = self.contents.as_ref().unwrap();
         let (mut node, _) = seeded_node(seed);
+        // As JournalContents::restore: tail records may name rows.
+        if let Some(rows) = &held.rows {
+            node.read_saved_rows(std::sync::Arc::clone(rows));
+        }
         node.restore_journal(held.checkpoint.as_ref(), held.records.clone())
             .unwrap();
         node
     }
 }
 
-#[given(regex = r"^the journal is (missing|current|version (?:18|34|35))$")]
+#[given(regex = r"^the journal is (missing|current|version \d+)$")]
 fn existing(w: &mut Disk, kind: String) {
     if kind == "missing" {
         return;
@@ -109,20 +113,17 @@ fn rehearse(w: &mut Disk) {
     w.report = Some(Journal::rehearse(&w.paths).unwrap());
 }
 
-#[then(regex = r"^rehearsal finds (no journal|the current version|version (?:18|34|35))$")]
+#[then(regex = r"^rehearsal finds (no journal|the current version|version \d+)$")]
 fn found(w: &mut Disk, what: String) {
     let found = match what.as_str() {
         "no journal" => None,
         "the current version" => Some(airc_store::VERSION),
-        "version 18" => Some(18),
-        "version 34" => Some(34),
-        "version 35" => Some(35),
-        _ => unreachable!(),
+        version => Some(version.strip_prefix("version ").unwrap().parse().unwrap()),
     };
     assert_eq!(w.report.as_ref().unwrap().found, found);
     assert_eq!(w.report.as_ref().unwrap().reads, airc_store::VERSION);
 }
-#[then(regex = r"^rehearsal predicts (no backup|journal.db.v(?:18|34|35))$")]
+#[then(regex = r"^rehearsal predicts (no backup|journal\.db\.v\d+)$")]
 fn predicted(w: &mut Disk, name: String) {
     let backup = (name != "no backup").then_some(name);
     assert_eq!(w.report.as_ref().unwrap().backup, backup);

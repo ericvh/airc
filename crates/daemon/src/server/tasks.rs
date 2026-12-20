@@ -5,96 +5,110 @@ use airc_proto::{Body, ChannelId, MsgId};
 
 use serde_json::{Value, json};
 
-use super::{Core, Request, Shared, api, channel, content, idem, message, now, text};
+use super::{Core, Shared, api, channel, content, idem, message, now, text};
 
 impl Shared {
-    pub(super) fn handle_task(&self, request: Request) -> Result<Value, api::Error> {
+    pub(super) fn handle_task_request(
+        &self,
+        api::op::TaskRequest {
+            channel: token,
+            text: body,
+            mentions,
+            deadline_ms,
+            idem: key,
+        }: api::op::TaskRequest,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        let body = Body::Request {
+            content: content(body, &mentions)?,
+            deadline_ms,
+        };
+        self.author(&id, body, key.as_deref())
+    }
+
+    pub(super) fn handle_task_progress(
+        &self,
+        api::op::TaskProgress {
+            channel: token,
+            task,
+            text: body,
+            mentions,
+            idem: key,
+        }: api::op::TaskProgress,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        let body = Body::Progress {
+            task: message(&task)?,
+            content: content(body, &mentions)?,
+        };
+        self.author(&id, body, key.as_deref())
+    }
+
+    pub(super) fn handle_task_result(
+        &self,
+        api::op::TaskResult {
+            channel: token,
+            task,
+            success,
+            text: body,
+            mentions,
+            idem: key,
+        }: api::op::TaskResult,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        let body = Body::Result {
+            task: message(&task)?,
+            outcome: if success {
+                airc_proto::Outcome::Success
+            } else {
+                airc_proto::Outcome::Failure
+            },
+            content: content(body, &mentions)?,
+        };
+        self.author(&id, body, key.as_deref())
+    }
+
+    pub(super) fn handle_task_cancel(
+        &self,
+        api::op::TaskCancel {
+            channel: token,
+            task,
+            idem: key,
+        }: api::op::TaskCancel,
+    ) -> Result<Value, api::Error> {
         let me = &self.me;
-        match request {
-            Request::TaskRequest {
-                channel: token,
-                text: body,
-                mentions,
-                deadline_ms,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let body = Body::Request {
-                    content: content(body, &mentions)?,
-                    deadline_ms,
-                };
-                self.author(&id, body, key.as_deref())
-            }
-            Request::TaskProgress {
-                channel: token,
-                task,
-                text: body,
-                mentions,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let body = Body::Progress {
-                    task: message(&task)?,
-                    content: content(body, &mentions)?,
-                };
-                self.author(&id, body, key.as_deref())
-            }
-            Request::TaskResult {
-                channel: token,
-                task,
-                success,
-                text: body,
-                mentions,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let body = Body::Result {
-                    task: message(&task)?,
-                    outcome: if success {
-                        airc_proto::Outcome::Success
-                    } else {
-                        airc_proto::Outcome::Failure
-                    },
-                    content: content(body, &mentions)?,
-                };
-                self.author(&id, body, key.as_deref())
-            }
-            Request::TaskCancel {
-                channel: token,
-                task,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let task = message(&task)?;
-                let mut core = self.core();
-                let mine = self
-                    .find_task(&mut core, &id, &task)?
-                    .is_some_and(|held| held.request.author == text::identity(me));
-                if !mine {
-                    return Err(api::Error::new(
-                        "not_found",
-                        "no task of this identity with that token in the channel",
-                    ));
-                }
-                let key = idem(key.as_deref())?;
-                let written = core
-                    .node
-                    .author(me, &id, Body::Cancel { task }, Some(key), now())
-                    .map_err(super::node_error)?;
-                Self::written(&written, &id)
-            }
-            Request::TaskList {
-                channel: token,
-                state,
-            } => {
-                let id = channel(&token)?;
-                let mut core = self.core();
-                let mut tasks = self.tasks(&mut core, &id)?;
-                tasks.retain(|task| state.is_none_or(|wanted| task.state == wanted));
-                Ok(json!({ "tasks": tasks }))
-            }
-            _ => unreachable!("request belongs to the task dispatcher"),
+        let id = channel(&token)?;
+        let task = message(&task)?;
+        let mut core = self.core();
+        let mine = self
+            .find_task(&mut core, &id, &task)?
+            .is_some_and(|held| held.request.author == text::identity(me));
+        if !mine {
+            return Err(api::Error::new(
+                api::code::NOT_FOUND,
+                "no task of this identity with that token in the channel",
+            ));
         }
+        let key = idem(key.as_deref())?;
+        let written = core
+            .node
+            .author(me, &id, Body::Cancel { task }, Some(key), now())
+            .map_err(super::node_error)?;
+        Self::written(&written, &id)
+    }
+
+    pub(super) fn handle_task_list(
+        &self,
+        api::op::TaskList {
+            channel: token,
+            state,
+        }: api::op::TaskList,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        let mut core = self.core();
+        let mut tasks = self.tasks(&mut core, &id)?;
+        tasks.retain(|task| state.is_none_or(|wanted| task.state == wanted));
+        Ok(json!({ "tasks": tasks }))
     }
 
     /// The task of the channel whose request is `task`, if this identity

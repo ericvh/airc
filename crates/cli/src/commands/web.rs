@@ -1,5 +1,8 @@
 //! Browser administration over the trusted local connection.
-use airc_api::{api::Request, text};
+use airc_api::{
+    api::{Request, op},
+    text,
+};
 use airc_web::Token;
 use serde_json::Value;
 
@@ -37,13 +40,13 @@ pub(super) fn execute(
             let public_key = token
                 .public()
                 .map_err(|_| failure("internal", "login verification key unavailable"))?;
-            let mut value = session.call(Request::WebIssue {
+            let mut value = session.call(Request::WebIssue(op::WebIssue {
                 identity,
                 origin: origin.clone(),
                 public_key,
                 ttl_ms: ttl.map(|s| s.saturating_mul(1000)),
                 replace,
-            })?;
+            }))?;
             let id = value["id"].as_str().ok_or_else(invalid)?.to_owned();
             token.id = text::parse_idem(&id).ok_or_else(invalid)?.0;
             let expiry = utc(value["expires_ms"].as_u64().ok_or_else(invalid)?);
@@ -59,12 +62,12 @@ pub(super) fn execute(
             ))
         }
         WebCommand::Revoke { id } => Ok(Output::single(
-            session.call(Request::WebRevoke { id })?,
+            session.call(Request::WebRevoke(op::WebRevoke { id }))?,
             "ok".into(),
             "Login revoked".into(),
         )),
         WebCommand::Withdraw { channel } => Ok(Output::single(
-            session.call(Request::WebWithdraw { channel })?,
+            session.call(Request::WebWithdraw(op::WebWithdraw { channel }))?,
             "ok".into(),
             "Guest offer withdrawn".into(),
         )),
@@ -79,11 +82,11 @@ pub(super) fn execute(
                     "Anyone who reaches this offer can read new group chat. Keep offers disabled on groups used for reviewed public sessions."
                 );
             }
-            let value = session.call(Request::WebOffer {
+            let value = session.call(Request::WebOffer(op::WebOffer {
                 channel,
                 origin,
                 ttl_ms: ttl.saturating_mul(1000),
-            })?;
+            }))?;
             let id = value["id"].as_str().ok_or_else(invalid)?.to_owned();
             Ok(Output::single(
                 value,

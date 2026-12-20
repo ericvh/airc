@@ -534,6 +534,42 @@ fn escape(text: &str, multiline: bool, tabs: bool) -> Cow<'_, str> {
 
 pub(crate) use airc_api::text::short;
 
+/// A key or token with its middle left out, for a pane wide enough for more
+/// than [`short`]: its first 16 and last 8 bytes.
+pub(crate) fn abbreviate(value: &str) -> String {
+    if value.len() > 26
+        && let (Some(start), Some(end)) = (value.get(..16), value.get(value.len() - 8..))
+    {
+        format!("{start}…{end}")
+    } else {
+        value.to_owned()
+    }
+}
+
+/// `show` of the first `chars` characters of `text`, with an ellipsis when
+/// that cuts `text`.
+pub(crate) fn cut_chars(text: &str, chars: usize, show: impl FnOnce(&str) -> String) -> String {
+    let end = text
+        .char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(at, _)| at);
+    ellipsis(text, end, show)
+}
+
+/// `show` of the longest prefix of `text` within `bytes` bytes, with an
+/// ellipsis when that cuts `text`.
+pub(crate) fn cut_bytes(text: &str, bytes: usize, show: impl FnOnce(&str) -> String) -> String {
+    ellipsis(text, text.floor_char_boundary(bytes.min(text.len())), show)
+}
+
+fn ellipsis(text: &str, end: usize, show: impl FnOnce(&str) -> String) -> String {
+    let mut shown = show(&text[..end]);
+    if end < text.len() {
+        shown.push('…');
+    }
+    shown
+}
+
 /// A participant's escaped name, else the short form of its key.
 pub(crate) fn display_name(name: Option<&str>, key: &str) -> String {
     name.map_or_else(|| short(key).to_owned(), |name| literal(name, false))
@@ -549,10 +585,6 @@ pub(crate) fn channel_label(name: Option<&str>, key: &str) -> String {
 
 pub(crate) fn timestamp(ms: u64) -> Option<jiff::Timestamp> {
     jiff::Timestamp::from_millisecond(i64::try_from(ms).ok()?).ok()
-}
-
-pub(crate) fn time(ms: u64, format: &str) -> String {
-    timestamp(ms).map_or_else(|| format!("{ms} ms"), |at| at.strftime(format).to_string())
 }
 
 /// `text` laid out on one line of at most `width` points, cut with an
@@ -596,7 +628,16 @@ pub(crate) fn pointer(ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cow, code_text, literal, literal_text, pointer};
+    use super::{Cow, abbreviate, code_text, literal, literal_text, pointer};
+
+    #[test]
+    fn an_abbreviation_keeps_the_prefix_and_suffix() {
+        assert_eq!(
+            abbreviate("0001:8df7bd84a30b767c724b786afc6cb807178cf4c3bce18729348dec563c53e9c4"),
+            "0001:8df7bd84a30…3c53e9c4"
+        );
+        assert_eq!(abbreviate("msg:1234"), "msg:1234");
+    }
 
     #[test]
     fn the_pointing_hand_shows_over_clickable_areas_without_a_cursor_of_their_own() {

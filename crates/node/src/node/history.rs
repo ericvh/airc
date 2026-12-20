@@ -4,6 +4,7 @@ use airc_crypto::PublicKey;
 use airc_net::PeerId;
 use airc_proto::{ChannelId, Envelope, MsgId, Signed, Verified, Wire};
 
+use super::bounded::make_room;
 use super::{Error, Node};
 
 const MAX_HISTORY_FETCHES: usize = 32;
@@ -31,18 +32,9 @@ impl Node {
         }
         self.history.retain(|_, fetch| fetch.until > now_ms);
         let key = (channel.clone(), message.clone());
-        if !self.history.contains_key(&key) && self.history.len() >= MAX_HISTORY_FETCHES {
-            let finished = self
-                .history
-                .iter()
-                .filter(|(_, fetch)| fetch.envelope.is_some())
-                .min_by_key(|(_, fetch)| fetch.until)
-                .map(|(key, _)| key.clone());
-            if let Some(finished) = finished {
-                self.history.remove(&finished);
-            } else {
-                return Err(airc_proto::Error::Invalid("too many pending history requests").into());
-            }
+        let finished = |fetch: &Fetch| fetch.envelope.is_some().then_some(fetch.until);
+        if !make_room(&mut self.history, &key, MAX_HISTORY_FETCHES, finished) {
+            return Err(airc_proto::Error::Invalid("too many pending history requests").into());
         }
         self.history.entry(key).or_insert(Fetch {
             until: now_ms.saturating_add(FETCH_LIFETIME_MS),
@@ -86,10 +78,11 @@ impl Node {
             .ok_or(Error::UnknownChannel)?;
         let fetched = replica
             .entry(message)
-            .filter(|entry| entry.signed.is_some())
-            .map(|entry| Verified {
+            .filter(|entry| entry.is_signed())
+            .and_then(|_| replica.full_envelope(message))
+            .map(|envelope| Verified {
                 id: message.clone(),
-                envelope: Envelope::clone(&entry.envelope),
+                envelope: envelope.into_owned(),
             })
             .or_else(|| {
                 let fetch = self.history.get(&(channel.clone(), message.clone()))?;
@@ -132,7 +125,7 @@ impl Node {
             .any(|reader| replica.sent_to(reader, message));
         if allowed
             && replica.is_valid(message)
-            && let Some(signed) = replica.entry(message).and_then(|e| e.signed.clone())
+            && let Some(signed) = replica.signed(message)
         {
             self.emit(from, &Wire::History(signed))?;
         }

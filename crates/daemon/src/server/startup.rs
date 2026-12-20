@@ -69,8 +69,7 @@ pub(super) fn prepare_core(
         }
     }
     saved.current().track_channels(&mut node);
-    node.restore_journal(contents.checkpoint.as_ref(), contents.records)?;
-    node.restored();
+    contents.restore(&mut node)?;
     crate::history_files::restore(paths, &mut node);
     held.retain(|identity, helper| {
         if let Some((generation, end)) = helper.effective_admission(&mut node, identity)

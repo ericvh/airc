@@ -287,19 +287,12 @@ impl Snapshot {
 }
 
 fn date(s: &str) -> String {
-    s.parse::<jiff::Timestamp>().map_or_else(
-        |_| plain(s),
-        |t| t.strftime("%-d %b %Y at %H:%M UTC").to_string(),
-    )
+    s.parse::<jiff::Timestamp>()
+        .map_or_else(|_| plain(s), crate::time::utc_long)
 }
 
 fn plain(s: &str) -> String {
-    let end = s.floor_char_boundary(s.len().min(768));
-    let mut text = literal(&s[..end], false);
-    if end < s.len() {
-        text.push('…');
-    }
-    text
+    crate::theme::cut_bytes(s, 768, |shown| literal(shown, false))
 }
 
 // One index at a time. A worker finishing after the reader switches

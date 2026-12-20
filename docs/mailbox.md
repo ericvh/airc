@@ -256,8 +256,11 @@ next sync exchange repairs it.
 
 ## Checkpoints
 
-A daemon and a mailbox write a SQLite checkpoint once the journal tail
-holds 256 records or one sixteenth of the entries held, whichever is more.
+A daemon and a mailbox write a SQLite checkpoint when the tail including
+the current event reaches 256 records or one sixteenth of the entries held,
+whichever is more. The driver commits the event directly in that checkpoint.
+If SQLite rolls back the transaction, the previous checkpoint and tail
+remain intact. The driver stops before sending.
 Both also checkpoint when a retention cutoff changes or the node asks for
 compaction, so that pruned entries leave the journal. One driver,
 `airc_runtime::driver`, records and sends for both.
@@ -265,8 +268,12 @@ compaction, so that pruned entries leave the journal. One driver,
 
 - A checkpoint holds the verified replica indexes, held signed envelopes,
   and local policies. The indexes and policies are one value, compressed
-  with zstd. Each envelope is a row keyed by its envelope ID, written when the
+  with zstd where that saves an eighth of it and stored as given otherwise.
+  Each envelope is a row keyed by its envelope ID, written when the
   entry is added and again when retention prunes it or it is fetched again.
+  Since checkpoint version 19 the row also holds the entry's index in its
+  replica's arrival order, and the value only each replica's number of
+  entries.
   The ancestry of ACL operations is not stored: restoring the checkpoint
   derives it from the operations.
 - SQLite replaces the value, writes the changed rows, and clears the

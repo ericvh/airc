@@ -618,9 +618,10 @@ fn recorded_definition(path: &Path) -> Option<(String, Option<DaemonRunArgs>)> {
             .ok()
             .map(|cli| cli.command)
         {
-            Some(crate::args::Command::Daemon(crate::args::DaemonCommand::Run(options))) => {
-                Some(options)
-            }
+            Some(crate::args::Command::Daemon(crate::args::DaemonCommand::Run {
+                options,
+                daemonize: false,
+            })) => Some(options),
             _ => None,
         };
     Some((program, options))

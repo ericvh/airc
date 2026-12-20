@@ -212,12 +212,13 @@ dependencies = [
 
 [[package]]
 name = "airc-api"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
  "airc-proto",
  "airc-state",
+ "airc-testing",
  "base64 0.22.1",
  "etcetera",
  "futures-core",
@@ -237,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "airc-browser"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-conversation",
  "airc-crypto",
@@ -251,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "airc-cli"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-api",
  "airc-crypto",
@@ -262,6 +263,7 @@ dependencies = [
  "airc-node",
  "airc-proto",
  "airc-state",
+ "airc-store",
  "airc-testing",
  "airc-web",
  "assert_cmd",
@@ -289,17 +291,18 @@ dependencies = [
 
 [[package]]
 name = "airc-conversation"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "airc-crypto"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-testing",
+ "aws-lc-rs",
  "blake3",
  "chacha20poly1305",
  "ed25519-dalek",
@@ -319,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "airc-daemon"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-api",
  "airc-crypto",
@@ -349,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "airc-gui"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-api",
  "airc-conversation",
@@ -396,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "airc-keys"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-state",
@@ -413,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "airc-mailbox"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -432,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "airc-mcp"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-api",
  "airc-state",
@@ -444,10 +447,12 @@ dependencies = [
 
 [[package]]
 name = "airc-net"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-proto",
+ "airc-testing",
+ "bytes",
  "iroh",
  "iroh-mdns-address-lookup",
  "n0-future",
@@ -460,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "airc-node"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -473,11 +478,13 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
 name = "airc-proto"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-testing",
@@ -490,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "airc-runtime"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -508,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "airc-state"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -525,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "airc-store"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-state",
  "airc-testing",
@@ -538,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "airc-testing"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "cucumber",
  "futures-lite",
@@ -547,7 +554,7 @@ dependencies = [
 
 [[package]]
 name = "airc-web"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "airc-crypto",
  "base64 0.22.1",
@@ -1819,6 +1826,7 @@ checksum = "c20ddcb723ddbfd26159cd407e040dcfd3b07b1021a0d9548a8a63d3bdd47ddd"
 dependencies = [
  "cpubits",
  "ctutils",
+ "getrandom 0.4.3",
  "hybrid-array",
  "num-traits",
  "rand_core",
@@ -2176,6 +2184,7 @@ dependencies = [
  "elliptic-curve",
  "rfc6979",
  "signature",
+ "spki",
  "zeroize",
 ]
 
@@ -2351,6 +2360,7 @@ dependencies = [
  "ff",
  "group",
  "hybrid-array",
+ "pkcs8",
  "rand_core",
  "sec1",
  "subtle",
@@ -5901,7 +5911,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
 dependencies = [
  "elliptic-curve",
+ "once_cell",
  "primefield",
+ "serdect",
  "wnaf",
 ]
 
@@ -9160,7 +9172,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.3.0"
+version = "0.5.0"
 
 [[package]]
 name = "yasna"

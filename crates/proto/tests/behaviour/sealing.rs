@@ -185,7 +185,15 @@ fn wrap(w: &mut Protocol) {
         author: &author,
         seq: 14,
     };
-    let wrap = Wrap::seal(slot, &recipient, &public, &bundle, &registry, &mut entropy).unwrap();
+    let wrap = Wrap::seal(
+        slot,
+        airc_proto::Recipient::Key(recipient),
+        &public,
+        &bundle,
+        &registry,
+        &mut entropy,
+    )
+    .unwrap();
 
     assert!(wrap.open(slot, &other_secret, &registry).is_err());
     let wrapped = Wrapped {
@@ -247,7 +255,7 @@ fn context(w: &mut Protocol) {
             ..slot
         },
         Slot {
-            author: &wrap.recipient,
+            author: wrap.recipient.key().unwrap(),
             ..slot
         },
         Slot { seq: 15, ..slot },
@@ -256,7 +264,7 @@ fn context(w: &mut Protocol) {
     }
 
     let mut misaddressed = wrap.clone();
-    misaddressed.recipient = wrapped.author.clone();
+    misaddressed.recipient = airc_proto::Recipient::Key(wrapped.author.clone());
     assert!(misaddressed.open(slot, &wrapped.secret, &registry).is_err());
 }
 
@@ -296,7 +304,15 @@ fn maximum(w: &mut Protocol) {
         .map(|_| {
             let (_, recipient) = suite.sig_keygen(&mut entropy).unwrap();
             let (_, kem) = suite.kem_keygen(&mut entropy).unwrap();
-            Wrap::seal(slot, &recipient, &kem, &bundle, &registry, &mut entropy).unwrap()
+            Wrap::seal(
+                slot,
+                airc_proto::Recipient::Key(recipient),
+                &kem,
+                &bundle,
+                &registry,
+                &mut entropy,
+            )
+            .unwrap()
         })
         .collect();
     wraps.sort_unstable_by(|a, b| a.recipient.cmp(&b.recipient));

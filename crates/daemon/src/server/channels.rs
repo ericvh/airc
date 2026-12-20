@@ -5,116 +5,197 @@ use airc_crypto::{Entropy, OsEntropy};
 use airc_proto::{AclOp, Body, ChannelId, Observer};
 use serde_json::{Value, json};
 
-use super::{
-    Core, Request, Shared, api, channel, contact, idem, identity_arg, kind_out, now, result, text,
-};
+use super::{Core, Shared, api, channel, contact, idem, identity_arg, kind_out, now, result, text};
 use crate::state::IssuedInvite;
 
 impl Shared {
-    pub(super) fn handle_channel(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::ChannelCreate {
-                name,
-                observers,
-                max_hops,
-                sub_ttl_ms,
-                max_subs,
-                idem,
-            } => {
-                let defaults = airc_node::ChannelTerms::default();
-                let terms = airc_node::ChannelTerms {
-                    max_hops: max_hops.unwrap_or(defaults.max_hops),
-                    sub_lifetime_ms: sub_ttl_ms.unwrap_or(defaults.sub_lifetime_ms),
-                    max_subs: max_subs.unwrap_or(defaults.max_subs),
-                };
-                self.channel_create(&name, &observers, terms, idem.as_deref())
-            }
-            Request::ChannelInvite {
-                channel,
-                role,
-                history,
-                ttl_ms,
-                uses,
-                name,
-            } => self.channel_invite(&channel, role, history, ttl_ms, uses, name),
-            Request::ChannelMigrate {
-                certificate,
-                history,
-                roster,
-                bootstrap,
-            } => result(self.migrate(&certificate, &history, &roster, bootstrap.as_deref())?),
-            Request::ChannelList => self.channel_list(),
-            Request::ChannelDirect { identity } => self.channel_direct(&identity),
-            Request::ChannelMembers { channel } => self.channel_members(&channel),
-            Request::ChannelGrant {
-                channel,
-                contact,
-                role,
-                history,
-                idem,
-            } => self.channel_grant(&channel, &contact, role, history, idem.as_deref()),
-            Request::ChannelChangeMemberRole {
-                channel,
-                identity,
-                role,
-                previous,
-                idem,
-            } => self.channel_change_member_role(
-                &channel,
-                &identity,
-                role,
-                previous,
-                idem.as_deref(),
-            ),
-            Request::ChannelRevoke {
-                channel,
-                identity,
-                idem,
-            } => self.channel_revoke(&channel, &identity, idem.as_deref()),
-            Request::ChannelRequestKeys { channel } => self.channel_request_keys(&channel),
-            Request::ChannelLeave { channel, idem } => {
-                self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                    node.leave(me, id, key, at).map_err(super::node_error)
-                })
-            }
-            Request::MailboxSet {
-                channel,
-                addr,
-                enabled,
-                idem,
-            } => self.mailbox_set(&channel, &addr, enabled, idem.as_deref()),
-            Request::ChannelRetention { channel: token } => {
-                let retention = self
-                    .core()
-                    .node
-                    .retention(&channel(&token)?)
-                    .map_err(super::node_error)?;
-                retention_out(retention)
-            }
-            Request::ChannelRetain {
-                channel: token,
-                since_ms,
-                idem: key,
-            } => {
-                let retention = self
-                    .core()
-                    .node
-                    .set_retention(&channel(&token)?, since_ms, idem(key.as_deref())?)
-                    .map_err(super::node_error)?;
-                retention_out(retention)
-            }
-            Request::HistoryExport {
-                channel,
-                recipient,
-                part_bytes,
-            } => result(self.history_export(&channel, recipient.as_deref(), part_bytes)?),
-            Request::HistoryExportPart { export, index } => {
-                result(self.history_export_part(&export, index)?)
-            }
-            Request::HistoryImport { archive } => result(self.history_import(&archive)?),
-            Request::HistoryImportPart { part } => result(self.history_import_part(&part)?),
-            _ => unreachable!("request belongs to the channel dispatcher"),
-        }
+    pub(super) fn handle_channel_create(
+        &self,
+        api::op::ChannelCreate {
+            name,
+            observers,
+            max_hops,
+            sub_ttl_ms,
+            max_subs,
+            idem,
+        }: api::op::ChannelCreate,
+    ) -> Result<Value, api::Error> {
+        let defaults = airc_node::ChannelTerms::default();
+        let terms = airc_node::ChannelTerms {
+            max_hops: max_hops.unwrap_or(defaults.max_hops),
+            sub_lifetime_ms: sub_ttl_ms.unwrap_or(defaults.sub_lifetime_ms),
+            max_subs: max_subs.unwrap_or(defaults.max_subs),
+        };
+        self.channel_create(&name, &observers, terms, idem.as_deref())
+    }
+
+    pub(super) fn handle_channel_invite(
+        &self,
+        api::op::ChannelInvite {
+            channel,
+            role,
+            history,
+            ttl_ms,
+            uses,
+            name,
+        }: api::op::ChannelInvite,
+    ) -> Result<Value, api::Error> {
+        self.channel_invite(&channel, role, history, ttl_ms, uses, name)
+    }
+
+    pub(super) fn handle_channel_migrate(
+        &self,
+        api::op::ChannelMigrate {
+            certificate,
+            history,
+            roster,
+            bootstrap,
+        }: api::op::ChannelMigrate,
+    ) -> Result<Value, api::Error> {
+        result(self.migrate(&certificate, &history, &roster, bootstrap.as_deref())?)
+    }
+
+    pub(super) fn handle_channel_list(&self) -> Result<Value, api::Error> {
+        self.channel_list()
+    }
+
+    pub(super) fn handle_channel_direct(
+        &self,
+        api::op::ChannelDirect { identity }: api::op::ChannelDirect,
+    ) -> Result<Value, api::Error> {
+        self.channel_direct(&identity)
+    }
+
+    pub(super) fn handle_channel_members(
+        &self,
+        api::op::ChannelMembers { channel }: api::op::ChannelMembers,
+    ) -> Result<Value, api::Error> {
+        self.channel_members(&channel)
+    }
+
+    pub(super) fn handle_channel_grant(
+        &self,
+        api::op::ChannelGrant {
+            channel,
+            contact,
+            role,
+            history,
+            idem,
+        }: api::op::ChannelGrant,
+    ) -> Result<Value, api::Error> {
+        self.channel_grant(&channel, &contact, role, history, idem.as_deref())
+    }
+
+    pub(super) fn handle_channel_change_member_role(
+        &self,
+        api::op::ChannelChangeMemberRole {
+            channel,
+            identity,
+            role,
+            previous,
+            idem,
+        }: api::op::ChannelChangeMemberRole,
+    ) -> Result<Value, api::Error> {
+        self.channel_change_member_role(&channel, &identity, role, previous, idem.as_deref())
+    }
+
+    pub(super) fn handle_channel_revoke(
+        &self,
+        api::op::ChannelRevoke {
+            channel,
+            identity,
+            idem,
+        }: api::op::ChannelRevoke,
+    ) -> Result<Value, api::Error> {
+        self.channel_revoke(&channel, &identity, idem.as_deref())
+    }
+
+    pub(super) fn handle_channel_request_keys(
+        &self,
+        api::op::ChannelRequestKeys { channel }: api::op::ChannelRequestKeys,
+    ) -> Result<Value, api::Error> {
+        self.channel_request_keys(&channel)
+    }
+
+    pub(super) fn handle_channel_leave(
+        &self,
+        api::op::ChannelLeave { channel, idem }: api::op::ChannelLeave,
+    ) -> Result<Value, api::Error> {
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            node.leave(me, id, key, at).map_err(super::node_error)
+        })
+    }
+
+    pub(super) fn handle_mailbox_set(
+        &self,
+        api::op::MailboxSet {
+            channel,
+            addr,
+            enabled,
+            idem,
+        }: api::op::MailboxSet,
+    ) -> Result<Value, api::Error> {
+        self.mailbox_set(&channel, &addr, enabled, idem.as_deref())
+    }
+
+    pub(super) fn handle_channel_retention(
+        &self,
+        api::op::ChannelRetention { channel: token }: api::op::ChannelRetention,
+    ) -> Result<Value, api::Error> {
+        let retention = self
+            .core()
+            .node
+            .retention(&channel(&token)?)
+            .map_err(super::node_error)?;
+        retention_out(retention)
+    }
+
+    pub(super) fn handle_channel_retain(
+        &self,
+        api::op::ChannelRetain {
+            channel: token,
+            since_ms,
+            idem: key,
+        }: api::op::ChannelRetain,
+    ) -> Result<Value, api::Error> {
+        let retention = self
+            .core()
+            .node
+            .set_retention(&channel(&token)?, since_ms, idem(key.as_deref())?)
+            .map_err(super::node_error)?;
+        retention_out(retention)
+    }
+
+    pub(super) fn handle_history_export(
+        &self,
+        api::op::HistoryExport {
+            channel,
+            recipient,
+            part_bytes,
+        }: api::op::HistoryExport,
+    ) -> Result<Value, api::Error> {
+        result(self.history_export(&channel, recipient.as_deref(), part_bytes)?)
+    }
+
+    pub(super) fn handle_history_export_part(
+        &self,
+        api::op::HistoryExportPart { export, index }: api::op::HistoryExportPart,
+    ) -> Result<Value, api::Error> {
+        result(self.history_export_part(&export, index)?)
+    }
+
+    pub(super) fn handle_history_import(
+        &self,
+        api::op::HistoryImport { archive }: api::op::HistoryImport,
+    ) -> Result<Value, api::Error> {
+        result(self.history_import(&archive)?)
+    }
+
+    pub(super) fn handle_history_import_part(
+        &self,
+        api::op::HistoryImportPart { part }: api::op::HistoryImportPart,
+    ) -> Result<Value, api::Error> {
+        result(self.history_import_part(&part)?)
     }
 
     fn channel_create(
@@ -226,10 +307,10 @@ impl Shared {
         Ok(())
     }
 
-    pub(super) async fn handle_join(&self, request: Request) -> Result<Value, api::Error> {
-        let Request::ChannelJoin { channel } = request else {
-            unreachable!()
-        };
+    pub(super) async fn handle_channel_join(
+        &self,
+        api::op::ChannelJoin { channel }: api::op::ChannelJoin,
+    ) -> Result<Value, api::Error> {
         if channel.starts_with("invite:v") {
             self.join_compact(&channel).await
         } else if text::is_invite(&channel) {
@@ -271,7 +352,7 @@ impl Shared {
     ) -> Result<(), api::Error> {
         if invite.expires_ms <= at {
             return Err(api::Error::new(
-                "invitation_expired",
+                api::code::INVITATION_EXPIRED,
                 "the invitation has expired",
             ));
         }

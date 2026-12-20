@@ -87,7 +87,7 @@ impl Channel {
         let mut previous = None;
         let mut complete = true;
         for (_, id) in self
-            .slots
+            .slots()
             .range((arbiter.clone(), 0)..=(arbiter.clone(), u64::MAX))
             .take_while(|((_, seq), _)| fork.is_none_or(|fork| *seq < fork))
         {

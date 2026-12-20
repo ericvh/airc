@@ -6,10 +6,9 @@ use airc_crypto::suites::Classic;
 use airc_crypto::suites::insecure::Insecure;
 use airc_crypto::{KemPublicKey, KemSecretKey, PublicKey, SeededEntropy};
 use airc_proto::{
-    AclOp, AuthorLog, BareLog, Body, Chain, ChannelId, Content, Envelope, EpochKeys, Error,
-    FORWARD_VERSION, Grant, HistoryAccess, KeyBundle, KeyUpdate, MAX_ENVELOPE_VERSION,
-    MIN_WIRE_VERSION, Mention, MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed,
-    Signed, Slot, Summary, WIRE_VERSION, Wire, Wrap, decode_strict, encode,
+    AclOp, Body, Chain, ChannelId, Content, Envelope, EpochKeys, Error, FORWARD_VERSION, Grant,
+    HistoryAccess, KeyBundle, KeyUpdate, MAX_ENVELOPE_VERSION, Mention, MentionTarget, MsgId,
+    Observer, ParticipantKind, Role, Sealed, Signed, Slot, Wrap, decode_strict, encode,
 };
 
 use airc_proto::verify_chain;
@@ -30,6 +29,18 @@ fn update(
     fresh: bool,
     recipients: &[(&PublicKey, &KemPublicKey)],
 ) -> KeyUpdate {
+    update_as(channel, author, seq, fresh, recipients, false)
+}
+
+/// As [`update`], with the recipients named when `named`.
+fn update_as(
+    channel: &ChannelId,
+    author: &PublicKey,
+    seq: u64,
+    fresh: bool,
+    recipients: &[(&PublicKey, &KemPublicKey)],
+    named: bool,
+) -> KeyUpdate {
     let registry = registry();
     let mut entropy = SeededEntropy::new(b"keys");
     let bundle = KeyBundle {
@@ -45,7 +56,15 @@ fn update(
     let mut wraps: Vec<Wrap> = recipients
         .iter()
         .map(|(recipient, kem)| {
-            Wrap::seal(slot, recipient, kem, &bundle, &registry, &mut entropy).unwrap()
+            Wrap::seal(
+                slot,
+                airc_proto::Recipient::of(recipient, named),
+                kem,
+                &bundle,
+                &registry,
+                &mut entropy,
+            )
+            .unwrap()
         })
         .collect();
     wraps.sort_by(|a, b| a.recipient.cmp(&b.recipient));
@@ -81,7 +100,7 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
         .map(|index| key(PostQuantum::ID, &format!("pq owner {index}")).1)
         .collect();
     owners.sort_unstable();
-    let declaration = Body::Quorum(QuorumOp::Declare {
+    let declaration = Body::Quorum(Box::new(QuorumOp::Declare {
         declaration: QuorumDeclaration {
             name: "quorum".into(),
             electorate: Electorate::Owners(owners),
@@ -90,7 +109,7 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
             kind: QuorumKind::Vote { deadline_ms: 10 },
         },
         roster: epoch.clone(),
-    });
+    }));
     let declaration_slot = Slot {
         channel: &channel,
         author: &author,
@@ -117,7 +136,7 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
     }
     .seal(&secret, &registry)
     .unwrap();
-    let relay = Body::Quorum(QuorumOp::DeclarationProof(signed));
+    let relay = Body::Quorum(Box::new(QuorumOp::DeclarationProof(signed)));
     let relay_slot = Slot {
         seq: 1,
         ..declaration_slot
@@ -376,70 +395,91 @@ fn auth_is_required_exactly_outside_direct_channels_and_genesis() {
 }
 
 #[test]
-fn wire_messages_round_trip() {
+fn version_22_key_updates_name_their_recipients() {
     let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let channel = group(&alice);
-    let signed = chat(&channel, &alice, Content::text("x"))
-        .seal(&secret, &registry)
+    let suite = registry.get(airc_crypto::suites::Hybrid::ID).unwrap();
+    let (secret, admin) = suite.sig_keygen(&mut SeededEntropy::new(b"admin")).unwrap();
+    let channel = group(&admin);
+    let members: Vec<_> = (0..airc_proto::limits::MAX_WRAPS as u16)
+        .map(|n| {
+            let seed = n.to_be_bytes();
+            let key = suite.sig_keygen(&mut SeededEntropy::new(&seed)).unwrap().1;
+            let (kem_secret, kem) = suite
+                .kem_keygen(&mut SeededEntropy::new(&[seed[0], seed[1], 1]))
+                .unwrap();
+            (key, kem, kem_secret)
+        })
+        .collect();
+    let recipients: Vec<_> = members.iter().map(|(key, kem, _)| (key, kem)).collect();
+    let rekey = |named| {
+        entry(
+            &channel,
+            &admin,
+            Body::Acl(AclOp::Rekey(update_as(
+                &channel,
+                &admin,
+                0,
+                true,
+                &recipients,
+                named,
+            ))),
+        )
+    };
+    let named = rekey(true);
+    assert_eq!(named.version, airc_proto::NAMED_RECIPIENTS_ENVELOPE_VERSION);
+    let sealed = named.seal(&secret, &registry).unwrap();
+    let keyed = rekey(false).seal(&secret, &registry).unwrap();
+    // Each recipient is named in 48 bytes instead of carrying its key.
+    let key = encode(&admin).unwrap().len();
+    let fingerprint = 48;
+    assert_eq!(
+        keyed.payload().len() - sealed.payload().len(),
+        members.len() * (key - fingerprint)
+    );
+    let opened = Envelope::open(&sealed, &registry).unwrap().envelope;
+    assert_eq!(opened, named);
+    let Body::Acl(AclOp::Rekey(keys)) = &opened.body else {
+        panic!("a rekey")
+    };
+    // A recipient finds its wrap by its name and opens it.
+    let (member, _, kem_secret) = &members[7];
+    assert!(keys.is_for(members.iter().map(|(key, _, _)| key)));
+    let wrap = keys
+        .wraps
+        .iter()
+        .find(|wrap| wrap.recipient.is(member))
         .unwrap();
-    for wire in [
-        Wire::Envelopes(vec![signed.clone()]),
-        Wire::Fork {
-            first: signed.clone(),
-            second: signed,
-        },
-        Wire::Sync {
-            bindings: Vec::new(),
-            summaries: vec![Summary {
-                channel: channel.clone(),
-                have: vec![AuthorLog {
-                    author: alice.clone(),
-                    ranges: vec![(0, 3), (7, 7)],
-                    head: MsgId(channel.digest().clone()),
-                }],
-                forks: [(alice.clone(), 9)].into(),
-                subscribed: Default::default(),
-                retain_since_ms: Some(1_000),
-                retain_from_ms: Some(950),
-                window: Default::default(),
-                main: true,
-                bare: vec![BareLog {
-                    author: alice,
-                    ranges: vec![(4, 6)],
-                    heads: vec![MsgId(channel.digest().clone())],
-                }],
-            }],
-            reply: true,
-        },
-    ] {
-        let mut bytes = wire.to_bytes().unwrap();
-        assert_eq!(bytes[0], WIRE_VERSION);
-        assert_eq!(Wire::from_bytes(&bytes).unwrap(), wire);
-
-        // Sync 9 is the same message without the summaries' bare positions.
-        let old = wire.to_bytes_as(MIN_WIRE_VERSION).unwrap();
-        assert_eq!(old[0], MIN_WIRE_VERSION);
-        let mut expected = wire.clone();
-        if let Wire::Sync { summaries, .. } = &mut expected {
-            summaries
-                .iter_mut()
-                .for_each(|summary| summary.bare.clear());
-        } else {
-            assert_eq!(old[1..], bytes[1..]);
-        }
-        assert_eq!(Wire::from_bytes(&old).unwrap(), expected);
-        assert!(wire.to_bytes_as(MIN_WIRE_VERSION - 1).is_err());
-
-        for version in [MIN_WIRE_VERSION - 1, WIRE_VERSION + 1] {
-            bytes[0] = version;
-            assert_eq!(
-                invalid(Wire::from_bytes(&bytes)),
-                "unsupported wire version"
-            );
-        }
-    }
-    assert_eq!(invalid(Wire::from_bytes(&[])), "empty datagram");
+    assert!(wrap.open(opened.slot(), kem_secret, &registry).is_ok());
+    // Names belong to version 22 alone, and keys to the versions before.
+    let mut early = named;
+    early.version = airc_proto::OPERATOR_ENVELOPE_VERSION;
+    assert!(early.seal(&secret, &registry).is_err());
+    let mut late = rekey(false);
+    late.version = airc_proto::NAMED_RECIPIENTS_ENVELOPE_VERSION;
+    assert!(late.seal(&secret, &registry).is_err());
+    // A direct channel's key updates carry the parties' keys.
+    let (other_secret, other) = suite.sig_keygen(&mut SeededEntropy::new(b"other")).unwrap();
+    let direct = ChannelId::direct(&admin, &other, &registry).unwrap();
+    let kems: Vec<_> = [b"a kem", b"b kem"]
+        .map(|seed| suite.kem_keygen(&mut SeededEntropy::new(seed)).unwrap().1)
+        .to_vec();
+    let parties = [(&admin, &kems[0]), (&other, &kems[1])];
+    let mut named_direct = Envelope::new(
+        direct.clone(),
+        admin.clone(),
+        0,
+        None,
+        Body::Acl(AclOp::Rekey(update_as(
+            &direct, &admin, 0, true, &parties, true,
+        ))),
+    );
+    assert!(named_direct.seal(&secret, &registry).is_err());
+    named_direct.body = Body::Acl(AclOp::Rekey(update_as(
+        &direct, &admin, 0, true, &parties, false,
+    )));
+    named_direct.version = named_direct.body.version();
+    assert!(named_direct.seal(&secret, &registry).is_ok());
+    let _ = other_secret;
 }
 
 #[test]

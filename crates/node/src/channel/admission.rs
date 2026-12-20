@@ -40,9 +40,11 @@ impl EntrySource {
 }
 
 /// A signed envelope and the verified data opened from the same bytes.
+/// The decoded envelope is shared with the entry that stores it.
 pub(crate) struct Incoming {
     signed: Signed<Envelope>,
-    verified: Verified,
+    id: MsgId,
+    envelope: Arc<Envelope>,
     source: EntrySource,
 }
 
@@ -56,7 +58,8 @@ impl Incoming {
     ) -> Self {
         Self {
             signed,
-            verified,
+            id: verified.id,
+            envelope: Arc::new(verified.envelope),
             source,
         }
     }
@@ -67,12 +70,14 @@ impl Incoming {
         Self::opened(signed, verified, EntrySource::Local(now_ms))
     }
 
-    pub(crate) fn verified(&self) -> &Verified {
-        &self.verified
+    /// The entry's ID.
+    pub(crate) fn id(&self) -> &MsgId {
+        &self.id
     }
 
-    pub(crate) fn payload_len(&self) -> usize {
-        self.signed.payload().len()
+    /// The verified envelope.
+    pub(crate) fn envelope(&self) -> &Envelope {
+        &self.envelope
     }
 }
 
@@ -123,8 +128,8 @@ impl Channel {
         let mut readable = BTreeSet::new();
         match outcome {
             Outcome::Accepted => {
-                self.refresh(locals, &incoming.verified.id, registry, &mut readable);
-                accepted.push(incoming.verified.id);
+                self.refresh(locals, &incoming.id, registry, &mut readable);
+                accepted.push(incoming.id);
             }
             Outcome::Pending => {
                 if self.pending.len() == MAX_PENDING {
@@ -146,8 +151,8 @@ impl Channel {
                 match self.offer(&incoming, accepted_ms, registry, locals, &mut forked) {
                     Outcome::Accepted => {
                         progress = true;
-                        self.refresh(locals, &incoming.verified.id, registry, &mut readable);
-                        accepted.push(incoming.verified.id);
+                        self.refresh(locals, &incoming.id, registry, &mut readable);
+                        accepted.push(incoming.id);
                     }
                     Outcome::Pending => self.pending.push(incoming),
                     _ => {}
@@ -170,43 +175,35 @@ impl Channel {
         locals: &Locals,
         forked: &mut Vec<PublicKey>,
     ) -> Outcome {
-        let (id, envelope) = (&incoming.verified.id, &incoming.verified.envelope);
+        let (id, envelope) = (&incoming.id, &*incoming.envelope);
         let signed = &incoming.signed;
         if matches!(incoming.source, EntrySource::Peer(_))
-            && !self.retains_at(envelope, self.retention.epoch_ms)
+            && let Some(reject) = self.refuses_from_peer(id, envelope)
         {
-            return Outcome::Rejected(Reject::OutsideRetention);
-        }
-        if matches!(incoming.source, EntrySource::Peer(_))
-            && !self.expects_archive_entry(id, envelope)
-        {
-            return Outcome::Rejected(Reject::OutsideArchive);
+            return Outcome::Rejected(reject);
         }
         if let Some(entry) = self.entries.get(id) {
             // A copy brings back a pruned entry, or the body of one held as
             // a header alone, unless a retraction removed it.
-            let restores =
-                entry.signed.is_none() || (!entry.envelope.has_body() && envelope.has_body());
+            let restores = !entry.is_signed() || (!entry.has_body() && envelope.has_body());
             if !restores || self.refuses_body(id, envelope, registry) {
                 return Outcome::Duplicate;
             }
             let entry = self.entries.get_mut(id).expect("held");
-            entry.signed = Some(signed.clone());
+            entry.held = super::Held::Memory(signed.clone());
             self.summary.take();
-            entry.envelope = Arc::new(envelope.clone());
+            entry.envelope = Arc::clone(&incoming.envelope);
+            entry.shed = None;
             self.unsaved.insert(id.clone());
+            self.shed_body(id);
             return Outcome::Accepted;
         }
         let author = &envelope.author;
-        if self
-            .forks
-            .get(author)
-            .is_some_and(|f| envelope.seq >= f.seq)
-        {
+        if self.forked_at(author, envelope.seq) {
             return Outcome::Rejected(Reject::Forked);
         }
-        if let Some(held) = self.slots.get(&(author.clone(), envelope.seq)) {
-            let Some(first) = self.entries[held].signed.clone() else {
+        if let Some(held) = self.slots().get(&(author.clone(), envelope.seq)) {
+            let Some(first) = self.signed(held) else {
                 return Outcome::Rejected(Reject::BrokenChain);
             };
             if self.record_fork(author.clone(), envelope.seq, first, signed.clone()) {
@@ -270,11 +267,13 @@ impl Channel {
         locals: &Locals,
         registry: &Registry,
     ) {
-        let (id, envelope) = (&incoming.verified.id, &incoming.verified.envelope);
+        let (id, envelope) = (&incoming.id, &*incoming.envelope);
         let author = &envelope.author;
-        self.slots
-            .insert((author.clone(), envelope.seq), id.clone());
+        self.name_author(author);
         let arrival = self.order.len();
+        let index = super::arrival_index(arrival);
+        self.slot_index
+            .insert((author.clone(), envelope.seq), index);
         self.order.push(id.clone());
         for reference in envelope
             .prev
@@ -282,20 +281,25 @@ impl Channel {
             .chain(&envelope.parents)
             .chain(&envelope.auth)
         {
-            self.tips.remove(reference);
+            if !self.tips.remove(reference) && !self.entries.contains_key(reference) {
+                self.awaited.insert(reference.clone());
+            }
         }
-        self.tips.insert(id.clone());
+        // An entry that a held entry already refers to arrived after it.
+        if !self.awaited.remove(id) {
+            self.tips.insert(id.clone());
+        }
         if let Some(key) = envelope.idem {
             let slot = self
-                .idem
+                .idem_index
                 .entry((author.clone(), key))
-                .or_insert_with(|| id.clone());
+                .or_insert(index);
             if self
                 .entries
-                .get(slot)
+                .get(&self.order[*slot as usize])
                 .is_some_and(|e| e.envelope.seq > envelope.seq)
             {
-                *slot = id.clone();
+                *slot = index;
             }
         }
         // An entry outside an applied cutover's boundary is held so that
@@ -321,8 +325,7 @@ impl Channel {
             );
             if !keys.fresh && !archive_excludes {
                 // A delivery of earlier keys answers its recipients' requests.
-                let served: BTreeSet<&PublicKey> = keys.recipients().collect();
-                self.requests.retain(|_, author| !served.contains(author));
+                self.requests.retain(|_, author| !keys.delivers_to(author));
             }
         }
         if matches!(envelope.body, Body::KeyRequest { .. }) {
@@ -336,9 +339,10 @@ impl Channel {
             id.clone(),
             Entry {
                 arrival,
-                signed: Some(incoming.signed.clone()),
-                envelope: Arc::new(envelope.clone()),
+                held: super::Held::Memory(incoming.signed.clone()),
+                envelope: Arc::clone(&incoming.envelope),
                 arrived_ms,
+                shed: None,
             },
         );
         self.unsaved.insert(id.clone());
@@ -374,6 +378,7 @@ impl Channel {
         if op.is_some() {
             self.revision_changed();
         }
+        self.shed_body(id);
     }
 
     /// Translates an ACL operation into the form the ACL graph resolves,
@@ -563,12 +568,12 @@ impl Channel {
     pub(super) fn links_held(&self, id: &MsgId, envelope: &Envelope) -> bool {
         let author = &envelope.author;
         if let Some(before) = envelope.seq.checked_sub(1)
-            && let Some(held) = self.slots.get(&(author.clone(), before))
+            && let Some(held) = self.slots().get(&(author.clone(), before))
             && Some(held) != envelope.prev.as_ref()
         {
             return false;
         }
-        self.slots
+        self.slots()
             .get(&(author.clone(), envelope.seq + 1))
             .is_none_or(|after| self.entries[after].envelope.prev.as_ref() == Some(id))
     }
@@ -578,6 +583,28 @@ impl Channel {
     ///
     /// Records that `author` signed two entries at `seq`. Returns whether
     /// this lowered the author's fork point.
+    /// Why an entry from a peer is refused on its header alone: outside
+    /// the retained or archived history, or at or after a proven fork of
+    /// its author when not already held. The fields need not be verified:
+    /// a refusal changes no state, and a copy with other fields is another
+    /// entry (ADR 0089).
+    pub(crate) fn refuses_from_peer(&self, id: &MsgId, envelope: &Envelope) -> Option<Reject> {
+        if !self.retains_at(envelope, self.retention.epoch_ms) {
+            return Some(Reject::OutsideRetention);
+        }
+        if !self.expects_archive_entry(id, envelope) {
+            return Some(Reject::OutsideArchive);
+        }
+        (!self.entries.contains_key(id) && self.forked_at(&envelope.author, envelope.seq))
+            .then_some(Reject::Forked)
+    }
+
+    /// Whether `author`'s log is proven forked at or before `seq`. An entry
+    /// there is refused, and a further proof there adds nothing.
+    pub(crate) fn forked_at(&self, author: &PublicKey, seq: u64) -> bool {
+        self.forks.get(author).is_some_and(|f| seq >= f.seq)
+    }
+
     pub fn record_fork(
         &mut self,
         author: PublicKey,
@@ -585,7 +612,7 @@ impl Channel {
         first: Signed<Envelope>,
         second: Signed<Envelope>,
     ) -> bool {
-        if self.forks.get(&author).is_some_and(|f| f.seq <= seq) {
+        if self.forked_at(&author, seq) {
             return false;
         }
         self.acl.remove_from(&author, seq);

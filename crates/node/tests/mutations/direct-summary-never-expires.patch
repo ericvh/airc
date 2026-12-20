@@ -1,8 +1,11 @@
 --- a/crates/node/src/node/sync.rs
 +++ b/crates/node/src/node/sync.rs
-@@ -65,4 +65,4 @@
+@@ -78,7 +78,7 @@ pub(super) struct BindingsSent {
+     acknowledged: bool,
+ }
  /// Retry direct channel discovery if a peer restores an older journal.
 -const DIRECT_SUMMARY_TTL_MS: u64 = 60_000;
 +const DIRECT_SUMMARY_TTL_MS: u64 = u64::MAX;
-
- pub(super) fn live_signers(
+ /// The daemon's interval between maintenance rounds. A node that started
+ /// a round with a peer within it sends that peer no counter-summary: its
+ /// own round already asks for what it lacks (ADR 0086).

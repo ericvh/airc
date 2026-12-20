@@ -66,7 +66,7 @@ impl Shared {
             .map_err(super::node_error)?
         else {
             return Err(api::Error::new(
-                "not_found",
+                api::code::NOT_FOUND,
                 "message is unavailable in local history",
             ));
         };

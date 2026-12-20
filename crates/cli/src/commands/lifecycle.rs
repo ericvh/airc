@@ -32,11 +32,13 @@ pub(super) fn archive(
     if let Some(proof) = files.proof {
         return apply(session, channel, &proof, files.confirm.as_deref(), false);
     }
-    let value = session.call(api::Request::ChannelArchivePreview {
-        channel,
-        accept_partial,
-        wait_ms: wait_ms.unwrap_or_default(),
-    })?;
+    let value = session.call(api::Request::ChannelArchivePreview(
+        api::op::ChannelArchivePreview {
+            channel,
+            accept_partial,
+            wait_ms: wait_ms.unwrap_or_default(),
+        },
+    ))?;
     let preview: api::ChannelArchivePreview = typed(&value)?;
     let heading = if preview.partial {
         "Partial archive preview"
@@ -65,7 +67,9 @@ pub(super) fn delete(
     if let Some(proof) = files.proof {
         return apply(session, channel, &proof, files.confirm.as_deref(), true);
     }
-    let value = session.call(api::Request::ChannelDeletePrepare { channel })?;
+    let value = session.call(api::Request::ChannelDeletePrepare(
+        api::op::ChannelDeletePrepare { channel },
+    ))?;
     let draft: api::LifecycleStatement = typed(&value)?;
     let description = format!(
         "Deletion statement for {} ({})\nApproval required from the creating owner and every permanent observer.",
@@ -76,7 +80,9 @@ pub(super) fn delete(
 }
 
 pub(super) fn status(session: &Session, channel: String) -> Result<Output, Failure> {
-    let value = session.call(api::Request::ChannelLifecycleStatus { channel })?;
+    let value = session.call(api::Request::ChannelLifecycleStatus(
+        api::op::ChannelLifecycleStatus { channel },
+    ))?;
     let status: api::ChannelLifecycle = typed(&value)?;
     let description = status_text(&status);
     Ok(Output::single(value, status.channel, description))
@@ -155,8 +161,9 @@ fn apply(
     let channel_id = if let Some(channel_id) = text::parse_channel(&channel) {
         channel_id
     } else {
-        let located: api::ChannelLifecycle =
-            typed(&connection.call(&api::Request::ChannelLifecycleStatus { channel })?)?;
+        let located: api::ChannelLifecycle = typed(&connection.call(
+            &api::Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus { channel }),
+        )?)?;
         text::parse_channel(&located.channel).ok_or_else(|| {
             failure(
                 "connection_failed",

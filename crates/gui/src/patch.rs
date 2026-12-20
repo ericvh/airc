@@ -102,15 +102,9 @@ impl LineNumbers {
 
 pub(crate) fn display(text: &str) -> String {
     const DISPLAY_CHARS: usize = 1_024;
-    let end = text
-        .char_indices()
-        .nth(DISPLAY_CHARS)
-        .map_or(text.len(), |(index, _)| index);
-    let mut excerpt = crate::theme::literal(&text[..end].replace('\t', "␉"), false);
-    if end < text.len() {
-        excerpt.push('…');
-    }
-    excerpt
+    crate::theme::cut_chars(text, DISPLAY_CHARS, |shown| {
+        crate::theme::literal(&shown.replace('\t', "␉"), false)
+    })
 }
 
 /// The path of a file of a diff: one path where both sides name the same

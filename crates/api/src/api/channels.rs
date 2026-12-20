@@ -376,7 +376,7 @@ pub struct Member {
     pub owner: String,
     /// `human` or `agent` as asserted by the owner; absent for a member
     /// that is its own owner.
-    pub kind: Option<String>,
+    pub kind: Option<super::AssertedKind>,
     /// Role.
     pub role: Role,
     /// History access.
@@ -539,9 +539,55 @@ pub struct OutgoingIntroduction {
     /// The pair in request order.
     pub participants: [String; 2],
     /// Current phase or terminal reason.
-    pub status: String,
+    pub status: IntroductionStatus,
     /// End of the delivery window.
     pub expires_ms: u64,
+}
+
+/// The phase of an introduction exchange, or why it ended. A client reads a
+/// status a newer daemon adds as [`IntroductionStatus::Unknown`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub enum IntroductionStatus {
+    /// Neither participant has answered.
+    #[serde(rename = "Waiting for first participant")]
+    WaitingForFirst,
+    /// One participant has accepted.
+    #[serde(rename = "Waiting for second participant")]
+    WaitingForSecond,
+    /// Both accepted; the contacts are being exchanged.
+    Exchanging,
+    /// Both participants received the other's contact.
+    Delivered,
+    /// A participant declined before accepting.
+    Declined,
+    /// A participant withdrew consent before the second approval committed.
+    Withdrawn,
+    /// The delivery deadline passed before both participants agreed.
+    Expired,
+    /// Both approvals committed; a deadline or signed withdrawal ended
+    /// delivery.
+    DeliveryExpired,
+    /// A status this build does not know. The daemon never sends it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+impl IntroductionStatus {
+    /// The status as the daemon writes it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::WaitingForFirst => "Waiting for first participant",
+            Self::WaitingForSecond => "Waiting for second participant",
+            Self::Exchanging => "Exchanging",
+            Self::Delivered => "Delivered",
+            Self::Declined => "Declined",
+            Self::Withdrawn => "Withdrawn",
+            Self::Expired => "Expired",
+            Self::DeliveryExpired => "DeliveryExpired",
+            Self::Unknown => "Unknown",
+        }
+    }
 }
 
 /// A completed handoff. Private contacts can only be read in the new directory.

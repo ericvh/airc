@@ -1,11 +1,13 @@
-//! Send admission observed at the transport boundary.
+//! Send admission of the daemon's and the mailbox's `PeerOutbox`, observed
+//! at the transport boundary.
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
 use airc_net::{Datagram, PeerId};
-use airc_runtime::driver::{Outbox, SEND_TIMEOUT};
+use airc_node::{OutboundDatagram, SendClass};
+use airc_runtime::driver::{BYTES_PER_PEER, PeerOutbox, SEND_TIMEOUT};
 use cucumber::arguments::names;
 use cucumber::{World, given, then, when};
 use tokio::sync::oneshot;
@@ -41,11 +43,8 @@ struct Transport {
 }
 
 impl Transport {
-    fn send(&mut self, datagram: Datagram) -> impl Future<Output = ()> + use<> {
-        let [id] = datagram.bytes.as_slice() else {
-            panic!("expected a one-byte datagram");
-        };
-        assert_eq!(datagram.to, PeerId(vec![*id]));
+    fn send(&mut self, outbound: OutboundDatagram) -> impl Future<Output = ()> + use<> {
+        let id = &outbound.datagram.bytes[0];
         let (release, resume) = oneshot::channel();
         let (confirm_start, started) = oneshot::channel();
         let (confirm_completion, completed) = oneshot::channel();
@@ -76,7 +75,7 @@ impl Transport {
 
 #[derive(Default, World)]
 struct Sending {
-    outbox: Option<Outbox>,
+    outbox: Option<PeerOutbox>,
     transport: Transport,
     deadline: Option<Instant>,
 }
@@ -91,12 +90,17 @@ impl std::fmt::Debug for Sending {
     }
 }
 
-fn datagram(id: u8) -> Datagram {
-    Datagram {
+/// Datagram `id` of `bytes` bytes, the first of which is `id`, to its own
+/// peer or to the one peer that every datagram of a scenario shares.
+fn datagram(id: u8, peer: Option<u8>, bytes: usize) -> OutboundDatagram {
+    let mut data = vec![0; bytes.max(1)];
+    data[0] = id;
+    let datagram = Datagram {
         from: PeerId(Vec::new()),
-        to: PeerId(vec![id]),
-        bytes: vec![id],
-    }
+        to: PeerId(vec![peer.unwrap_or(id)]),
+        bytes: data.into(),
+    };
+    OutboundDatagram::for_test(datagram, SendClass::Live)
 }
 
 fn ids(datagrams: &str) -> impl Iterator<Item = u8> + '_ {
@@ -109,38 +113,42 @@ fn ids(datagrams: &str) -> impl Iterator<Item = u8> + '_ {
 
 #[given(expr = "the driver has a send limit of {int}")]
 fn send_limit(s: &mut Sending, limit: usize) {
-    s.outbox = Some(Outbox::new(limit));
+    s.outbox = Some(PeerOutbox::new(limit, BYTES_PER_PEER));
 }
 
-#[when(regex = r"^the driver queues (datagram [0-9]+|datagrams [0-9]+(?:, [0-9]+)* and [0-9]+)$")]
-fn queue(s: &mut Sending, list: String) {
+/// Datagrams go to a peer of their own and hold one byte, unless the step
+/// names one peer for all of them, or the bytes a peer may have in flight.
+#[when(
+    regex = r"^the driver queues (datagram [0-9]+|datagrams [0-9]+(?:, [0-9]+)* and [0-9]+)( to one peer)?(, each of the bytes in flight per peer)?$"
+)]
+fn queue(s: &mut Sending, list: String, one_peer: String, full: String) {
+    let peer = (!one_peer.is_empty()).then_some(0);
+    let bytes = if full.is_empty() { 1 } else { BYTES_PER_PEER };
+    let datagrams = ids(&list).map(|id| datagram(id, peer, bytes)).collect();
     s.outbox
         .as_mut()
         .unwrap()
-        .send(ids(&list).map(datagram), |packet| s.transport.send(packet));
+        .send(datagrams, |packet| s.transport.send(packet));
 }
 
 #[when(
     regex = r"^the transport finishes sending (datagram [0-9]+|datagrams [0-9]+(?:, [0-9]+)* and [0-9]+)$"
 )]
 async fn complete(s: &mut Sending, datagrams: String) {
-    let mut completed = Vec::new();
+    // One at a time: the outbox wakes the driver once per ended send.
+    let completions = s.outbox.as_ref().unwrap().completions();
     for id in ids(&datagrams) {
         let send = s.transport.sends.remove(&id).unwrap();
         send.release
             .send(())
             .unwrap_or_else(|()| panic!("the send of datagram {id} is active"));
-        completed.push((id, send.completed));
-    }
-    let outbox = s.outbox.as_mut().unwrap();
-    for (id, acknowledgement) in completed {
-        time::timeout(FIXTURE_WAIT, acknowledgement)
+        time::timeout(FIXTURE_WAIT, send.completed)
             .await
             .expect("the transport confirms completion")
             .unwrap_or_else(|_| panic!("the send of datagram {id} completed"));
-        time::timeout(FIXTURE_WAIT, outbox.finished())
+        time::timeout(FIXTURE_WAIT, completions.notified())
             .await
-            .expect("the driver observes the completed send");
+            .expect("the outbox wakes the driver when a send ends");
     }
 }
 
@@ -173,24 +181,43 @@ fn waiting(s: &mut Sending, phrase: String) {
     );
 }
 
-#[when(expr = "the clock reaches just before the deadline for datagram {int}")]
-async fn before_deadline(s: &mut Sending, id: u8) {
-    let start = s
-        .transport
-        .sends
-        .get_mut(&id)
-        .unwrap()
-        .observe_start()
-        .await
-        .expect("the deadline starts at the first transport poll");
-    let deadline = start + SEND_TIMEOUT;
-    time::sleep_until(deadline - CLOCK_TICK).await;
+/// Moves the paused clock relative to the send deadline of datagram `id`,
+/// which starts when the transport first polls its send.
+#[when(
+    regex = r"^the clock reaches (just before |halfway to )?the send deadline for datagram ([0-9]+)$"
+)]
+async fn clock(s: &mut Sending, point: String, id: u8) {
+    let deadline = match s.deadline {
+        Some(deadline) => deadline,
+        None => {
+            let start = s
+                .transport
+                .sends
+                .get_mut(&id)
+                .unwrap()
+                .observe_start()
+                .await
+                .expect("the deadline starts at the first transport poll");
+            start + SEND_TIMEOUT
+        }
+    };
     s.deadline = Some(deadline);
+    let at = match point.as_str() {
+        "just before " => deadline - CLOCK_TICK,
+        "halfway to " => deadline - SEND_TIMEOUT / 2,
+        _ => deadline,
+    };
+    time::sleep_until(at).await;
 }
 
-#[when("the clock reaches the send deadline")]
-async fn at_deadline(s: &mut Sending) {
-    time::sleep_until(s.deadline.unwrap()).await;
+#[then(regex = r"^(no|one|[0-9]+) datagrams? (?:has|have) been dropped$")]
+fn dropped(s: &mut Sending, count: String) {
+    let expected = match count.as_str() {
+        "no" => 0,
+        "one" => 1,
+        number => number.parse().unwrap(),
+    };
+    assert_eq!(s.outbox.as_ref().unwrap().dropped(), expected);
 }
 
 #[then(expr = "the send of datagram {int} is still in progress")]
@@ -208,9 +235,10 @@ async fn cancelled(s: &mut Sending, id: u8) {
     // Allow one timer tick for executor scheduling, without letting the
     // paused clock advance to a later send timeout.
     let deadline = s.deadline.take().unwrap() + CLOCK_TICK;
-    time::timeout_at(deadline, s.outbox.as_mut().unwrap().finished())
+    let completions = s.outbox.as_ref().unwrap().completions();
+    time::timeout_at(deadline, completions.notified())
         .await
-        .expect("the stalled send finished at its deadline");
+        .expect("the stalled send ended at its deadline");
     assert!(s.transport.sends.remove(&id).unwrap().release.is_closed());
 }
 

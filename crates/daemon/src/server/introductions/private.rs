@@ -1,7 +1,6 @@
 //! Local-only operations. Owner approval never crosses the introduction route.
 use super::{
-    Core, RecipientRequest, Request, Response, ResponseStatus, Shared, api, node_error, now,
-    result, text,
+    Core, RecipientRequest, Response, ResponseStatus, Shared, api, node_error, now, result, text,
 };
 use airc_proto::{Signed, decode_strict, encode, introduction::Permission};
 use secrecy::SecretString;
@@ -20,12 +19,12 @@ pub(super) fn permission(encoded: Option<&str>) -> Result<Option<Signed<Permissi
 }
 
 impl Shared {
-    pub(in crate::server) async fn handle_private_introduction(
+    pub(in crate::server) async fn handle_introduction_private(
         self: &Arc<Self>,
-        request: Request,
+        request: api::op::IntroductionPrivate,
     ) -> Result<Value, api::Error> {
         let shared = self.clone();
-        tokio::task::spawn_blocking(move || shared.handle_introduction(request))
+        tokio::task::spawn_blocking(move || shared.introduction_private(request))
             .await
             .map_err(api::Error::internal)?
     }

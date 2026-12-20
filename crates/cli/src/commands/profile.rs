@@ -42,7 +42,7 @@ fn save_avatar(
     file: PathBuf,
     session: &Session,
 ) -> Result<Output, Failure> {
-    let value = session.call(Request::AvatarGet { channel, identity })?;
+    let value = session.call(Request::AvatarGet(api::op::AvatarGet { channel, identity }))?;
     let avatar: api::AvatarData = typed(&value)?;
     files::save_hex(&file, &avatar.data, avatar.info.bytes, "avatar")?;
     let path = file.display().to_string();
@@ -132,23 +132,23 @@ pub(super) fn status(command: StatusCommand, session: &Session) -> Result<Output
             }
             written(
                 "Set the status with",
-                session.call(Request::StatusSet {
+                session.call(Request::StatusSet(api::op::StatusSet {
                     channel,
                     status,
                     idem: idem.idem,
-                })?,
+                }))?,
             )
         }
         StatusCommand::Clear { channel, idem } => written(
             "Cleared the status with",
-            session.call(Request::StatusSet {
+            session.call(Request::StatusSet(api::op::StatusSet {
                 channel,
                 status: api::StatusText::default(),
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         StatusCommand::List { channel } => {
-            let value = session.call(Request::StatusList { channel })?;
+            let value = session.call(Request::StatusList(api::op::StatusList { channel }))?;
             let statuses: Vec<api::MemberStatus> = list(&value, "statuses")?;
             Ok(Output::listing(
                 value,
@@ -231,9 +231,9 @@ fn profile_output(value: Value) -> Result<Output, Failure> {
 pub(super) fn profile(command: ProfileCommand, session: &Session) -> Result<Output, Failure> {
     let request = match command {
         ProfileCommand::Show => Request::ProfileGet,
-        ProfileCommand::Set(card) => Request::ProfileSet {
+        ProfileCommand::Set(card) => Request::ProfileSet(api::op::ProfileSet {
             card: profile_card(card)?,
-        },
+        }),
         ProfileCommand::Status(status) => {
             let status = status_in(status);
             if status.is_clear() {
@@ -242,11 +242,11 @@ pub(super) fn profile(command: ProfileCommand, session: &Session) -> Result<Outp
                     "give a status text or --emoji; 'airc profile clear-status' clears it",
                 ));
             }
-            Request::ProfileStatus { status }
+            Request::ProfileStatus(api::op::ProfileStatus { status })
         }
-        ProfileCommand::ClearStatus => Request::ProfileStatus {
+        ProfileCommand::ClearStatus => Request::ProfileStatus(api::op::ProfileStatus {
             status: api::StatusText::default(),
-        },
+        }),
     };
     profile_output(session.call(request)?)
 }
@@ -303,7 +303,7 @@ pub(super) fn card(command: CardCommand, session: &Session) -> Result<Output, Fa
             } = profile_card(card)?;
             written(
                 "Published the card with",
-                session.call(Request::CardSet {
+                session.call(Request::CardSet(api::op::CardSet {
                     channel,
                     display_name,
                     kind,
@@ -312,7 +312,7 @@ pub(super) fn card(command: CardCommand, session: &Session) -> Result<Output, Fa
                     about,
                     avatar,
                     idem: idem.idem,
-                })?,
+                }))?,
             )
         }
         CardCommand::Avatar {
@@ -321,12 +321,12 @@ pub(super) fn card(command: CardCommand, session: &Session) -> Result<Output, Fa
             file,
         } => save_avatar(channel, identity, file, session),
         CardCommand::List { channel } => {
-            let value = session.call(Request::CardList { channel })?;
+            let value = session.call(Request::CardList(api::op::CardList { channel }))?;
             let cards: Vec<api::Card> = list(&value, "cards")?;
             Ok(Output::listing(value, &cards, card_fields, card_text, None))
         }
         CardCommand::Show { channel, identity } => {
-            let value = session.call(Request::CardGet { channel, identity })?;
+            let value = session.call(Request::CardGet(api::op::CardGet { channel, identity }))?;
             let card: api::Card = typed(&value)?;
             Ok(Output {
                 plain: records([card_fields(&card)]),
@@ -342,7 +342,9 @@ pub(super) fn participant(
     session: &Session,
 ) -> Result<Output, Failure> {
     let ParticipantCommand::Show { identity } = command;
-    let value = session.call(Request::ParticipantGet { identity })?;
+    let value = session.call(Request::ParticipantGet(api::op::ParticipantGet {
+        identity,
+    }))?;
     let participant: api::Participant = typed(&value)?;
     Ok(Output {
         plain: records([participant_fields(&participant)]),
@@ -378,7 +380,9 @@ fn participant_text(participant: &api::Participant) -> String {
         card_details(&mut lines, card.model.as_deref(), &card.skills, &card.about);
     }
     if participant.owner.identity != participant.identity {
-        let kind = participant.kind.as_deref().unwrap_or("member");
+        let kind = participant
+            .kind
+            .map_or("member", airc_api::api::AssertedKind::as_str);
         lines.push(format!(
             "  {kind} of {}",
             participant_link(&participant.owner)
@@ -435,7 +439,7 @@ fn participant_fields(participant: &api::Participant) -> Vec<String> {
     let mut fields = vec![
         participant.identity.clone(),
         participant.owner.identity.clone(),
-        optional(participant.kind.as_deref()),
+        optional(participant.kind.map(airc_api::api::AssertedKind::as_str)),
         field(card.map_or("", |card| card.display_name.as_str())),
     ];
     fields.extend(status_fields(participant.status.as_ref()));

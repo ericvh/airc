@@ -61,9 +61,9 @@ pub use channels::{
     ApprovedJoin, Channel, ChannelGuide, ChannelGuideStatus, ChannelKind, ChannelPolicy,
     CompactContactIssued, CompactContactResolved, ContactReference, Forge, ForgeProvider, History,
     HistoryArchivePart, HistoryExport, HistoryImport, IntroductionActivity, IntroductionHandoff,
-    IntroductionPage, IntroductionRequest, IntroductionValue, InvitationApproval, Invite,
-    JoinStage, Member, OutgoingIntroduction, PrivateIntroduction, Retention, Role, Subchannel,
-    Subscriptions, UNSET_CHANNEL_GUIDE_REVISION,
+    IntroductionPage, IntroductionRequest, IntroductionStatus, IntroductionValue,
+    InvitationApproval, Invite, JoinStage, Member, OutgoingIntroduction, PrivateIntroduction,
+    Retention, Role, Subchannel, Subscriptions, UNSET_CHANNEL_GUIDE_REVISION,
 };
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,
@@ -79,12 +79,13 @@ pub use mailboxes::{
     MembershipRevocationPlan, MembershipRevocationTarget, MembershipRevocations,
 };
 pub use messages::{
-    Addressed, AttachmentData, AttachmentRef, Edited, EmojiReaction, Forwarded, HistoryPage,
-    IgnoreScope, Ignores, Inbox, InboxArrival, InboxChange, InboxEntry, InboxOrigin, LaterItem,
-    LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity, MessageAnchor,
-    MessageAt, MessageChange, MessageContext, MessageKind, Messages, ModerationNotice, Mute, Mutes,
-    NoticeState, Reason, Retracted, Retraction, RetractionKind, Revision, Revisions, SearchHit,
-    SearchResults, Task, TaskState, ThreadPage, ThreadWatch, TimelinePage, Visibility, Written,
+    Addressed, AttachmentData, AttachmentRef, ContractAction, Edited, EmojiReaction, Forwarded,
+    HistoryPage, IgnoreScope, Ignores, Inbox, InboxArrival, InboxChange, InboxEntry, InboxOrigin,
+    LaterItem, LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity,
+    MessageAnchor, MessageAt, MessageChange, MessageContext, MessageKind, Messages,
+    ModerationNotice, Mute, Mutes, NoticeState, Reason, Retracted, Retraction, RetractionKind,
+    Revision, Revisions, SearchHit, SearchResults, Task, TaskState, ThreadPage, ThreadWatch,
+    TimelinePage, Visibility, Written,
 };
 pub use migration::{
     MigrationActivation, MigrationApprovals, MigrationCertificate, MigrationPolicy,
@@ -94,11 +95,11 @@ pub use owners::{
     OwnerChangeKind, OwnerConflict, OwnerHistory, OwnerRecord, OwnerState, RecoveryPolicy,
 };
 pub use profiles::{
-    AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, Participant,
+    AssertedKind, AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, Participant,
     ParticipantChannel, ParticipantLink, ParticipantMembership, ParticipantSub, ProfileCard,
     ProfileState, StatusText,
 };
-pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
+pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_PAGE, MAX_WAIT_MS, Request, op};
 pub use runtime::{
     API_VERSION, Backup, BackupPath, Changes, HeldStream, LocalConnections, NameSource, Peer,
     PeerAuth, PeerAuthKey, PeerHint, PeerName, PeerPin, PeerRelease, PeerState, PeerVersion,
@@ -124,6 +125,36 @@ pub fn name<T: Serialize>(value: &T) -> String {
         Ok(serde_json::Value::String(name)) => name,
         other => panic!("not a unit enum variant: {other:?}"),
     }
+}
+
+/// Error codes that clients match. `docs/daemon.md` lists every code.
+pub mod code {
+    /// The named item does not exist or the acting identity cannot read it.
+    pub const NOT_FOUND: &str = "not_found";
+    /// The channel was deleted.
+    pub const DELETED_CHANNEL: &str = "deleted_channel";
+    /// The channel is archived and refuses writes.
+    pub const ARCHIVED_CHANNEL: &str = "archived_channel";
+    /// The request line is not a valid request.
+    pub const INVALID_REQUEST: &str = "invalid_request";
+    /// The daemon holds no such identity.
+    pub const UNKNOWN_IDENTITY: &str = "unknown_identity";
+    /// The invitation expired.
+    pub const INVITATION_EXPIRED: &str = "invitation_expired";
+    /// The inviter did not complete a compact invitation exchange.
+    pub const COMPACT_EXCHANGE: &str = "compact_exchange";
+    /// No route to the issuer of a compact invitation is configured.
+    pub const COMPACT_ROUTE: &str = "compact_route";
+    /// The daemon is still working on a compact invitation.
+    pub const COMPACT_PENDING: &str = "compact_pending";
+    /// The issuer refused a compact invitation.
+    pub const COMPACT_REFUSED: &str = "compact_refused";
+    /// A peer could not prove the expected key.
+    pub const PEER_AUTH_FAILED: &str = "peer_auth_failed";
+    /// The message cannot be edited by the acting identity.
+    pub const NOT_EDITABLE: &str = "not_editable";
+    /// The message cannot be retracted by the acting identity.
+    pub const NOT_RETRACTABLE: &str = "not_retractable";
 }
 
 /// Why a request failed.
@@ -190,6 +221,13 @@ pub struct Response {
     /// The failure, when not `ok`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<Error>,
+    /// Long identities that `result` names once each (ADR 0089). When
+    /// present, a string of the result that is `~` and a number is the
+    /// identity at that index, and a string that starts with `~~` stands
+    /// for the same string with one `~` less. The client restores both
+    /// before it reads the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identities: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for Response {
@@ -212,11 +250,13 @@ impl From<Result<serde_json::Value, Error>> for Response {
                 ok: true,
                 result: Some(value),
                 error: None,
+                identities: None,
             },
             Err(error) => Self {
                 ok: false,
                 result: None,
                 error: Some(error),
+                identities: None,
             },
         }
     }
@@ -225,12 +265,41 @@ impl From<Result<serde_json::Value, Error>> for Response {
 impl Response {
     /// The outcome the line reports; `None` when `ok` does not match the
     /// field that is present.
+    /// The strings that [`Response::identities`] names are restored; a
+    /// name without an identity also gives `None`.
     pub fn into_result(self) -> Option<Result<serde_json::Value, Error>> {
         match (self.ok, self.result, self.error) {
-            (true, Some(result), _) => Some(Ok(result)),
+            (true, Some(mut result), _) => {
+                if let Some(identities) = &self.identities {
+                    restore_identities(&mut result, identities)?;
+                }
+                Some(Ok(result))
+            }
             (false, _, Some(error)) => Some(Err(error)),
             _ => None,
         }
+    }
+}
+
+/// Puts back the strings that `value` names by their index in
+/// `identities`, and removes the extra `~` of escaped ones.
+fn restore_identities(value: &mut serde_json::Value, identities: &[String]) -> Option<()> {
+    match value {
+        serde_json::Value::String(text) => {
+            if let Some(escaped) = text.strip_prefix("~~") {
+                *text = format!("~{escaped}");
+            } else if let Some(index) = text.strip_prefix('~') {
+                text.clone_from(identities.get(index.parse::<usize>().ok()?)?);
+            }
+            Some(())
+        }
+        serde_json::Value::Array(items) => items
+            .iter_mut()
+            .try_for_each(|item| restore_identities(item, identities)),
+        serde_json::Value::Object(members) => members
+            .values_mut()
+            .try_for_each(|member| restore_identities(member, identities)),
+        _ => Some(()),
     }
 }
 
@@ -300,5 +369,56 @@ mod name_tests {
             assert_eq!(read::<QuorumKind>(text), kind);
         }
         assert_eq!(read::<QuorumKind>("poll"), QuorumKind::Unknown);
+        for kind in [AssertedKind::Human, AssertedKind::Agent] {
+            assert_eq!(name(&kind), kind.as_str());
+            assert_eq!(read::<AssertedKind>(kind.as_str()), kind);
+        }
+        assert_eq!(read::<AssertedKind>("robot"), AssertedKind::Unknown);
+        for (action, text) in [
+            (ContractAction::Declare, "declare"),
+            (ContractAction::Request, "request"),
+            (ContractAction::Renew, "renew"),
+            (ContractAction::Release, "release"),
+            (ContractAction::Grant, "grant"),
+            (ContractAction::Extend, "extend"),
+            (ContractAction::EndReleased, "end_released"),
+            (ContractAction::EndExpired, "end_expired"),
+            (ContractAction::EndRemoved, "end_removed"),
+            (ContractAction::EndForced, "end_forced"),
+        ] {
+            assert_eq!(name(&action), text);
+            assert_eq!(read::<ContractAction>(text), action);
+        }
+        assert_eq!(read::<ContractAction>("transfer"), ContractAction::Unknown);
+    }
+
+    /// The statuses keep the strings daemons wrote before the status had a
+    /// type, `Closure`'s `Debug` names included.
+    #[test]
+    fn introduction_statuses_keep_their_earlier_strings() {
+        for (status, text) in [
+            (
+                IntroductionStatus::WaitingForFirst,
+                "Waiting for first participant",
+            ),
+            (
+                IntroductionStatus::WaitingForSecond,
+                "Waiting for second participant",
+            ),
+            (IntroductionStatus::Exchanging, "Exchanging"),
+            (IntroductionStatus::Delivered, "Delivered"),
+            (IntroductionStatus::Declined, "Declined"),
+            (IntroductionStatus::Withdrawn, "Withdrawn"),
+            (IntroductionStatus::Expired, "Expired"),
+            (IntroductionStatus::DeliveryExpired, "DeliveryExpired"),
+        ] {
+            assert_eq!(name(&status), text);
+            assert_eq!(status.as_str(), text);
+            let read: IntroductionStatus = serde_json::from_value(serde_json::json!(text)).unwrap();
+            assert_eq!(read, status);
+        }
+        let later: IntroductionStatus =
+            serde_json::from_value(serde_json::json!("Paused")).unwrap();
+        assert_eq!(later, IntroductionStatus::Unknown);
     }
 }

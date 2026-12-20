@@ -99,6 +99,23 @@ impl Node {
             return true;
         };
         let (max_entries, max_bytes) = quota.capacity();
+        let cost = bytes.saturating_mul(TOKEN);
+        // A check before verification leaves the allowances as they are:
+        // the envelope may be forged in the name of the owner's member. It
+        // counts a refusal, as every envelope dropped for the quota counts.
+        if action == QuotaAction::Check {
+            let (entries, available_bytes) = self
+                .buckets
+                .get(&(channel.clone(), owner.clone()))
+                .map_or((max_entries, max_bytes), |bucket| {
+                    bucket.refilled(quota, now_ms)
+                });
+            let fits = max_entries.min(entries) >= TOKEN && max_bytes.min(available_bytes) >= cost;
+            if !fits {
+                self.throttled += 1;
+            }
+            return fits;
+        }
         let bucket = self
             .buckets
             .entry((channel.clone(), owner.clone()))
@@ -111,7 +128,6 @@ impl Node {
         bucket.at_ms = bucket.at_ms.max(now_ms);
         bucket.entries = max_entries.min(entries);
         bucket.bytes = max_bytes.min(available_bytes);
-        let cost = bytes.saturating_mul(TOKEN);
         if bucket.entries < TOKEN || bucket.bytes < cost {
             self.throttled += 1;
             return false;
@@ -134,5 +150,42 @@ impl Node {
             let (entries, bytes) = bucket.refilled(quota, now_ms);
             entries < max_entries || bytes < max_bytes
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use airc_crypto::suites::Classic;
+    use airc_crypto::{Registry, SeededEntropy, Suite};
+    use airc_net::PeerId;
+    use airc_proto::{ChannelId, TransportKind};
+
+    use super::{Quota, QuotaAction};
+
+    /// A check before verification, which a forged envelope can cause,
+    /// leaves every allowance as it was; a charge after it spends one.
+    #[test]
+    fn a_check_before_verification_leaves_the_allowances() {
+        let mut entropy = SeededEntropy::new(b"quota check");
+        let (_, owner) = Classic.sig_keygen(&mut entropy).unwrap();
+        let mut node = super::Node::new(
+            Registry::default(),
+            PeerId(vec![0]),
+            TransportKind::InMemory,
+            Box::new(entropy),
+        );
+        node.set_quota(Some(Quota {
+            burst_entries: 1,
+            entries_per_second: 1,
+            burst_bytes: 1 << 10,
+            bytes_per_second: 1 << 10,
+        }));
+        let channel = ChannelId::Group(airc_crypto::Digest::new(Classic::ID, vec![1; 32]));
+        assert!(node.admit(&channel, &owner, 100, 5, QuotaAction::Check));
+        assert!(node.buckets.is_empty());
+        assert!(node.admit(&channel, &owner, 100, 5, QuotaAction::Charge));
+        assert_eq!(node.buckets.len(), 1);
+        assert!(!node.admit(&channel, &owner, 100, 5, QuotaAction::Check));
+        assert_eq!(node.throttled(), 1);
     }
 }

@@ -26,6 +26,7 @@ mod peer_auth;
 mod quorum;
 mod revision;
 mod rotation;
+mod run;
 mod signed;
 mod subchannel;
 mod sync;
@@ -45,12 +46,15 @@ pub use encoding::{decode_strict, encode};
 pub use envelope::{
     DEMOTION_ENVELOPE_VERSION, DETACHABLE_ENVELOPE_VERSION, Envelope, FORGE_ENVELOPE_VERSION,
     FORWARD_VERSION, HISTORY_KEYS_ENVELOPE_VERSION, KEM_CONFIRMATION_VERSION,
-    LEGACY_ENVELOPE_VERSION, MAX_ENVELOPE_VERSION, OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION,
-    Verified,
+    LEGACY_ENVELOPE_VERSION, MAX_ENVELOPE_VERSION, NAMED_RECIPIENTS_ENVELOPE_VERSION,
+    OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION, RUN_ENVELOPE_VERSION, Verified,
 };
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
-pub use keys::{Chain, Detachable, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
+pub use keys::{
+    Chain, Detachable, EpochKeys, KeyBundle, KeyUpdate, Recipient, Sealed, Slot, Wrap,
+    recipient_name,
+};
 pub use limits::MAX_PEER_AUTH_PROOF_BYTES;
 pub use mailbox::{
     MailboxAddress, MailboxRegistration, MailboxRegistrationFrame, MailboxStatistics,
@@ -66,13 +70,16 @@ pub use quorum::{
 };
 pub use revision::{Reason, ReasonCode, Visibility, check_edit};
 pub use rotation::Rotation;
+pub use run::{ProofView as RunProofView, RunProof, begin_batch, run_pays};
 pub use signed::{Opened, Peeked, Signable, Signed, signing_input};
 pub use subchannel::{
     ChannelChange, ForgeLink, ForgeProvider, SubChange, SubOp, valid_repository, validate_sub_name,
 };
 pub use sync::{
-    AuthorLog, BARE_WIRE_VERSION, BareLog, JoinRequest, LogWindow, MIN_WIRE_VERSION, PeerRelease,
-    Summary, VersionNotice, WIRE_VERSION, Wire, supports_wire_version,
+    AuthorLog, BARE_WIRE_VERSION, BareLog, JoinRequest, KEYLESS_WIRE_VERSION, LogWindow,
+    MIN_WIRE_VERSION, NamedBare, NamedLog, NamedSummary, PeerRelease, Summary, SyncParts,
+    VersionNotice, WIRE_VERSION, Wire, author_name, cut_author, cut_author_key, join_author,
+    payload_channel, supports_wire_version,
 };
 
 /// Workspace release version with commit metadata when built from a Git checkout.

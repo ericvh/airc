@@ -85,7 +85,7 @@ pub(super) fn chronology(
         let divider = if previous.is_none_or(|(_, prior_day)| prior_day != day) {
             Some(day.map_or_else(
                 || "Date unavailable".into(),
-                |day| day.strftime("%A, %B %-d, %Y").to_string(),
+                |day| day.strftime(crate::time::DAY).to_string(),
             ))
         } else {
             None
@@ -96,7 +96,7 @@ pub(super) fn chronology(
                 day.is_some()
                     && day == prior_day
                     && item.author == prior.author
-                    && item.owner == prior.owner
+                    && item.owner_key() == prior.owner_key()
                     && item.author_kind == prior.author_kind
                     && item
                         .timestamp_ms

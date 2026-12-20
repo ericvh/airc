@@ -32,9 +32,9 @@ impl Channel {
         let Some(keys) = op.keys() else {
             return Ok(());
         };
-        let got: BTreeSet<&PublicKey> = keys.recipients().collect();
         if let Some((a, b)) = &self.direct {
-            return if got == BTreeSet::from([a, b]) {
+            let got: BTreeSet<&PublicKey> = keys.recipients().filter_map(|r| r.key()).collect();
+            return if !keys.is_named() && got == BTreeSet::from([a, b]) {
                 Ok(())
             } else {
                 Err(Reject::Keys)
@@ -54,7 +54,7 @@ impl Channel {
                 .filter(|identity| *identity != &envelope.author)
                 .collect();
             expected.insert(replacement);
-            return if keys.recipients().eq(expected) {
+            return if keys.is_for(expected) {
                 Ok(())
             } else {
                 Err(Reject::Keys)
@@ -90,6 +90,14 @@ impl Channel {
             AclOp::Rekey(keys) => keys.fresh,
             AclOp::Rotate { .. } => unreachable!("rotation checked separately"),
         };
+        // Recipients named by fingerprint (envelope version 22) are among
+        // the identities the operation can deliver to.
+        let Some(resolved) =
+            keys.recipient_keys(state.members.keys().chain(expected.iter().copied()))
+        else {
+            return Err(Reject::Keys);
+        };
+        let got: BTreeSet<&PublicKey> = resolved.iter().collect();
         let ok = if exact {
             keys.fresh && got == expected
         } else {
@@ -109,20 +117,39 @@ impl Channel {
         registry: &Registry,
     ) {
         if keys.fresh {
+            // Named recipients are members once the operation applies, or
+            // were before it.
+            let after = self.acl.state_at(std::slice::from_ref(id));
+            let before = self.acl.state_at(&envelope.auth);
+            let recipients = keys
+                .recipient_keys(
+                    after
+                        .members
+                        .keys()
+                        .chain(before.members.keys())
+                        .chain([&envelope.author]),
+                )
+                .unwrap_or_default();
             self.epochs
-                .insert(id.clone(), keys.recipients().cloned().collect());
+                .insert(id.clone(), recipients.into_iter().collect());
         }
         let slot = envelope.slot();
+        let named = keys.is_named();
+        let local = |wrap: &airc_proto::Wrap| {
+            locals
+                .iter()
+                .find(|(key, _)| wrap.recipient == airc_proto::Recipient::of(key, named))
+        };
         // Whether a local identity gained a key that can open a held entry.
         // The epoch this update creates seals none yet: an entry sealed
         // under it waits until the update is stored.
         let mut opens_more = false;
         for wrap in &keys.wraps {
-            let Some(secret) = locals.get(&wrap.recipient) else {
+            let Some((identity, secret)) = local(wrap) else {
                 continue;
             };
             let Ok(bundle) = wrap.open(slot, secret, registry) else {
-                self.failed.push((wrap.recipient.clone(), id.clone()));
+                self.failed.push((identity.clone(), id.clone()));
                 continue;
             };
             let fresh = bundle.fresh.filter(|_| keys.fresh).map(|k| (id.clone(), k));
@@ -130,7 +157,7 @@ impl Channel {
                 if !self.epochs.contains_key(&epoch) || !self.shares_archived_key(&epoch) {
                     continue;
                 }
-                let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
+                let ring = self.keyring.entry(identity.clone()).or_default();
                 match ring.get_mut(&epoch) {
                     None => {
                         opens_more |= epoch != *id;
@@ -219,12 +246,14 @@ impl Channel {
         keys: &EpochKeys,
         registry: &Registry,
     ) -> Option<bool> {
-        let (_, envelope, sealed) = self
+        let (id, _, _) = self
             .sealed_entries()
             .filter(|(_, _, sealed)| sealed.epoch == *epoch && sealed.chain == chain)
             .min_by_key(|(id, _, _)| *id)?;
-        let slot = envelope.slot();
-        Some(sealed.open(slot, keys, registry).is_ok())
+        // The held envelope may leave its content ciphertext out.
+        let envelope = self.full_envelope(id)?;
+        let sealed = envelope.body.sealed()?;
+        Some(sealed.open(envelope.slot(), keys, registry).is_ok())
     }
 
     /// The epochs and chains of the sealed entries held with their
@@ -244,10 +273,10 @@ impl Channel {
         let mut smallest: BTreeMap<(MsgId, Chain), (usize, MsgId)> = BTreeMap::new();
         let held: BTreeMap<&MsgId, &EpochKeys> = keys.iter().map(|(id, k)| (id, k)).collect();
         for (id, entry) in &self.entries {
-            let (Some(signed), Some(sealed)) = (&entry.signed, entry.envelope.body.sealed()) else {
+            let (true, Some(sealed)) = (entry.is_signed(), entry.envelope.body.sealed()) else {
                 continue;
             };
-            if !entry.envelope.has_body()
+            if !entry.has_body()
                 || self.outside_boundary(&entry.envelope.author, entry.envelope.seq)
                 || !self.archive_allows(id)
             {
@@ -259,6 +288,9 @@ impl Channel {
             {
                 continue;
             }
+            let Some(signed) = self.signed(id) else {
+                continue;
+            };
             let size = signed.payload().len();
             smallest
                 .entry((sealed.epoch.clone(), sealed.chain))
@@ -319,6 +351,7 @@ impl Channel {
             self.dirty.insert(me.clone());
             self.opened.clear();
             self.forget_refs();
+            self.forget_counted();
         }
         added
     }
@@ -381,14 +414,21 @@ impl Channel {
         registry: &Registry,
         recovery: &BTreeMap<PublicKey, BTreeSet<MsgId>>,
     ) {
+        let named = keys.is_named();
         for wrap in &keys.wraps {
-            let Some(epochs) = recovery.get(&wrap.recipient) else {
+            let Some((identity, epochs)) = recovery
+                .iter()
+                .find(|(key, _)| wrap.recipient == airc_proto::Recipient::of(key, named))
+            else {
                 continue;
             };
-            let Ok(bundle) = wrap.open(envelope.slot(), &locals[&wrap.recipient], registry) else {
+            let Some(secret) = locals.get(identity) else {
                 continue;
             };
-            let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
+            let Ok(bundle) = wrap.open(envelope.slot(), secret, registry) else {
+                continue;
+            };
+            let ring = self.keyring.entry(identity.clone()).or_default();
             let fresh = bundle
                 .fresh
                 .filter(|_| keys.fresh)
@@ -475,7 +515,7 @@ impl Channel {
             return Some(member.kem_key);
         }
         let own: Vec<MsgId> = self
-            .slots
+            .slots()
             .range((who.clone(), 0)..=(who.clone(), u64::MAX))
             .rev()
             .filter(|&(_, id)| {

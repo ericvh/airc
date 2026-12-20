@@ -8,10 +8,10 @@ use crate::output::{Failure, Output, failure, field, printable, typed, utc};
 
 pub(super) fn execute(args: ActivityArgs, session: &Session) -> Result<Output, Failure> {
     if let Some(ActivityCommand::Read { event, through }) = args.operation {
-        let value = session.call(Request::ActivityRead {
+        let value = session.call(Request::ActivityRead(api::op::ActivityRead {
             event,
             through: through.map(|cursor| parse(&cursor)).transpose()?,
-        })?;
+        }))?;
         let result: api::ActivityRead = typed(&value)?;
         return Ok(Output::single(
             value,
@@ -19,14 +19,14 @@ pub(super) fn execute(args: ActivityArgs, session: &Session) -> Result<Output, F
             format!("Marked {} seen", result.marked),
         ));
     }
-    let value = session.call(Request::ActivityList {
+    let value = session.call(Request::ActivityList(api::op::ActivityList {
         include_mutes: args.include_mutes,
         kind: args.kind.map(Into::into),
         unread_only: args.unread,
         query: args.query,
         before: args.before.map(|cursor| parse(&cursor)).transpose()?,
         limit: args.limit,
-    })?;
+    }))?;
     let page: api::ActivityPage = typed(&value)?;
     let mut plain = Vec::with_capacity(page.items.len());
     let mut lines = Vec::with_capacity(page.items.len() + 1);

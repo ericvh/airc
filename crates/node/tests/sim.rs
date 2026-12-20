@@ -17,8 +17,8 @@ use airc_proto::owner::OwnerKeys;
 use airc_proto::{
     AclOp, Body, Chain, ChannelId, ChannelScope, Content, ContractOp, Declaration, Delegation,
     Envelope, EpochKeys, Grant, HistoryAccess, IdemKey, KeyBundle, KeyUpdate, Mention,
-    MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed, Signed, Slot, TransportKind,
-    Wire, Wrap,
+    MentionTarget, MsgId, Observer, ParticipantKind, Recipient, Role, Sealed, Signed, Slot,
+    TransportKind, Wire, Wrap,
 };
 
 mod common;
@@ -35,6 +35,8 @@ mod bare_headers;
 mod behaviour;
 #[path = "sim/benchmark.rs"]
 mod benchmark;
+#[path = "sim/catch_up.rs"]
+mod catch_up;
 #[path = "sim/checkpoints.rs"]
 mod checkpoints;
 #[path = "sim/contracts.rs"]
@@ -45,7 +47,7 @@ mod format;
 mod keys;
 #[path = "sim/mailbox.rs"]
 mod mailbox;
-#[path = "sim/migration.rs"]
+#[path = "sim/migration/mod.rs"]
 mod migration;
 #[path = "sim/quorum.rs"]
 mod quorum;
@@ -105,6 +107,33 @@ struct World {
     sync9: BTreeSet<PeerId>,
     next_idem: u64,
     now_ms: u64,
+    /// Simulated time each round advances the clock by, after it runs.
+    /// Zero keeps the clock still, as most scenarios expect.
+    round_ms: u64,
+}
+
+/// Writes the nodes' diagnostics to stderr, filtered as `$AIRC_LOG`
+/// filters a daemon's, for example `AIRC_LOG=airc_node=debug`. Events
+/// carry the simulated time as `now_ms`.
+fn log_from_env() {
+    use tracing_subscriber::prelude::*;
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        let Some(targets) = std::env::var("AIRC_LOG")
+            .ok()
+            .and_then(|value| value.parse::<tracing_subscriber::filter::Targets>().ok())
+        else {
+            return;
+        };
+        let layer = tracing_subscriber::fmt::layer()
+            .with_writer(std::io::stderr)
+            .with_ansi(false)
+            .without_time();
+        let _ = tracing_subscriber::registry()
+            .with(layer)
+            .with(targets)
+            .try_init();
+    });
 }
 
 impl World {
@@ -117,6 +146,7 @@ impl World {
     }
 
     fn with_suite(seed: u64, registry: Registry, suite: SuiteId) -> Self {
+        log_from_env();
         Self {
             net: SimNet::new(seed),
             registry,
@@ -127,6 +157,7 @@ impl World {
             sync9: BTreeSet::new(),
             next_idem: 1 << 32,
             now_ms: NOW,
+            round_ms: 0,
         }
     }
 
@@ -173,31 +204,75 @@ impl World {
             for mut datagram in node.take_outbox() {
                 if self.sync9.contains(&datagram.from) && datagram.bytes.starts_with(RELEASE_PREFIX)
                 {
-                    datagram.bytes[RELEASE_PREFIX.len()] = airc_proto::MIN_WIRE_VERSION;
+                    let mut bytes = Vec::from(datagram.bytes);
+                    bytes[RELEASE_PREFIX.len()] = airc_proto::MIN_WIRE_VERSION;
+                    datagram.bytes = bytes.into();
                 }
                 if datagram.bytes.first() == Some(&airc_proto::WIRE_VERSION) {
                     if self.sync9.contains(&datagram.to) {
                         continue;
                     }
                     if self.sync9.contains(&datagram.from) {
-                        let wire = Wire::from_bytes(&datagram.bytes).unwrap();
-                        datagram.bytes = wire.to_bytes_as(airc_proto::MIN_WIRE_VERSION).unwrap();
+                        let mut wire = Wire::from_bytes(&datagram.bytes).unwrap();
+                        // A summary of sync 11 names authors; sync 9 needs
+                        // their keys, which the simulator knows.
+                        if let Wire::NamedSync {
+                            bindings,
+                            summaries,
+                            reply,
+                        } = wire
+                        {
+                            let keys: BTreeMap<_, _> = self
+                                .kems
+                                .keys()
+                                .map(|key| (airc_proto::author_name(key), key.clone()))
+                                .collect();
+                            wire = Wire::Sync {
+                                bindings,
+                                summaries: summaries
+                                    .into_iter()
+                                    .map(|named| named.resolve(|name| keys.get(name).cloned()))
+                                    .collect(),
+                                reply,
+                            };
+                        }
+                        datagram.bytes = wire
+                            .to_bytes_as(airc_proto::MIN_WIRE_VERSION)
+                            .unwrap()
+                            .into();
                     }
                 }
-                self.sent.push(datagram.bytes.clone());
+                self.sent.push(datagram.bytes.to_vec());
                 self.net.send(datagram);
             }
         }
     }
 
-    /// Delivers until the network is idle.
+    /// Delivers until the network is idle. Datagrams leave at once, so
+    /// each node is then told its responses have left, and continues full
+    /// ones as a driver would (ADR 0086).
     fn run(&mut self) {
-        self.flush();
-        while let Some(datagram) = self.net.deliver() {
-            if let Some(node) = self.nodes.get_mut(&datagram.to) {
-                node.handle(&datagram, self.now_ms);
+        loop {
+            self.flush();
+            while let Some(datagram) = self.net.deliver() {
+                if let Some(node) = self.nodes.get_mut(&datagram.to) {
+                    node.handle(&datagram, self.now_ms);
+                }
+                self.flush();
+            }
+            let peers: Vec<PeerId> = self.nodes.keys().cloned().collect();
+            let now_ms = self.now_ms;
+            for a in &peers {
+                for b in &peers {
+                    if a != b {
+                        self.node(a).responses_sent(b, now_ms);
+                    }
+                }
             }
             self.flush();
+            if self.net.in_transit() == 0 {
+                break;
+            }
         }
     }
 
@@ -215,6 +290,7 @@ impl World {
             }
         }
         self.run();
+        self.now_ms += self.round_ms;
     }
 
     fn settle(&mut self) {
@@ -305,7 +381,7 @@ impl World {
         let datagram = Datagram {
             from: from.clone(),
             to: to.clone(),
-            bytes: wire.to_bytes().unwrap(),
+            bytes: wire.to_bytes().unwrap().into(),
         };
         self.node(to).handle(&datagram, NOW);
     }
@@ -1035,7 +1111,7 @@ fn outsiders_receive_nothing_and_cannot_write() {
     let garbage = Datagram {
         from: e.clone(),
         to: a.clone(),
-        bytes: vec![0xff; 64],
+        bytes: vec![0xff; 64].into(),
     };
     world.node(&a).handle(&garbage, NOW);
     assert!(world.node(&a).take_outbox().is_empty());

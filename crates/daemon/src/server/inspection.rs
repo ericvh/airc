@@ -27,8 +27,18 @@ enum Entry {
     Received(Packet),
     Sending(Packet),
     Finished { sending: u64, success: bool },
-    // Only journal records need the full variable-sized API representation.
-    Recorded(Box<Event>),
+    // A journal record keeps its IDs, formatted only when the ring is read:
+    // a ring of recorded messages otherwise held two hexadecimal strings
+    // per message (ADR 0089).
+    Recorded(Box<Recorded>),
+}
+
+struct Recorded {
+    record: &'static str,
+    channel: Option<airc_proto::ChannelId>,
+    message: Option<MsgId>,
+    kind: Option<api::MessageKind>,
+    received: Option<u64>,
 }
 
 impl Entry {
@@ -40,7 +50,13 @@ impl Entry {
                 sending: *sending,
                 success: *success,
             },
-            Self::Recorded(record) => record.as_ref().clone(),
+            Self::Recorded(record) => Event::Recorded {
+                record: record.record.to_owned(),
+                channel: record.channel.as_ref().map(text::channel),
+                message: record.message.as_ref().map(text::message),
+                kind: record.kind,
+                received: record.received,
+            },
         }
     }
 }
@@ -221,27 +237,27 @@ impl Shared {
             let mut kind = None;
             let label = if record.envelope().is_some() {
                 let (group, id) = ids.next().expect("ID for every journal envelope");
-                channel = Some(text::channel(&group));
-                message = Some(text::message(&id));
                 kind = core.node.inspect_recorded(
                     &self.main,
                     &group,
                     &id,
                     airc_api::presentation::kind,
                 );
+                channel = Some(group);
+                message = Some(id);
                 "envelope"
             } else {
                 match record {
                     Stored::Retention { channel: id, .. } => {
-                        channel = Some(text::channel(id));
+                        channel = Some(id.clone());
                         "retention"
                     }
                     Stored::Subscription { channel: id, .. } => {
-                        channel = Some(text::channel(id));
+                        channel = Some(id.clone());
                         "subscription"
                     }
                     Stored::Renewal { channel: id, .. } => {
-                        channel = Some(text::channel(id));
+                        channel = Some(id.clone());
                         "renewal"
                     }
                     Stored::Fork(..) => "fork",
@@ -253,14 +269,13 @@ impl Shared {
                     _ => "other",
                 }
             };
-            self.inspection
-                .push(Entry::Recorded(Box::new(Event::Recorded {
-                    record: label.into(),
-                    channel,
-                    message,
-                    kind,
-                    received,
-                })));
+            self.inspection.push(Entry::Recorded(Box::new(Recorded {
+                record: label,
+                channel,
+                message,
+                kind,
+                received,
+            })));
         }
     }
 }

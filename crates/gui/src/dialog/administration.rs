@@ -1,4 +1,4 @@
-use airc_api::api::{Member, Request, Role};
+use airc_api::api::{Member, Request, Role, op};
 use egui::{Frame, Label, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::theme::{self, caption};
@@ -80,13 +80,13 @@ impl RoleForm {
     }
 
     fn change_role(&self, member: &RoleChange, previous: Option<Role>) -> Request {
-        Request::ChannelChangeMemberRole {
+        Request::ChannelChangeMemberRole(op::ChannelChangeMemberRole {
             channel: self.channel.clone(),
             identity: member.identity.clone(),
             role: self.role,
             previous,
             idem: None,
-        }
+        })
     }
 }
 
@@ -148,11 +148,11 @@ impl LeaseRelease {
         ui.label(caption(
             "The arbiter ends the lease after it receives the release.",
         ));
-        Request::LeaseRelease {
+        Request::LeaseRelease(op::LeaseRelease {
             channel: channel.to_owned(),
             contract: self.contract.clone(),
             request: self.request.clone(),
             idem: None,
-        }
+        })
     }
 }

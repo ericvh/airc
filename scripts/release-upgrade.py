@@ -94,7 +94,8 @@ class Peer:
 
     def history(self, channel):
         page = self.call("message", "read", channel, "--after", "0", "--limit", "1000")
-        return [item["text"] for item in page["items"] if item["kind"] == "chat"]
+        # A chat message leaves its kind out in API version 2.
+        return [item["text"] for item in page["items"] if item.get("kind", "chat") == "chat"]
 
     def noticed(self, remote):
         return any(item["peer"] == remote["endpoint"] and item["layer"] == "sync"

@@ -264,14 +264,14 @@ mod tests {
 
     #[test]
     fn api_debug_keeps_operations_but_omits_bearers() {
-        use crate::api::{Call, ContactReference, Error, Invite, Request, Response};
+        use crate::api::{Call, ContactReference, Error, Invite, Request, Response, op};
 
-        let join = Request::ChannelJoin {
+        let join = Request::ChannelJoin(op::ChannelJoin {
             channel: INVITATION.to_owned(),
-        };
-        let resolve = Request::ContactResolve {
+        });
+        let resolve = Request::ContactResolve(op::ContactResolve {
             token: CONTACT_TOKEN.to_owned(),
-        };
+        });
         assert_eq!(format!("{join:?}"), "Request { op: \"channel_join\", .. }");
         assert_eq!(
             format!("{resolve:?}"),

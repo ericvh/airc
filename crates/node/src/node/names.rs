@@ -8,6 +8,7 @@ use airc_crypto::PublicKey;
 use airc_net::{Datagram, PeerId};
 use airc_proto::{Delegation, NameAdvertisement, SignedName, decode_strict};
 
+use super::bounded::{MAX_PEERS, make_room};
 use super::{Error, Node};
 
 /// How long a received name stays after its frame was last received.
@@ -18,9 +19,6 @@ const SEND_INTERVAL_MS: u64 = 5_000;
 /// endpoint, whatever the outcome of the first. A frame identical to the
 /// one last accepted is not checked again.
 const VERIFY_INTERVAL_MS: u64 = SEND_INTERVAL_MS / 2;
-/// Most endpoints whose names, whose last frame sent, or whose last
-/// signature check within [`VERIFY_INTERVAL_MS`] are kept.
-const MAX_PEERS: usize = 256;
 
 /// A signature check of a frame from one endpoint.
 #[derive(Clone, Copy)]
@@ -111,20 +109,10 @@ impl Names {
         if !self.attempts.contains_key(from) && self.attempts.len() >= MAX_PEERS {
             self.expire_attempts(now_ms);
         }
-        if !self.attempts.contains_key(from) && self.attempts.len() >= MAX_PEERS {
-            let evicted = priority
-                .then(|| {
-                    self.attempts
-                        .iter()
-                        .filter(|(_, attempt)| !attempt.priority)
-                        .min_by_key(|(_, attempt)| attempt.at_ms)
-                        .map(|(peer, _)| peer.clone())
-                })
-                .flatten();
-            let Some(evicted) = evicted else {
-                return false;
-            };
-            self.attempts.remove(&evicted);
+        let evictable =
+            |attempt: &Attempt| (priority && !attempt.priority).then_some(attempt.at_ms);
+        if !make_room(&mut self.attempts, from, MAX_PEERS, evictable) {
+            return false;
         }
         self.attempts.insert(
             from.clone(),
@@ -168,20 +156,9 @@ impl Names {
         if self.superseded(name) {
             return;
         }
-        if !self.received.contains_key(from) && self.received.len() >= MAX_PEERS {
-            let evicted = priority
-                .then(|| {
-                    self.received
-                        .iter()
-                        .filter(|(_, held)| !held.priority)
-                        .min_by_key(|(_, held)| held.seen_ms)
-                        .map(|(peer, _)| peer.clone())
-                })
-                .flatten();
-            let Some(evicted) = evicted else {
-                return;
-            };
-            self.received.remove(&evicted);
+        let evictable = |held: &Received| (priority && !held.priority).then_some(held.seen_ms);
+        if !make_room(&mut self.received, from, MAX_PEERS, evictable) {
+            return;
         }
         let previous = self.received.insert(
             from.clone(),
@@ -288,11 +265,13 @@ impl Node {
             .sent
             .get(peer)
             .is_some_and(|sent| now_ms.saturating_sub(*sent) < SEND_INTERVAL_MS)
-            || (!names.sent.contains_key(peer) && names.sent.len() == MAX_PEERS)
         {
             return false;
         }
         let frame = frame.clone();
+        if !make_room(&mut self.names.sent, peer, MAX_PEERS, |_| None::<u64>) {
+            return false;
+        }
         self.names.sent.insert(peer.clone(), now_ms);
         self.send_bytes(peer, frame);
         true
@@ -433,7 +412,8 @@ mod tests {
                 name: signed,
             }
             .to_bytes()
-            .unwrap(),
+            .unwrap()
+            .into(),
         }
     }
 
@@ -545,9 +525,7 @@ mod tests {
         assert_eq!(bob.peer_name(&ada).unwrap().name, "Ada L.");
 
         // An invalid frame after the interval is checked and dropped.
-        let mut forged = frame(&ada, b"ada", "Eve");
-        let at = forged.bytes.len() - 1;
-        forged.bytes[at] ^= 1;
+        let forged = forged(&ada, b"ada", "Eve", 1);
         bob.handle(&forged, 2 * VERIFY_INTERVAL_MS);
         assert_eq!(bob.peer_name(&ada).unwrap().name, "Ada L.");
 
@@ -562,8 +540,9 @@ mod tests {
     /// flipped: it decodes and fails verification.
     fn forged(endpoint: &PeerId, seed: &[u8], name: &str, revision: u64) -> Datagram {
         let mut forged = frame_at(endpoint, seed, name, revision);
-        let at = forged.bytes.len() - 1;
-        forged.bytes[at] ^= 1;
+        let mut bytes = Vec::from(forged.bytes);
+        *bytes.last_mut().unwrap() ^= 1;
+        forged.bytes = bytes.into();
         forged
     }
 
@@ -750,7 +729,7 @@ mod tests {
                 &Datagram {
                     from: from.clone(),
                     to: PeerId(vec![2; 32]),
-                    bytes,
+                    bytes: bytes.into(),
                 },
                 0,
                 || true,

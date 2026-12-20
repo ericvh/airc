@@ -6,9 +6,10 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
+- A datagram is a container that is neither hashed nor signed: trailing bytes are rejected, and the signed payloads inside it are held to the canonical rule; the datagram itself is not encoded again to compare ([ADR 0089](adr/0089-carry-text-not-overhead.md)). (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`.
 - The sync version is the first byte of each sync datagram. This build
-  writes sync 10, reads sync 9 and 10, and refuses other versions.
+  writes sync 11, reads sync 9 to 11, and refuses other versions.
   [Version notices](#version-notices) have separate fixed framing.
   (stateless) A peer on sync 8 or earlier receives a version notice and
   syncs nothing until it upgrades.
@@ -16,15 +17,18 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 | Sync version | Change | This build |
 |---|---|---|
 | 9 | Envelopes of version 21, and a header of version 21 without its body | Reads; writes to a peer that sends sync 9 or advertises it |
-| 10 | A summary reports bare positions, headers held without the body the replica still wants, with the ID at the end of each range. Not breaking: envelopes, entries, and channels are unchanged | Writes |
+| 10 | A summary reports bare positions, headers held without the body the replica still wants, with the ID at the end of each range. Not breaking: envelopes, entries, and channels are unchanged | Reads; writes to a peer that sends sync 10 or advertises it |
+| 11 | An envelope batch carries each author's key once, and each envelope's payload without it, and also leaves out each key update recipient's key that the batch holds more than once; the receiver puts the keys back, so payloads, IDs and signatures are unchanged. A batch whose keys would join to more than a datagram's 2 MiB is refused. A summary names each author by a 48-byte fingerprint of its suite and key instead of the key; window bounds keep their keys ([ADR 0089](adr/0089-carry-text-not-overhead.md)). An envelope of version 23 travels with its run proof's position, count and path, and the batch carries each run's signature once ([ADR 0090](adr/0090-signed-runs.md)). Not breaking | Writes |
 
 A node writes to a peer the higher of the supported sync version that
 peer last sent and the one its [release advertisement](#version-notices)
-reports, at most sync 10, and sync 10 when it knows neither. Each peer of
+reports, at most sync 11, and sync 11 when it knows neither. Each peer of
 a pair writes the version it last received, so the advertisement is what
-returns a pair to sync 10 after one of them upgrades from sync 9. Sync 9
-is sync 10 without the summaries' bare positions; every other message
-encodes the same. A peer on sync 9 is served as before: it reports no
+returns a pair to the newer version after one of them upgrades. Sync 10
+is sync 11 with every envelope of a batch carrying its author's key and
+summaries naming authors by key, and
+sync 9 is sync 10 without the summaries' bare positions; every other
+message encodes the same. A peer on sync 9 is served as before: it reports no
 bare positions, and this node's own headers held without a body it still
 wants are not offered to it. [Wire definitions](../crates/proto/src/sync.rs)
 
@@ -45,6 +49,8 @@ checked against its signed version after decryption. (stateless)
 | 19 | `HistoryKeys` | Yes |
 | 20 | `Subchannel` entries that set a forge or publish a channel guide: `SubOp::Channel` and `SubChange::Forge` | Yes |
 | 21 | `Chat`, `Reaction`, `BlobChunk`, `Edit`, `Retract`, `ModerationNotice`, and `Acl(ChannelPolicy)`. Every sealed body is detachable | Yes |
+| 22 | `Acl` operations of a group channel whose key update names each recipient by the SHA-384 fingerprint of its key (`airc/wrap-recipient/v1`), 48 bytes, which the membership the operation cites holds | Yes |
+| 23 | The bodies of 21, signed in a run: the signature is a `RunProof` | Yes, for messages one request writes where a run pays |
 
 Envelopes of versions 17 to 20 that carry `Chat`, `Reaction`, or
 `BlobChunk` stay readable and valid. This build writes those bodies in
@@ -56,6 +62,37 @@ that predate the guide can retain and forward the signed envelope and
 track its log position. A guide reader decodes the inner change after
 decrypting it. The highest supported envelope version remains 21, and
 the sync encoding is unchanged.
+
+Protocol revision 23 adds envelope version 22: a group channel's key
+update names its recipients instead of carrying their keys, so a key
+update for 256 hybrid recipients is 327 KB instead of 840 KB
+([ADR 0089](adr/0089-carry-text-not-overhead.md)). A replica resolves
+each name among the identities the operation can deliver to: the members
+at the membership it cites, a grant's subject, a rotation's replacement,
+and its author; a name that resolves to none of them fails the
+recipient check. A direct channel's key updates keep carrying the keys,
+which tell each party the other's. Builds before revision 23 refuse an
+envelope of version 22: a member on such a build cannot open an epoch
+that a version 22 update creates until it upgrades. This break for
+mixed channels was agreed with ADR 0089. Envelopes of earlier versions
+stay valid, and this build still reads key updates that carry keys.
+
+Protocol revision 24 adds envelope version 23, signed in runs
+([ADR 0090](adr/0090-signed-runs.md)). An author signs consecutive
+entries of its log in one channel, at most 64, once: a signature over the
+root of a Merkle tree of their IDs, built as RFC 9162 builds one, with
+leaves under `airc/run-leaf/v1` and inner nodes under `airc/run-node/v1`.
+The signature covers `(channel, author, first, count, root)` under
+`airc/run/v1`. An entry's signature field holds its `RunProof { first,
+count, path, signature }`; its ID covers its header, as version 21's
+does. Verification folds the path from the entry's leaf at position
+`seq - first` to the root and checks the signature, so each entry
+verifies alone; a receiver checks one run's signature once. (stateless)
+A node writes the messages one request writes as runs where that carries
+fewer bytes than signing each: where a signature is longer than an
+entry's share of it and its path. Hybrid and post-quantum signatures
+are; classic ones are not, and a classic batch signs each message. Builds
+before revision 24 refuse an envelope of version 23.
 
 An envelope of any other version does not verify.
 [Envelope validation](../crates/proto/src/envelope.rs)
@@ -194,6 +231,7 @@ A group channel's genesis sets `max_hops` (default 8); direct channels use the d
 A node bounds what it accepts from peers per owner and channel: a token bucket of entries and of bytes (default: 4096 entries and 16 MiB at once, 32 entries and 128 KiB per second sustained). Identity keys are free to create, so the bound is on the owner key.
 
 - An entry over the quota is not stored and not forwarded. It is offered again by later sync rounds and accepted when the bucket has refilled.
+- The bucket is asked before the signature is checked, using the author named in the unverified header, and charged only once the entry is stored. A refused entry costs no verification ([ADR 0089](adr/0089-carry-text-not-overhead.md)).
 - Only an entry that is stored uses up allowance. One that is refused or held back uses none, so replaying an owner's entries to a node does not spend that owner's allowance there. Entries of non-members are not metered: they are refused, or held back within the bound on held-back entries.
 - All identities of one owner share the allowance. An owner whose agents together write faster than the sustained rate falls behind at its peers by the difference.
 - A quota is local policy. It delays entries and never decides validity, so replicas still converge.
@@ -767,7 +805,7 @@ Admission depends on the mode:
 ## Sync
 
 Each of the six `Wire` message types is sent as one datagram. The sync version
-byte comes first, followed by the canonical encoding.
+byte comes first, followed by the encoding.
 [Wire definitions](../crates/proto/src/sync.rs)
 
 | Message | Content |
@@ -786,6 +824,12 @@ byte comes first, followed by the canonical encoding.
   retention cutoff and the effective floor known to its sender. Both ends
   use signed epoch creation times to skip content below the floor.
 - A summary lists the sub-channel announcement IDs the sender wants to receive and, per author, the held positions as ranges and the ID at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
+- Since sync 11, a summary names each author by `author_name`, a SHA-384
+  fingerprint of its suite and key, instead of the key. The receiver
+  resolves the names of the authors whose entries it holds and leaves the
+  others out: nothing it sends or asks for depends on an author it holds
+  nothing of. Window bounds keep their keys, since windows are ordered by
+  key.
 - Since sync 10, a summary also lists, per author, its bare positions as
   ranges, with the ID of the header at the end of each range: headers held
   without a body that the sender still wants (see
@@ -807,14 +851,25 @@ byte comes first, followed by the canonical encoding.
 - On `Sync`, a peer records the identities whose bindings name the sending
   endpoint and are unexpired and authorized. Each use of a cached binding
   for summaries, pushed entries, or history fetches checks its expiry.
-  A sender repeats its bindings in every `Sync` frame; a node verifies the
-  signature of the same bytes once, keeping the 256 bindings received
-  most recently, and checks expiry, endpoint, and authorization each time.
+  A sender includes its bindings in the frames of a round until the peer
+  shows it holds them, by summarizing a page with held positions to the
+  sender, which it does only for an identity it knows; again when an
+  identity is added, removed or renewed; when a peer that shares a
+  channel with it sends a `Sync` without summaries; and at least every
+  60 s. A keyless mailbox has no identities and never shows it, so it
+  receives them in every round ([ADR 0089](adr/0089-carry-text-not-overhead.md)).
+  A node verifies the signature of the same bytes once, keeping the 256
+  bindings received most recently, and checks expiry, endpoint, and
+  authorization each time.
   The peer sends the envelopes the sender lacks and may read and answers
-  with its own `Sync` unless `reply` is set. One exchange brings two peers
-  that know each other's identities up to date. First contact takes two.
+  with its own `Sync` unless `reply` is set, or unless it started a sync
+  round that carried a summary page to the sender in the past 2 s: its
+  rounds already ask for what it lacks
+  ([ADR 0086](adr/0086-paced-catch-up.md)). One exchange brings
+  two peers that know each other's identities up to date. First contact
+  takes two.
 - If an advertised head, or the ID at the end of an advertised bare range, differs from the envelope held at that position, the response prioritizes the conflicting envelope before backfill so that a shared prefix cannot delay fork evidence.
-- A newly stored envelope is forwarded at once to connected endpoints that may read it. A tagged envelope goes only to endpoints that requested its sub-channel.
+- A newly stored envelope is forwarded to connected endpoints that may read it, when the driver next takes the node's outbound datagrams: envelopes stored in one event share frames. A tagged envelope goes only to endpoints that requested its sub-channel. An envelope received from a peer is forwarded only within `RELAY_WINDOW_MS` (60 s) of its timestamp; an older one, as a returning member's catch-up is, reaches each other peer through that peer's own sync ([ADR 0089](adr/0089-carry-text-not-overhead.md)).
 - What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. Of a channel closed by an applied cutover, an identity seated in the successor whose owner is entitled to the source's history is also sent the entries inside the boundary that its owner's keys open, and entries outside the boundary go to no one. This saves transfer and is not a confidentiality mechanism. [Source ciphertext for successor seats](succession.md#source-ciphertext-for-successor-seats)
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node, and so is a joined direct channel that no local identity is a party to and of which the node holds no key operation yet. This reveals interest in the channel ID.
 - A member that has yet to receive its first direct envelope cannot
@@ -831,17 +886,38 @@ byte comes first, followed by the canonical encoding.
   the domain and the whole payload, so it is the same entry, verified when
   stored. Any other is verified from the same decoding and ID. An entry the node signs itself is admitted without verifying the
   signature it has just made. Every other envelope is verified.
-- A response carries at most 256 envelopes, in arrival order after any
-  conflicting heads. A replica that holds nothing in the requested page
+- A response carries at most 256 envelopes, after any conflicting heads. A replica that holds nothing in the requested page
   beyond what the summary reports, and no conflicting head, answers
   without walking its log. When the positions the summary lacks number at
   most 256, it looks them up by position and orders them from the end of
-  its log. Otherwise it walks the log from the start twice until the
+  its log. Otherwise, of the entries it holds with their body, it sends
+  first the membership and key operations the peer lacks, since content
+  citing them waits until they arrive, then up to 128 entries taken from
+  the newest end of its log, so that a short connection reaches the recent
+  conversation ([ADR 0084](adr/0084-end-to-end-performance.md#first-workload--catch-up-during-a-30-second-connection)).
+  It then walks the log from the start twice until the
   response is full: first for entries it holds with their body, then for
   headers it holds alone. A sync 9 peer does not report bare positions,
   and the first pass keeps headers it may already hold from filling every
   response. The second pass skips, for a sync 9 peer, headers whose body
   this replica still wants, as the lookup by position does.
+- A response passes over entries sent to the same peer in the same
+  channel that may still be in transit, and fills with others
+  ([ADR 0086](adr/0086-paced-catch-up.md)). An entry is offered again
+  once the peer reports holding it, or once two of the peer's summaries
+  cover its position without reporting it; all of them are offered again
+  30 s after the oldest was sent. While 4,096 or more such entries are
+  remembered for a peer and channel, responses there carry no further
+  entries. The conflicting envelopes that prove a fork are never passed
+  over.
+- While the driver still holds earlier responses to a peer unsent, the
+  node answers that peer's summaries with conflicting envelopes only, and
+  those summaries do not count towards the loss of entries in transit.
+- When the driver reports that its responses to a peer have been sent,
+  the node answers again that peer's latest page of each channel that it
+  held back or answered with a full response, at most 16 per peer,
+  passing over entries in transit. A new summary of a channel replaces
+  the pages kept for it.
 
 ### Owner history control frames
 

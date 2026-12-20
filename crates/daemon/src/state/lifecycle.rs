@@ -36,8 +36,7 @@ pub fn approve_lifecycle(
     let mut node = offline_authority(paths, registry, |node| {
         node.add_identity(identity.clone(), kem, &chain, at)?;
         saved.track_channels(node);
-        node.restore_journal(contents.checkpoint.as_ref(), contents.records)?;
-        node.restored();
+        contents.restore(node)?;
         crate::history_files::restore(paths, node);
         Ok::<(), Error>(())
     })?;

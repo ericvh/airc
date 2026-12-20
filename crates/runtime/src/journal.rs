@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use airc_node::{Checkpoint, JournalClosures, Node, PreparedLifecycleReceipt, Stored};
-use airc_proto::{ChannelId, decode_strict, encode};
+use airc_proto::{ChannelId, MsgId, decode_strict, encode};
 
 use airc_state::{Error, Paths, io_at};
 
@@ -26,6 +26,40 @@ pub struct JournalContents {
     pub checkpoint: Option<airc_node::Checkpoint>,
     /// Records written after the checkpoint.
     pub records: Vec<Stored>,
+    /// Reads the journal's checkpoint rows back for the node, so that it
+    /// keeps no saved signed envelope in memory (ADR 0089).
+    pub rows: Option<Arc<dyn airc_node::SavedRows>>,
+}
+
+/// The rows of a journal's checkpoints, read on a connection of their own.
+struct StoreRows(airc_store::RowReader);
+
+impl airc_node::SavedRows for StoreRows {
+    fn row(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.0.row(key).ok().flatten()
+    }
+
+    fn read(&self, key: &[u8]) -> Result<Option<Vec<u8>>, airc_node::RowUnreadable> {
+        self.0.row(key).map_err(|error| {
+            tracing::warn!(%error, "a checkpoint row could not be read");
+            airc_node::RowUnreadable
+        })
+    }
+}
+
+impl JournalContents {
+    /// Replay the checkpoint and tail, then release the encoded rows before
+    /// the driver starts serving. A mailbox can otherwise retain them until
+    /// the end of its long-running task.
+    pub fn restore(self, node: &mut Node) -> airc_node::Result<()> {
+        if let Some(rows) = self.rows {
+            node.read_saved_rows(rows);
+        }
+        node.restore_journal(self.checkpoint.as_ref(), self.records)?;
+        drop(self.checkpoint);
+        node.restored();
+        Ok(())
+    }
 }
 
 /// The result of checking a proof and committing any receipt evidence.
@@ -225,6 +259,7 @@ impl Journal {
             _ => Err("this build holds no upgrade from that version".to_owned()),
         };
         let (log, held) = airc_store::Log::open_upgrading(&path, &mut upgrade)?;
+        let rows: Arc<dyn airc_node::SavedRows> = Arc::new(StoreRows(log.row_reader()?));
         let records = held
             .records
             .iter()
@@ -253,6 +288,7 @@ impl Journal {
                     removed: BTreeSet::new(),
                 }),
                 records,
+                rows: Some(rows),
             },
         ))
     }
@@ -285,6 +321,48 @@ impl Journal {
     /// Appends records and flushes them to the device.
     pub fn append(&mut self, records: &[Stored]) -> Result<(), Error> {
         self.append_with_private(records, None)
+    }
+
+    /// Appends records as [`Journal::append`] does, with each envelope
+    /// record, whose channel and ID `ids` gives in order, written as the
+    /// entry's checkpoint row and a record that names the row: each entry
+    /// is written once (ADR 0089).
+    pub fn append_entries(
+        &mut self,
+        node: &mut Node,
+        records: &[Stored],
+        ids: &[(ChannelId, MsgId)],
+    ) -> Result<(), Error> {
+        let malformed = || Error::Malformed(self.path.clone());
+        let mut ids = ids.iter();
+        let mut rows = Vec::new();
+        let mut written = Vec::new();
+        let encoded = records
+            .iter()
+            .map(|record| {
+                if record.envelope().is_some() {
+                    let (channel, id) = ids.next().ok_or_else(malformed)?;
+                    if let Some(entry_rows) = node.stored_rows(record, channel, id) {
+                        rows.extend(entry_rows.map_err(|_| malformed())?);
+                        written.push((channel.clone(), id.clone()));
+                        return encode(&Stored::SavedEnvelope(id.clone())).map_err(|_| malformed());
+                    }
+                }
+                encode(record).map_err(|_| malformed())
+            })
+            .collect::<Result<Vec<Vec<u8>>, Error>>()?;
+        if encoded.is_empty() {
+            return Ok(());
+        }
+        self.log().append_with_rows(
+            encoded.iter().map(Vec::as_slice),
+            rows.iter()
+                .map(|(key, value)| airc_store::Change::Put(key, value)),
+            None,
+        )?;
+        self.tail_len = self.tail_len.saturating_add(encoded.len());
+        node.rows_written(&written);
+        Ok(())
     }
 
     /// Commits private local updates and node records together.
@@ -646,16 +724,19 @@ impl Journal {
 
     /// Periodically replaces the tail with the node's current replica state.
     pub fn checkpoint_if_due(&mut self, node: &mut Node) -> Result<(), Error> {
-        if self.checkpoint_due(node) {
+        if self.checkpoint_due_after(node, 0) {
             self.checkpoint(node)?;
         }
         Ok(())
     }
 
-    /// Whether the tail holds the larger of [`CHECKPOINT_INTERVAL`] records
-    /// and one [`CHECKPOINT_FRACTION`]th of the entries `node` holds.
-    fn checkpoint_due(&self, node: &Node) -> bool {
-        self.tail_len >= CHECKPOINT_INTERVAL.max(node.held_entries() / CHECKPOINT_FRACTION)
+    /// Whether the tail including this event reaches the larger of the
+    /// minimum interval and the proportional interval.
+    pub(crate) fn checkpoint_due_after(&self, node: &Node, additional: usize) -> bool {
+        // Most driver events append nothing. Avoid walking every channel
+        // until the tail can possibly qualify for a checkpoint.
+        let len = self.tail_len.saturating_add(additional);
+        len >= CHECKPOINT_INTERVAL && len >= node.held_entries() / CHECKPOINT_FRACTION
     }
 
     /// Writes a checkpoint that subsumes all records in the tail: the
@@ -1156,9 +1237,18 @@ mod tests {
         let checkpoint = contents.checkpoint.as_ref().unwrap();
         assert!(contents.records.is_empty());
         assert_eq!(
-            checkpoint.rows.len(),
+            checkpoint
+                .rows
+                .keys()
+                .filter(|key| Checkpoint::is_entry_row(key))
+                .count(),
             2,
             "only the live group and its message remain"
+        );
+        assert_eq!(
+            checkpoint.rows.len(),
+            3,
+            "and the row of the live group's author's key, not the deleted group's"
         );
         node.restore_journal(Some(checkpoint), contents.records)
             .unwrap();
@@ -1250,9 +1340,8 @@ mod tests {
                 1 + sent,
             )
             .unwrap();
-            journal.append(&node.take_stored()).unwrap();
-            peak.observe(JournalSizes::read(&paths));
-            if journal.checkpoint_due(&node) {
+            let records = node.take_stored();
+            if journal.checkpoint_due_after(&node, records.len()) {
                 let start = Instant::now();
                 let changes = node.checkpoint_changes().unwrap();
                 journal.write_checkpoint(&mut node, &changes).unwrap();
@@ -1266,6 +1355,9 @@ mod tests {
                 checkpoints += 1;
                 peak.observe(JournalSizes::read(&paths));
                 journal.compact().unwrap();
+                peak.observe(JournalSizes::read(&paths));
+            } else {
+                journal.append(&records).unwrap();
                 peak.observe(JournalSizes::read(&paths));
             }
         }
@@ -1335,8 +1427,12 @@ mod tests {
                 )
                 .unwrap();
                 let start = Instant::now();
-                journal.append(&node.take_stored()).unwrap();
-                journal.checkpoint_if_due(&mut node).unwrap();
+                let records = node.take_stored();
+                if journal.checkpoint_due_after(&node, records.len()) {
+                    journal.checkpoint(&mut node).unwrap();
+                } else {
+                    journal.append(&records).unwrap();
+                }
                 let compacting = Instant::now();
                 if background {
                     journal.compact_if_due();

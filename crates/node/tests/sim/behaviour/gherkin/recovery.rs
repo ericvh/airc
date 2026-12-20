@@ -228,7 +228,7 @@ fn retained_delivery(s: &mut Scenario) {
         };
         assert_eq!(source, h.source.source);
         assert_eq!(cutover, succession.migration);
-        assert_eq!(wrap.recipient, h.key);
+        assert!(wrap.recipient.is(&h.key));
     }
 }
 
@@ -253,7 +253,14 @@ fn purge_source(s: &mut Scenario) {
 fn successor_checkpoint(s: &mut Scenario) {
     let h = s.recovery.as_ref().unwrap();
     let checkpoint = h.saved.checkpoint();
-    assert_eq!(checkpoint.rows.len(), h.successor_ids.len());
+    assert_eq!(
+        checkpoint
+            .rows
+            .keys()
+            .filter(|key| airc_node::Checkpoint::is_entry_row(key))
+            .count(),
+        h.successor_ids.len()
+    );
     assert!(
         checkpoint == h.device.checkpoint().unwrap(),
         "incremental purge differs from a full checkpoint"

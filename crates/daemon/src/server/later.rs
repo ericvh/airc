@@ -29,7 +29,7 @@ impl Shared {
                 .is_none()
         {
             return Err(api::Error::new(
-                "not_found",
+                api::code::NOT_FOUND,
                 "message is unavailable in local history",
             ));
         }

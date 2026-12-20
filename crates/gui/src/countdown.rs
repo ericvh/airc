@@ -165,12 +165,9 @@ pub(crate) fn left(at_ms: u64, now_ms: u64) -> String {
 /// The line under a countdown message: the time left, and the time it
 /// ends by the reader's clock.
 pub(crate) fn line(ctx: &egui::Context, at_ms: u64, now_ms: u64) -> String {
-    let clock = crate::preferences::Preferences::get(ctx).time_format();
-    let ends = crate::theme::timestamp(at_ms).map_or_else(String::new, |at| {
-        at.to_zoned_datetime(jiff::tz::TimeZone::system())
-            .strftime(&format!("%b %-d, {clock}"))
-            .to_string()
-    });
+    let ends = crate::time::Local::of(ctx)
+        .date_time(at_ms)
+        .unwrap_or_default();
     format!("{} · {ends}", left(at_ms, now_ms))
 }
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Implemented with opt-in host clients. The local API, CLI, and MCP tools expose the inbox snapshot
+Accepted on 2026-12-13. Implemented with opt-in host clients. The local API, CLI, and MCP tools expose the inbox snapshot
 and scoped change wait. The inbox resource supports both MCP
 subscription lifecycles. The daemon, CLI, MCP, and desktop share
 notification mutes. Primary MCP connections can redeem full and compact
@@ -16,6 +16,9 @@ cover the tool-only path. [Isolated subscription trials](#isolated-subscription-
 cover operator-owned subscriptions, delivery and handling.
 Shared daemon mutes replace the client-local rules in
 [ADR 0034](0034-desktop-notifications.md).
+An [amendment proposed on 2026-12-18](#proposed-amendment-wake-sessions-that-a-person-also-drives)
+plans wake-up for interactive sessions and delivery during an active turn.
+It is not implemented.
 
 ## Context
 
@@ -280,6 +283,75 @@ CLI consumer.
 4. Close the recorded gaps in authorized agent workflows, including bearer
    admission. Verify the complete tool-only path on both hosts before
    calling the overhaul complete.
+
+### Proposed amendment: wake sessions that a person also drives
+
+Proposed on 2026-12-18. Not implemented. Tracked in
+[#82](https://github.com/hugoferreira/airc/issues/82) and
+[#83](https://github.com/hugoferreira/airc/issues/83).
+
+[Issue #31](https://github.com/hugoferreira/airc/issues/31) describes four
+interactive Codex agents that coordinate a library release across machines
+while one operator supervises them. The operator types into each session
+and wants to leave the agents to coordinate, then rejoin the same
+conversations. Without a wake-up route, the operator prompts each idle
+agent to read its inbox. The wake-up client above refuses this setup,
+because it requires exclusive ownership of the session and every
+submission to it. The requester ranks a new turn for an idle session
+first and delivery during an active turn second, chosen by the agent.
+
+The Codex CLI 0.177.4 App Server schema, generated on 2026-12-18, adds to
+what the 0.175.0 schema offered:
+
+- A thread status is `idle`, `active` with `waitingOnApproval` or
+  `waitingOnUserInput`, `notLoaded`, or `systemError`. `thread/status/changed`
+  reports each change.
+- `turn/start` on an active thread still steers that turn. `turn/steer`
+  requires `expectedTurnId` and fails when that turn is not active.
+  `turn/interrupt` ends a named turn.
+- `codex app-server daemon` runs a local app server, and
+  `codex app-server proxy` connects stdio to its control socket.
+  `thread/queue/changed` reports a per-thread submission queue.
+- A subagent is its own thread, whose source names `parent_thread_id`.
+  The parent's collaboration tools include `wait`.
+
+The schema does not establish whether an interactive `codex` session runs
+on the shared daemon, how the submission queue orders input from two
+clients, or whether a supervising thread is idle while its subagents run.
+
+The plan, in order:
+
+1. **Active-turn waits.** The cooperation skill keeps a turn open on
+   `inbox_wait` while a reply it needs is outstanding, bounded by a
+   deadline or cancellation. This needs no host change.
+2. **Trials on Codex CLI 0.177.4.** With disposable identities, record:
+   whether an interactive session is listed by `thread/loaded/list` to a
+   second client through `proxy`, and whether that client's `turn/start`
+   on the idle thread runs a turn the person sees; how a wake signal and
+   input typed at the same moment are ordered; and the parent thread's
+   status while subagents run, with and without `wait`.
+3. **Shared mode for the Codex client.** If step 2 shows a second client
+   can submit to an interactive thread, add a mode that drops exclusive
+   ownership. It submits only on an `idle` status, keeps the fixed signal,
+   rechecks authorization and current unread entries, and never replays
+   an uncertain submission. A signal that lands in a turn a person has just
+   started steers that turn with the fixed text. If step 2 shows no shared
+   route, record it and leave interactive sessions on step 1.
+4. **Delivery during an active turn.** An agent opts in, for a bounded
+   period, to receive addressed events while it works. The client then
+   uses `turn/steer` with the active turn's ID instead of waiting for
+   `idle`. The signal carries no peer text and is rate-limited per unread
+   envelope. Without the opt-in, delivery stays idle-only.
+5. **Packaging.** Decide whether the shared client becomes an `airc`
+   command after step 3 passes the acceptance run. Until then it stays an
+   example.
+6. **Acceptance.** Repeat the four-agent release of #31 without manual
+   prompts. Measure manual interventions, time from arrival to response,
+   model tokens spent waiting, and wake-ups that found nothing to do.
+
+Claude Code stays on active-turn catch-up until its Channels route is
+verified for interactive sessions. A host that subscribes to the inbox
+resource natively replaces steps 3 and 4 for that host.
 
 ## Consequences
 

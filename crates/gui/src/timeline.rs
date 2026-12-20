@@ -19,6 +19,7 @@ use chronology::{
 const ESTIMATE: f32 = 77.0;
 const GROUPED_ESTIMATE: f32 = 36.0;
 const DAY_HEIGHT: f32 = 38.0;
+const PAGE_LINK_HEIGHT: f32 = 34.0;
 const NEW_HEIGHT: f32 = 30.0;
 const OVERSCAN: f32 = 160.0;
 const HIGHLIGHT: Duration = Duration::from_secs(2);
@@ -26,6 +27,8 @@ const HIGHLIGHT: Duration = Duration::from_secs(2);
 pub(crate) struct Timeline {
     /// The page as received, used for paging and acknowledgements.
     pub page: Option<HistoryPage>,
+    /// A later page follows this conversation history. Threads page separately.
+    pub newer: bool,
     rows: HashMap<u64, Row>,
     activity: HashMap<String, MessageActivity>,
     /// Page indices in the order they're drawn.
@@ -94,6 +97,7 @@ impl Default for Timeline {
     fn default() -> Self {
         Self {
             page: None,
+            newer: false,
             rows: HashMap::new(),
             activity: HashMap::new(),
             order: Vec::new(),
@@ -153,6 +157,7 @@ impl Timeline {
 
     pub fn reset(&mut self, at_end: bool) {
         self.page = None;
+        self.newer = false;
         self.rows.clear();
         self.activity.clear();
         self.order.clear();
@@ -189,6 +194,15 @@ impl Timeline {
             self.new_after = Some(page.cursor);
             self.caught_up = false;
         }
+    }
+
+    /// A first load establishes the baseline for subsequent live updates.
+    pub fn advances(&self, last: Option<&Message>) -> bool {
+        self.page
+            .as_ref()
+            .and_then(|page| page.items.last())
+            .zip(last)
+            .is_some_and(|(old, new)| old.position < new.position)
     }
 
     pub fn item(&self, id: &str) -> Option<&Message> {
@@ -346,9 +360,13 @@ impl Timeline {
 
     fn reindex(&mut self) {
         self.offsets.clear();
-        self.offsets.push(0.0);
+        let mut sum = if self.thread_root.is_none() && self.page.as_ref().is_some_and(|p| p.older) {
+            PAGE_LINK_HEIGHT
+        } else {
+            0.0
+        };
+        self.offsets.push(sum);
         if let Some(page) = &self.page {
-            let mut sum = 0.0;
             for &index in &self.order {
                 let (item, calendar) = (&page.items[index], &self.chronology[index]);
                 sum += calendar.divider_height()
@@ -532,6 +550,7 @@ impl Timeline {
 
     fn total(&self) -> f32 {
         self.offsets.last().copied().unwrap_or_default()
+            + if self.newer { PAGE_LINK_HEIGHT } else { 0.0 }
     }
 
     pub fn show(
@@ -608,6 +627,14 @@ impl Timeline {
             ui.set_min_size(vec2(width, self.total()));
             let mut action = None;
             if let Some(page) = &self.page {
+                // Page by the daemon's read positions, regardless of the
+                // timestamp order used to paint the rows between these links.
+                if self.offsets[0] > 0.0
+                    && let Some(first) = page.items.first()
+                    && page_link(ui, origin, width, "Earlier messages", -1.0)
+                {
+                    action = Some(Action::Earlier(first.position));
+                }
                 for index in visible {
                     let source_index = self.order[index];
                     let item = &page.items[source_index];
@@ -654,6 +681,18 @@ impl Timeline {
                             .show(ui, rect, item, can, highlighted, previews.as_mut())
                             .or(action);
                     }
+                }
+                if self.newer
+                    && let Some(last) = page.items.last()
+                    && page_link(
+                        ui,
+                        origin + vec2(0.0, self.offsets[self.order.len()]),
+                        width,
+                        "Newer messages",
+                        1.0,
+                    )
+                {
+                    action = Some(Action::Newer(last.position));
                 }
             }
             // Set the timeline's scroll delta after the nested fence areas
@@ -707,6 +746,40 @@ impl Timeline {
         self.below = rows > 0 && self.offsets[rows - 1] >= top + output.inner_rect.height();
         output.inner
     }
+}
+
+/// A quiet link that scrolls with the end of the page it extends.
+fn page_link(ui: &Ui, origin: egui::Pos2, width: f32, label: &str, direction: f32) -> bool {
+    let row = Rect::from_min_size(origin, vec2(width, PAGE_LINK_HEIGHT));
+    if !ui.is_rect_visible(row) {
+        return false;
+    }
+    let painter = ui.painter();
+    let color = theme::accent();
+    let text = painter.layout_no_wrap(label.into(), FontId::proportional(12.5), color);
+    let rect = Rect::from_center_size(row.center(), vec2(text.size().x + 38.0, 28.0));
+    let response = ui
+        .interact(rect, ui.scope_id().with(label), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if response.hovered() || response.has_focus() {
+        painter.rect_filled(rect, 14.0, theme::HOVER);
+    }
+    let center = rect.left_center() + vec2(15.0, 0.0);
+    painter.add(egui::Shape::line(
+        vec![
+            center + vec2(-4.0, -2.0 * direction),
+            center + vec2(0.0, 2.0 * direction),
+            center + vec2(4.0, -2.0 * direction),
+        ],
+        Stroke::new(1.5, color),
+    ));
+    painter.galley(
+        rect.left_center() + vec2(27.0, -text.size().y * 0.5),
+        text,
+        color,
+    );
+    response.clicked()
 }
 
 /// Start the timer on the first focused frame that actually draws the row.

@@ -5,6 +5,8 @@ use airc_proto::ParticipantKind;
 use airc_web::Offer as PublicOffer;
 use tokio::time::Instant;
 
+use crate::state::NewSub;
+
 use super::*;
 
 impl State {
@@ -96,16 +98,14 @@ impl Shared {
         self.commit_web(&mut core)?;
         tracing::debug!(name: "web_seat_pending", "reserved a guest seat");
         // An empty chain cannot pass startup's sub-delegation check.
-        core.store.put(
-            &self.paths,
-            identity.clone(),
-            offer.group.clone(),
-            String::new(),
-            text::hex(&retry.0),
-            0,
-            &secret,
-            &kem_secret,
-        )?;
+        let sub = NewSub {
+            identity: identity.clone(),
+            channel: offer.group.clone(),
+            chain: String::new(),
+            idem: text::hex(&retry.0),
+            expires_ms: 0,
+        };
+        core.store.put(&self.paths, sub, &secret, &kem_secret)?;
         if Instant::now() >= deadline {
             return Err(refused());
         }

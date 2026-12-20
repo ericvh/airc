@@ -13,7 +13,7 @@ use airc_proto::{Body, ChannelId, Content, IdemKey, Mention, MentionTarget, Part
 use serde_json::Value;
 use tokio::sync::{Notify, Semaphore, mpsc, watch};
 
-use crate::driver::{self, Outbox};
+use crate::driver::{self, PeerOutbox};
 
 use crate::api::{self, Request};
 use crate::identity::Identity;
@@ -78,20 +78,29 @@ pub(crate) fn stopped_invitation_reclamation_pending(
 const TICK: Duration = Duration::from_millis(500);
 /// Longest wait of one `message_read`.
 const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
-/// Entries returned by `message_read` when no limit is given.
-const DEFAULT_LIMIT: usize = 100;
 /// Longest time the daemon's loop lets local requests being dispatched go
 /// first before it handles the next datagram.
 const YIELD_TO_REQUESTS: Duration = Duration::from_millis(20);
 
-/// The number of items a page request asks for: [`DEFAULT_LIMIT`] when it
+/// The number of items a page request asks for: [`api::MAX_PAGE`] when it
 /// names none, refused when it names zero or more than that.
 fn page_limit(limit: Option<usize>) -> Result<usize, api::Error> {
-    let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if (1..=DEFAULT_LIMIT).contains(&limit) {
-        Ok(limit)
-    } else {
-        Err(api::Error::argument("limit"))
+    read_limit(limit).and_then(|limit| {
+        if limit <= api::MAX_PAGE {
+            Ok(limit)
+        } else {
+            Err(api::Error::argument("limit"))
+        }
+    })
+}
+
+/// The number of entries `message_read` or `message_wait` asks for:
+/// [`api::MAX_PAGE`] when it names none, refused when it names zero. A
+/// helper connection also refuses more than [`api::MAX_PAGE`].
+fn read_limit(limit: Option<usize>) -> Result<usize, api::Error> {
+    match limit.unwrap_or(api::MAX_PAGE) {
+        0 => Err(api::Error::argument("limit")),
+        limit => Ok(limit),
     }
 }
 
@@ -394,8 +403,8 @@ struct Inner {
     address_watches: Mutex<waiting::Watches<PublicKey>>,
     inbox_watches: Mutex<waiting::Watches<PublicKey>>,
     inbox_revisions: std::hash::RandomState,
-    /// Datagrams on their way out. The daemon starts every send at once.
-    outbox: Mutex<Outbox<OutboundDatagram>>,
+    /// Datagrams on their way out, queued per peer (ADR 0086).
+    outbox: Mutex<PeerOutbox>,
     inspection: Arc<inspection::Inspection>,
     stop: Notify,
     /// The requests in progress that do not wait for an entry, which a
@@ -477,15 +486,15 @@ fn node_error(error: airc_node::Error) -> api::Error {
         | E::NoLease
         | E::UnknownSubchannel
         | E::UnknownAttachment
-        | E::UnknownMessage => ("not_found", false),
+        | E::UnknownMessage => (api::code::NOT_FOUND, false),
         E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
         E::Proto(_) => ("invalid_argument", false),
         E::UnknownIdentity | E::Crypto(_) => ("internal", false),
-        E::NotEditable(_) => ("not_editable", false),
-        E::NotRetractable(_) => ("not_retractable", false),
+        E::NotEditable(_) => (api::code::NOT_EDITABLE, false),
+        E::NotRetractable(_) => (api::code::NOT_RETRACTABLE, false),
         E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
-        E::ArchivedChannel => ("archived_channel", false),
-        E::DeletedChannel => ("deleted_channel", false),
+        E::ArchivedChannel => (api::code::ARCHIVED_CHANNEL, false),
+        E::DeletedChannel => (api::code::DELETED_CHANNEL, false),
         // Clears once a peer shows the identity's latest entry, or after
         // `daemon release-signing`.
         E::SigningHeld => ("signing_held", true),
@@ -521,8 +530,8 @@ fn channel(text: &str) -> Result<ChannelId, api::Error> {
 }
 
 /// A participant kind as its API name, `human` or `agent`.
-fn kind_out(kind: Option<ParticipantKind>) -> Option<String> {
-    kind.map(|kind| api::name(&api::Kind::from(kind)))
+fn kind_out(kind: Option<ParticipantKind>) -> Option<api::AssertedKind> {
+    kind.map(api::AssertedKind::from)
 }
 
 fn contact(text: &str) -> Result<text::Contact, api::Error> {
@@ -536,8 +545,10 @@ fn result<T: serde::Serialize>(value: T) -> Result<Value, api::Error> {
 /// The result of a request, as a value or as the JSON text of one.
 pub(super) enum Answer {
     Value(Value),
-    /// JSON text with the bytes the value would serialize to.
-    Text(Vec<u8>),
+    /// JSON text with the bytes the value would serialize to, except that
+    /// long identities may be named by their index in the table that
+    /// follows, as [`api::Response::identities`] states.
+    Text(Vec<u8>, Option<Vec<String>>),
 }
 
 impl From<Value> for Answer {
@@ -551,8 +562,8 @@ impl From<Value> for Answer {
 /// this path: building the value and serializing it took about 9% of a
 /// page request each.
 fn encoded<T: serde::Serialize>(value: &T) -> Result<Answer, api::Error> {
-    sorted_json::to_vec(value)
-        .map(Answer::Text)
+    sorted_json::to_interned(value)
+        .map(|encoded| Answer::Text(encoded.text, encoded.identities))
         .map_err(api::Error::internal)
 }
 
@@ -698,7 +709,7 @@ impl Shared {
                 return false;
             }
             let Core { node, journal, .. } = &mut *core;
-            if let Err(error) = driver::record(journal, node, &stored) {
+            if let Err(error) = driver::record_with_ids(journal, node, &stored, &ids) {
                 // An entry sent and not recorded would be written again
                 // at the same log position after a restart: a fork.
                 tracing::error!(%error, "the journal cannot be written; stopping");
@@ -757,26 +768,57 @@ impl Shared {
         self.outbox
             .lock()
             .expect("outbox")
-            .send(outbox, |outbound| {
-                let attempt = self
-                    .inspection
-                    .sending(&outbound.datagram.to, &outbound.datagram.bytes);
-                let shared = Arc::clone(self);
-                async move {
-                    let datagram = &outbound.datagram;
-                    let sent = shared
-                        .transport
-                        .send_with_peer_proof_if(
-                            &datagram.to,
-                            &datagram.bytes,
-                            outbound.required_proof,
-                            Some(outbound.permit()),
-                        )
-                        .await;
-                    attempt.finish(sent.is_ok() && outbound.permit().is_valid());
-                }
-            });
+            .send(outbox, |outbound| self.sending(outbound));
         true
+    }
+
+    /// Starts the sends that waited for a peer's earlier sends to end.
+    fn pump_outbox(self: &Arc<Self>) {
+        self.outbox
+            .lock()
+            .expect("outbox")
+            .pump(|outbound| self.sending(outbound));
+    }
+
+    fn outbox_busy(&self) -> bool {
+        self.outbox.lock().expect("outbox").is_busy()
+    }
+
+    /// Tells the node which peers' responses have all left the outbox, so
+    /// it continues them. True if any had.
+    fn continue_responses(&self) -> bool {
+        let drained = self.outbox.lock().expect("outbox").take_drained();
+        if drained.is_empty() {
+            return false;
+        }
+        let mut core = self.core();
+        let at = now();
+        for peer in &drained {
+            core.node.responses_sent(peer, at);
+        }
+        true
+    }
+
+    /// The send of one queued datagram, recorded for activity inspection.
+    fn sending(
+        self: &Arc<Self>,
+        outbound: OutboundDatagram,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let attempt = self
+            .inspection
+            .sending(&outbound.datagram.to, &outbound.datagram.bytes);
+        let shared = Arc::clone(self);
+        async move {
+            let sent = shared
+                .transport
+                .send_datagram(
+                    &outbound.datagram,
+                    outbound.required_proof,
+                    outbound.permit(),
+                )
+                .await;
+            attempt.finish(sent.is_ok() && outbound.permit().is_valid());
+        }
     }
 
     fn fail_journal(&self, core: &mut Core) {
@@ -823,7 +865,7 @@ impl Shared {
             && self.find_task(&mut core, id, task)?.is_none()
         {
             return Err(api::Error::new(
-                "not_found",
+                api::code::NOT_FOUND,
                 "no task with that token in the channel",
             ));
         }
@@ -942,7 +984,7 @@ pub async fn run_with_browser(
             address_watches: Mutex::new(waiting::Watches::default()),
             inbox_watches: Mutex::new(waiting::Watches::default()),
             inbox_revisions: std::hash::RandomState::new(),
-            outbox: Mutex::new(Outbox::new(usize::MAX)),
+            outbox: Mutex::new(PeerOutbox::new(usize::MAX, driver::BYTES_PER_PEER)),
             inspection: Arc::new(inspection::Inspection::new()),
             stop: Notify::new(),
             requests: watch::Sender::new(Requests::default()),
@@ -992,9 +1034,16 @@ pub async fn run_with_browser(
     let mut draining: Option<(tokio::time::Instant, api::RestartNeeded)> = None;
     let mut ended = Ended::Stopped;
     tokio::pin!(shutdown);
+    let completions = shared.outbox.lock().expect("outbox").completions();
     loop {
         let mut sweep_helpers = false;
         tokio::select! {
+            () = completions.notified(), if shared.outbox_busy() => {
+                shared.pump_outbox();
+                if !shared.continue_responses() {
+                    continue;
+                }
+            }
             datagram = shared.transport.recv_with_peer_key() => match datagram {
                 Some((datagram, peer_key)) => {
                     shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;

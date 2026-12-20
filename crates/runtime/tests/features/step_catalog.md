@@ -9,9 +9,10 @@ with a link to the Rust binding for each runner.
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | Given | `the driver has a send limit of {int}` | [Runtime](../behaviour/outbox.rs) |
-| When | `^the driver queues (datagram [0-9]+\|datagrams [0-9]+(?:, [0-9]+)* and [0-9]+)$` | [Runtime](../behaviour/outbox.rs) |
+| When | `^the driver queues (datagram [0-9]+\|datagrams [0-9]+(?:, [0-9]+)* and [0-9]+)( to one peer)?(, each of the bytes in flight per peer)?$` | [Runtime](../behaviour/outbox.rs) |
 | Then | `^the driver has admitted (datagram [0-9]+\|datagrams [0-9]+(?:, [0-9]+)* and [0-9]+ in order)$` | [Runtime](../behaviour/outbox.rs) |
 | Then | `^(datagrams are\|no datagrams are) waiting$` | [Runtime](../behaviour/outbox.rs) |
+| Then | `^(no\|one\|[0-9]+) datagrams? (?:has\|have) been dropped$` | [Runtime](../behaviour/outbox.rs) |
 
 ## Finish sends and clear waiting datagrams
 
@@ -26,18 +27,17 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `the clock reaches just before the deadline for datagram {int}` | [Runtime](../behaviour/outbox.rs) |
-| When | `the clock reaches the send deadline` | [Runtime](../behaviour/outbox.rs) |
+| When | `^the clock reaches (just before \|halfway to )?the send deadline for datagram ([0-9]+)$` | [Runtime](../behaviour/outbox.rs) |
 | Then | `the send of datagram {int} is cancelled` | [Runtime](../behaviour/outbox.rs) |
 
 ## Journal files and rehearsal
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^the journal is (missing\|current\|version (?:18\|34\|35))$` | [Runtime](../behaviour/journal.rs) |
+| Given | `^the journal is (missing\|current\|version \d+)$` | [Runtime](../behaviour/journal.rs) |
 | When | `I rehearse the journal upgrade` | [Runtime](../behaviour/journal.rs) |
-| Then | `^rehearsal finds (no journal\|the current version\|version (?:18\|34\|35))$` | [Runtime](../behaviour/journal.rs) |
-| Then | `^rehearsal predicts (no backup\|journal.db.v(?:18\|34\|35))$` | [Runtime](../behaviour/journal.rs) |
+| Then | `^rehearsal finds (no journal\|the current version\|version \d+)$` | [Runtime](../behaviour/journal.rs) |
+| Then | `^rehearsal predicts (no backup\|journal\.db\.v\d+)$` | [Runtime](../behaviour/journal.rs) |
 | Then | `the journal is unchanged with no upgrade copy or scratch directory` | [Runtime](../behaviour/journal.rs) |
 | Given | `^a rehearsal directory with (a held lock\|an unlocked file\|no lock file)$` | [Runtime](../behaviour/journal.rs) |
 | When | `I clean up stale rehearsals` | [Runtime](../behaviour/journal.rs) |
@@ -57,9 +57,9 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `journal {int} with checkpoint {int} and a later message` | [Runtime](../behaviour/journal/history.rs) |
+| Given | `^journal (\d+) with checkpoint (\d+) and a later message( saved in its row)?$` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `the original checkpoint and one later message survive` | [Runtime](../behaviour/journal/history.rs) |
-| Then | `the envelopes have versions 17, 21 and 21` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `the envelopes have versions 22, 21 and 21` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `the old vote repeats and a competing vote is refused` | [Runtime](../behaviour/journal/history.rs) |
 | When | `I checkpoint the restored node` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `the journal holds a current checkpoint` | [Runtime](../behaviour/journal/history.rs) |
@@ -75,6 +75,14 @@ with a link to the Rust binding for each runner.
 | When | `^the driver records up to one before the (minimum\|proportional) checkpoint interval$` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `all messages since the checkpoint remain in the tail` | [Runtime](../behaviour/journal/history.rs) |
 | When | `the driver records one more chat` | [Runtime](../behaviour/journal/history.rs) |
+| When | `the driver records a chat with its ID` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `the journal tail names the chat's row` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `the chat's row leaves out its author's key, which a row of the channel holds` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `the next checkpoint writes no row for the chat` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `the chat survives` | [Runtime](../behaviour/journal/history.rs) |
+| When | `SQLite refuses to clear the tail on the next chat` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `the driver reports the checkpoint failure` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `reopening recovers the preceding checkpoint and tail` | [Runtime](../behaviour/journal/history.rs) |
 | When | `a reader blocks compaction of a new checkpoint` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `background compaction eventually truncates the WAL after the reader leaves` | [Runtime](../behaviour/journal/history.rs) |
 

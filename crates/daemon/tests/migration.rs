@@ -9,7 +9,7 @@ mod owner_history;
 use std::fmt;
 use std::io::ErrorKind;
 
-use airc_api::api::{Request, SigningRelease};
+use airc_api::api::{Request, SigningRelease, op};
 use airc_daemon::Error;
 use airc_daemon::state::{
     Error as StateError, Journal, JournalContents, Keys, MigrationAuthority, Paths,
@@ -452,7 +452,9 @@ async fn release_signing(s: &mut Scenario) {
     );
     s.signing_release = Some(
         daemon
-            .request(Request::SigningRelease { channel: None })
+            .request(Request::SigningRelease(op::SigningRelease {
+                channel: None,
+            }))
             .await,
     );
     daemon.stop().await;

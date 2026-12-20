@@ -7,10 +7,10 @@
 use core::fmt;
 
 use airc_crypto::{
-    Digest, Entropy, KemCiphertext, KemPublicKey, KemSecretKey, PublicKey, Registry, Suite,
-    SuiteId, SymmetricKey,
+    Digest, Entropy, KemCiphertext, KemPublicKey, KemSecretKey, KeyFingerprint, PublicKey,
+    Registry, Suite, SuiteId, SymmetricKey,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::encoding::{check_max, decode_strict, domain_hash, encode};
 use crate::{Body, ChannelId, Error, MsgId, Result, limits};
@@ -38,7 +38,30 @@ pub struct EpochKeys {
     /// epoch's content.
     #[serde(with = "airc_crypto::bytes::option")]
     pub content: Option<Vec<u8>>,
+    #[serde(skip)]
+    derived: DerivedKeys,
 }
+
+/// Most entry keys an epoch keeps derived: one per chain and author.
+const MAX_DERIVED_KEYS: usize = 1_024;
+
+/// The entry keys derived from an epoch's chain keys, by chain and author.
+/// An entry key depends on nothing else, so an author's entries derive it
+/// once instead of hashing the author's key, up to 2 KB, for each entry
+/// (ADR 0089). Not part of the keys' value: equal keys are equal whatever
+/// they have derived, and clones share what they derive.
+#[derive(Clone, Default)]
+struct DerivedKeys(
+    std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<(Chain, PublicKey), SymmetricKey>>>,
+);
+
+impl PartialEq for DerivedKeys {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DerivedKeys {}
 
 impl fmt::Debug for EpochKeys {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -58,10 +81,41 @@ impl EpochKeys {
         let mut content = vec![0u8; len];
         entropy.fill(&mut control)?;
         entropy.fill(&mut content)?;
-        Ok(Self {
+        Ok(Self::new(control, Some(content)))
+    }
+
+    /// Keys of an epoch: its control key, and its content key if held.
+    pub fn new(control: Vec<u8>, content: Option<Vec<u8>>) -> Self {
+        Self {
             control,
-            content: Some(content),
-        })
+            content,
+            derived: DerivedKeys::default(),
+        }
+    }
+
+    /// The key of `author`'s entries on `chain`, derived once by `derive`.
+    fn entry_key(
+        &self,
+        chain: Chain,
+        author: &PublicKey,
+        derive: impl FnOnce() -> Result<SymmetricKey>,
+    ) -> Result<SymmetricKey> {
+        let lock = || {
+            self.derived
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some(key) = lock().get(&(chain, author.clone())) {
+            return Ok(key.clone());
+        }
+        let key = derive()?;
+        let mut derived = lock();
+        if derived.len() >= MAX_DERIVED_KEYS {
+            derived.clear();
+        }
+        derived.insert((chain, author.clone()), key.clone());
+        Ok(key)
     }
 
     /// Key of `chain`, if held.
@@ -74,10 +128,7 @@ impl EpochKeys {
 
     /// The same epoch without its content key.
     pub fn control_only(&self) -> Self {
-        Self {
-            control: self.control.clone(),
-            content: None,
-        }
+        Self::new(self.control.clone(), None)
     }
 }
 
@@ -90,11 +141,91 @@ pub struct KeyBundle {
     pub earlier: Vec<(MsgId, EpochKeys)>,
 }
 
+thread_local! {
+    /// Whether the envelope being decoded names wrap recipients
+    /// ([`crate::NAMED_RECIPIENTS_ENVELOPE_VERSION`]). Set by the
+    /// envelope's version and cleared after its body.
+    static NAMED_RECIPIENTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Decodes the following wrap recipients as names when `named`.
+pub(crate) fn decode_named_recipients(named: bool) {
+    NAMED_RECIPIENTS.set(named);
+}
+
+/// The name of `key` as a wrap recipient of envelope version 22: a
+/// SHA-384 fingerprint of its suite and bytes, 48 bytes instead of up to
+/// 2 KB (ADR 0089).
+pub fn recipient_name(key: &PublicKey) -> KeyFingerprint {
+    KeyFingerprint::of(
+        "airc/wrap-recipient/v1",
+        &[&key.suite.0.to_be_bytes(), &key.bytes],
+    )
+}
+
+/// Who a wrap is for.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Recipient {
+    /// The recipient's key: envelope versions before 22, and every direct
+    /// channel, whose key updates tell each party the other's key.
+    Key(PublicKey),
+    /// The recipient key's [`recipient_name`]: envelope version 22, in a
+    /// group channel, whose membership holds the key.
+    Named(KeyFingerprint),
+}
+
+impl Recipient {
+    /// The recipient `key` in the form `named` selects.
+    pub fn of(key: &PublicKey, named: bool) -> Self {
+        if named {
+            Self::Named(recipient_name(key))
+        } else {
+            Self::Key(key.clone())
+        }
+    }
+
+    /// Whether this is `key`.
+    pub fn is(&self, key: &PublicKey) -> bool {
+        match self {
+            Self::Key(recipient) => recipient == key,
+            Self::Named(name) => *name == recipient_name(key),
+        }
+    }
+
+    /// The key, when the wrap carries it.
+    pub fn key(&self) -> Option<&PublicKey> {
+        match self {
+            Self::Key(key) => Some(key),
+            Self::Named(_) => None,
+        }
+    }
+}
+
+impl Serialize for Recipient {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Key(key) => key.serialize(serializer),
+            Self::Named(name) => name.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Recipient {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        if NAMED_RECIPIENTS.get() {
+            KeyFingerprint::deserialize(deserializer).map(Self::Named)
+        } else {
+            PublicKey::deserialize(deserializer).map(Self::Key)
+        }
+    }
+}
+
 /// A [`KeyBundle`] encrypted to one recipient's KEM key.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Wrap {
-    /// Identity the bundle is for.
-    pub recipient: PublicKey,
+    /// Identity the bundle is for, bound into the wrap's associated data
+    /// in the form the envelope carries.
+    pub recipient: Recipient,
     /// KEM encapsulation for the recipient.
     pub encapsulation: KemCiphertext,
     /// The encrypted bundle.
@@ -114,8 +245,57 @@ pub struct KeyUpdate {
 
 impl KeyUpdate {
     /// Recipients, ascending.
-    pub fn recipients(&self) -> impl Iterator<Item = &PublicKey> {
+    pub fn recipients(&self) -> impl Iterator<Item = &Recipient> {
         self.wraps.iter().map(|wrap| &wrap.recipient)
+    }
+
+    /// Whether the wraps name their recipients (envelope version 22).
+    pub fn is_named(&self) -> bool {
+        self.wraps
+            .first()
+            .is_some_and(|wrap| matches!(wrap.recipient, Recipient::Named(_)))
+    }
+
+    /// Whether `key` is a recipient.
+    pub fn delivers_to(&self, key: &PublicKey) -> bool {
+        self.recipients().any(|recipient| recipient.is(key))
+    }
+
+    /// Whether the recipients are exactly `keys`.
+    pub fn is_for<'a>(&self, keys: impl IntoIterator<Item = &'a PublicKey>) -> bool {
+        let named = self.is_named();
+        let mut expected: Vec<Recipient> = keys
+            .into_iter()
+            .map(|key| Recipient::of(key, named))
+            .collect();
+        expected.sort();
+        self.recipients().eq(expected.iter())
+    }
+
+    /// The keys the recipients are, from `candidates`: every recipient
+    /// must be one of them. `None` when one is not.
+    pub fn recipient_keys<'a>(
+        &self,
+        candidates: impl IntoIterator<Item = &'a PublicKey>,
+    ) -> Option<Vec<PublicKey>> {
+        if !self.is_named() {
+            return Some(
+                self.recipients()
+                    .filter_map(Recipient::key)
+                    .cloned()
+                    .collect(),
+            );
+        }
+        let names: std::collections::HashMap<KeyFingerprint, &PublicKey> = candidates
+            .into_iter()
+            .map(|key| (recipient_name(key), key))
+            .collect();
+        self.recipients()
+            .map(|recipient| match recipient {
+                Recipient::Named(name) => names.get(name).map(|key| (*key).clone()),
+                Recipient::Key(key) => Some(key.clone()),
+            })
+            .collect()
     }
 
     pub(crate) fn validate(&self, suite: SuiteId) -> Result<()> {
@@ -123,12 +303,15 @@ impl KeyUpdate {
         if !self.wraps.is_sorted_by(|a, b| a.recipient < b.recipient) {
             return Err(Error::Invalid("wraps are not strictly ascending"));
         }
-        if self
-            .wraps
-            .iter()
-            .any(|w| w.recipient.suite != suite || w.encapsulation.suite != suite)
-        {
-            return Err(Error::Invalid("wrap uses another suite"));
+        let named = self.is_named();
+        if self.wraps.iter().any(|w| {
+            w.encapsulation.suite != suite
+                || match &w.recipient {
+                    Recipient::Key(key) => named || key.suite != suite,
+                    Recipient::Named(_) => !named,
+                }
+        }) {
+            return Err(Error::Invalid("wrap uses another suite or recipient form"));
         }
         if self.fresh && self.wraps.is_empty() {
             return Err(Error::Invalid("fresh epoch without recipients"));
@@ -157,18 +340,18 @@ impl Wrap {
     /// Encrypts `bundle` to `kem`, the KEM key of `recipient`.
     pub fn seal(
         slot: Slot<'_>,
-        recipient: &PublicKey,
+        recipient: Recipient,
         kem: &KemPublicKey,
         bundle: &KeyBundle,
         registry: &Registry,
         entropy: &mut dyn Entropy,
     ) -> Result<Self> {
         let suite = registry.get(slot.channel.suite())?;
-        let aad = encode(&(slot.channel, slot.author, slot.seq, recipient))?;
+        let aad = encode(&(slot.channel, slot.author, slot.seq, &recipient))?;
         let (encapsulation, ciphertext) =
             seal_once(suite, WRAP_CONTEXT, kem, &aad, &encode(bundle)?, entropy)?;
         Ok(Self {
-            recipient: recipient.clone(),
+            recipient,
             encapsulation,
             ciphertext,
         })
@@ -260,14 +443,17 @@ impl Sealed {
         let epoch_key = keys
             .key(chain)
             .ok_or(Error::Invalid("no key for the chain"))?;
-        let mut material = epoch_key.to_vec();
-        material.extend(encode(slot.author)?);
-        let key = suite.derive_key(ENTRY_CONTEXT, &material, suite.aead_key_len());
+        let key = keys.entry_key(chain, slot.author, || {
+            let mut material = epoch_key.to_vec();
+            material.extend(encode(slot.author)?);
+            let key = suite.derive_key(ENTRY_CONTEXT, &material, suite.aead_key_len());
+            Ok(symmetric(slot.channel.suite(), key.expose()))
+        })?;
         let mut nonce = vec![0u8; suite.aead_nonce_len()];
         let seq = slot.seq.to_le_bytes();
         let n = seq.len().min(nonce.len());
         nonce[..n].copy_from_slice(&seq[..n]);
-        Ok((symmetric(slot.channel.suite(), key.expose()), nonce))
+        Ok((key, nonce))
     }
 
     fn check_class(chain: Chain, body: &Body) -> Result<()> {

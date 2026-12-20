@@ -457,7 +457,7 @@ fn a_notice_waits_until_its_direct_channel_can_be_written() {
     assert!(upgraded.holds_clear_notices());
     assert_eq!(upgraded.pending_notices(), world.node(a).pending_notices());
     let sealed = upgraded.checkpoint().unwrap();
-    assert_eq!(sealed.state.first(), Some(&16));
+    assert_eq!(sealed.state.first(), Some(&airc_node::Checkpoint::VERSION));
     upgraded.checkpoint_written();
     assert!(!upgraded.holds_clear_notices());
     // Another identity's node cannot open the sealed notice.
@@ -1144,6 +1144,187 @@ fn a_body_discarded_before_a_restart_comes_back_when_its_retraction_is_voided() 
         let read = item(&mut world, peer, reader, &channel, &message).unwrap();
         assert_eq!(read.body.content().unwrap().text, "keep me");
         assert!(read.revision.retraction.is_none());
+    }
+}
+
+/// A version 17 chat of `me`, sealed and signed as a stored journal record.
+///
+/// This build writes chat in envelope 21. Earlier envelopes stay readable,
+/// so the fixture is restored rather than sent. The shape matches a stored
+/// envelope: version 17 carries [`Body::Sealed`], not a detachable body.
+/// Journal upgrade tests keep that independence: they rewrite the journal
+/// and checkpoint layout and leave envelope versions as the writing build
+/// stored them.
+fn stored_version_17_chat(
+    world: &mut World,
+    peer: &PeerId,
+    me: &PublicKey,
+    signer: &str,
+    channel: &ChannelId,
+    text: &str,
+) -> (MsgId, Signed<Envelope>) {
+    let items = world.node(peer).read(me, channel, 0, usize::MAX).unwrap();
+    let last = items
+        .iter()
+        .filter(|item| item.envelope.author == *me)
+        .max_by_key(|item| item.envelope.seq);
+    let seq = last.map_or(0, |item| item.envelope.seq + 1);
+    let prev = last.map(|item| item.id.clone());
+    let control_prev = last.and_then(|item| {
+        if item.envelope.is_sealed_control() {
+            Some(item.id.clone())
+        } else {
+            item.envelope.control_prev.clone()
+        }
+    });
+    let acl: Vec<_> = items
+        .iter()
+        .filter(|item| matches!(item.body, Body::Acl(_)))
+        .collect();
+    let cited: BTreeSet<_> = acl
+        .iter()
+        .flat_map(|item| item.envelope.auth.iter().cloned())
+        .collect();
+    let mut auth: Vec<_> = acl
+        .iter()
+        .map(|item| item.id.clone())
+        .filter(|id| !cited.contains(id))
+        .collect();
+    auth.sort();
+    auth.truncate(airc_proto::limits::MAX_AUTH);
+
+    let epoch_item = acl
+        .iter()
+        .rev()
+        .find(
+            |item| matches!(&item.body, Body::Acl(op) if op.keys().is_some_and(|keys| keys.fresh)),
+        )
+        .expect("a fresh epoch");
+    let Body::Acl(op) = &epoch_item.body else {
+        unreachable!()
+    };
+    let update = op.keys().expect("epoch keys");
+    let wrap = update
+        .wraps
+        .iter()
+        .find(|wrap| wrap.recipient.is(me))
+        .expect("wrap for the author");
+    let bundle = wrap
+        .open(
+            Slot {
+                channel,
+                author: &epoch_item.envelope.author,
+                seq: epoch_item.envelope.seq,
+            },
+            &kem(signer).0,
+            &world.registry,
+        )
+        .unwrap();
+    let keys = bundle.fresh.expect("fresh epoch keys");
+    let body = Body::Chat {
+        content: Content::text(text),
+        reply_to: None,
+    };
+    let sealed = Sealed::seal(
+        Slot {
+            channel,
+            author: me,
+            seq,
+        },
+        Chain::Content,
+        &epoch_item.id,
+        &keys,
+        &body,
+        &world.registry,
+    )
+    .unwrap();
+    let idem = world.fresh();
+    let timestamp_ms = world.now_ms;
+    let envelope = Envelope {
+        version: airc_proto::OPERATOR_ENVELOPE_VERSION,
+        hops: 0,
+        seq,
+        prev,
+        control_prev,
+        sub: None,
+        parents: Vec::new(),
+        auth,
+        timestamp_ms,
+        idem: Some(idem),
+        ..Envelope::new(channel.clone(), me.clone(), 0, None, Body::Sealed(sealed))
+    };
+    let signed = envelope.seal(&key(signer).0, &world.registry).unwrap();
+    let opened = Envelope::open(&signed, &world.registry).unwrap();
+    assert_eq!(
+        opened.envelope.version,
+        airc_proto::OPERATOR_ENVELOPE_VERSION
+    );
+    assert!(matches!(opened.envelope.body, Body::Sealed(_)));
+    (opened.id, signed)
+}
+
+#[test]
+fn a_version_17_entry_discarded_before_a_restart_comes_back_when_its_retraction_is_voided() {
+    let mut world = World::new(3526);
+    let (channel, parties) =
+        shared_channel(&mut world, &["owner", "alice", "carol", "walt", "pat"]);
+    let [(o, owner), (a, alice), (c, carol), (w, walt), (p, pat)] = parties.as_slice() else {
+        unreachable!()
+    };
+    for admin in [alice, carol] {
+        world.grant(o, owner, &channel, admin, Role::Admin, HistoryAccess::Full);
+    }
+    world.settle();
+    let (message, signed) =
+        stored_version_17_chat(&mut world, w, walt, "walt", &channel, "keep me");
+    for (peer, _) in &parties {
+        world
+            .node(peer)
+            .restore(Stored::Envelope(signed.clone()))
+            .unwrap();
+    }
+    world.settle();
+    let held = world.node(w).export(&channel, &message).unwrap();
+    assert_eq!(
+        Envelope::open(&held, &world.registry)
+            .unwrap()
+            .envelope
+            .version,
+        airc_proto::OPERATOR_ENVELOPE_VERSION
+    );
+    assert!(holds_body(&mut world, w, &channel, &message));
+
+    // Walt discards the version 17 entry whole under Alice's retraction,
+    // then restarts from a checkpoint while Carol's concurrent removal of
+    // Alice is still on the other side of the partition.
+    world
+        .net
+        .partition(&[a.clone(), w.clone()], &[o.clone(), c.clone(), p.clone()]);
+    retract(&mut world, a, alice, &channel, &message, Visibility::Shown).unwrap();
+    let key = world.fresh();
+    world
+        .node(c)
+        .revoke(carol, &channel, alice, key, NOW)
+        .unwrap();
+    world.settle();
+    assert!(!holds_body(&mut world, w, &channel, &message));
+    assert!(world.node(w).export(&channel, &message).is_none());
+    let checkpoint = world.node(w).checkpoint().unwrap();
+    let (mut restarted, _) = world.detached_node("walt", "walt", "walt restarted");
+    restarted.restore_checkpoint(&checkpoint).unwrap();
+    restarted.restored();
+    world.nodes.insert(w.clone(), restarted);
+    assert!(!holds_body(&mut world, w, &channel, &message));
+    assert!(world.node(w).export(&channel, &message).is_none());
+
+    world.net.heal();
+    world.settle();
+    assert!(holds_body(&mut world, w, &channel, &message));
+    for (peer, reader) in [(w, walt), (p, pat)] {
+        let read = item(&mut world, peer, reader, &channel, &message).unwrap();
+        assert_eq!(read.body.content().unwrap().text, "keep me");
+        assert!(read.revision.retraction.is_none());
+        assert_eq!(read.envelope.version, airc_proto::OPERATOR_ENVELOPE_VERSION);
     }
 }
 

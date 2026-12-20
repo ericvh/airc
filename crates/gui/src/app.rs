@@ -24,15 +24,25 @@ use crate::widgets;
 use airc_api::connection::Target;
 
 mod actions;
+mod alerts;
 mod compose;
+mod connection;
 mod connections;
 mod drop;
 mod events;
+mod feeds;
+mod ignoring;
 mod introductions;
 mod lifecycle;
+mod media;
+mod members;
 mod menu;
+mod messages;
 mod mutes;
+mod navigation;
 mod notify;
+mod paging;
+mod sources;
 mod view;
 mod workspace;
 mod writes;
@@ -124,7 +134,6 @@ struct App {
     include_ignored: bool,
     ignores: Option<Result<airc_api::api::Ignores, crate::settings_window::IgnoreListError>>,
     ignore_owners: Option<Result<Vec<airc_api::api::OwnerHistory>, String>>,
-    newer: bool,
     group: Option<Group>,
     names: HashMap<String, String>,
     references: Option<std::sync::Arc<crate::daemon::References>>,

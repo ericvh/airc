@@ -61,6 +61,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **A full endpoint refuses strangers only.** An attacker with many endpoint keys can take every place for unnamed endpoints. Peers added by address, and connections the node opens, are outside that bound.
 - **An invitation is a bearer secret.** Whoever holds it before it is used up or expires is admitted with the role it states.
 - **Keys at rest** are protected by a passphrase only if whoever runs the daemon sets one.
+- **The journal is trusted as written.** A daemon checks an entry's signature once, when the entry arrives, and restores its journal and checkpoints at start without checking signatures again. Whoever can write the state directory can change the daemon's history; this was already true of checkpoints. [ADR 0089](adr/0089-carry-text-not-overhead.md)
 - **Timestamps** are author-supplied and untrusted. They order display only.
 - **Metadata**: relays and mailboxes observe endpoint keys, IP addresses, timing, and sizes.
 

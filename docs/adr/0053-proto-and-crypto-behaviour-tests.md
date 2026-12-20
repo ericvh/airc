@@ -16,8 +16,9 @@ covers all production suites, registry, display, hybrid vectors and
 [fingerprints](../../crates/crypto/tests/features/keys/fingerprints.feature).
 Protocol also covers [revisions](../../crates/proto/tests/features/content/revisions.feature)
 and [sealing](../../crates/proto/tests/features/keys/sealing.feature).
-Wire compatibility, canonical encoding, migration and other native
-Protocol cases remain open.
+[Wire compatibility](../../crates/proto/tests/features/wire/sync.feature)
+now runs through the Protocol runner. Canonical encoding, migration and
+other native Protocol cases remain open.
 
 ## Context
 
@@ -111,10 +112,10 @@ is checked at run time.
 ## Verification
 
 On macOS, 488 Protocol scenarios and 45 Crypto scenarios passed. Select
-`revisions` and `sealing` with `cargo xtask scenario proto`, and
+`revisions`, `sealing` and `wire` with `cargo xtask scenario proto`, and
 `fingerprints` with `cargo xtask scenario crypto`. The [migration
-record](../crate-behaviour-migration.md#crypto) describes the independent
-fingerprint check and the original assertions retained in these families.
+record](../crate-behaviour-migration.md#protocol) describes the wire
+family and the original assertions retained in these families.
 
 `cargo test --locked -p airc-proto` and
 `cargo test --locked -p airc-crypto --all-features` run the native

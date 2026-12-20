@@ -315,8 +315,12 @@ impl Channel {
         if !content {
             return;
         }
-        if let Some(body) = self.peek_body(id, registry) {
-            self.note_body(id, &body, registry);
+        if let Some(body) = self.peek_body(id, registry)
+            && !self.note_body(id, &body, registry)
+            && self.valid_decrypted(&self.entries[id].envelope, &body, registry)
+        {
+            // Kept for the views, which would otherwise decrypt it again.
+            self.keep_opened(id, &body);
         }
     }
 
@@ -453,11 +457,10 @@ impl Channel {
         if let Some(body) = self.opened.get(id) {
             return Some(body.clone());
         }
-        let entry = self.entries.get(id)?;
-        if !entry.holds_body() {
+        if !self.entries.get(id)?.holds_body() {
             return None;
         }
-        self.open_with_any_key(&entry.envelope, registry)
+        self.open_with_any_key(&*self.full_envelope(id)?, registry)
     }
 
     /// Whether a retraction that its author has authority for applies to
@@ -735,8 +738,14 @@ impl Channel {
         registry: &Registry,
     ) -> Option<(MsgId, RetractionKind)> {
         let found = self.authorized_retraction(target, registry)?;
-        let entry = self.entries.get(target)?;
-        self.applies_to(&entry.envelope, entry.signed.is_some(), registry)
+        let signed = self.entries.get(target)?.is_signed();
+        // A body whose row cannot be read is judged by its header: a
+        // retraction of a detachable body applies to it.
+        let envelope = match self.full_envelope(target) {
+            Some(envelope) => envelope,
+            None => std::borrow::Cow::Borrowed(&*self.entries.get(target)?.envelope),
+        };
+        self.applies_to(&envelope, signed, registry)
             .then_some(found)
     }
 
@@ -950,6 +959,9 @@ impl Channel {
             self.discard_body(target);
             self.withhold(target, target.clone(), keyless);
         }
+        // Whether the target counts as unread changes whether or not a
+        // body was discarded here.
+        self.forget_counted();
     }
 
     /// Whether entry `id` with body `body` is an edit, a reaction, or an
@@ -996,8 +1008,9 @@ impl Channel {
                 .entries
                 .get(id)
                 .and_then(|entry| {
-                    self.idem
+                    self.idem_index
                         .get(&(entry.envelope.author.clone(), chunk.upload))
+                        .map(|arrival| &self.order[*arrival as usize])
                 })
                 .cloned(),
             _ => None,
@@ -1016,20 +1029,27 @@ impl Channel {
     /// and forms fork proofs. An earlier one is kept as retention keeps a
     /// pruned entry. The store deletes the bytes at the next checkpoint.
     pub(super) fn discard_body(&mut self, id: &MsgId) {
-        let Some(entry) = self.entries.get_mut(id) else {
-            return;
-        };
-        if !entry.holds_body() {
+        if !self.entries.get(id).is_some_and(super::Entry::holds_body) {
             return;
         }
-        if entry.envelope.version >= airc_proto::DETACHABLE_ENVELOPE_VERSION {
-            entry.signed = entry
-                .signed
-                .as_ref()
-                .and_then(|signed| Envelope::detach(signed).ok());
+        let detachable =
+            self.entries[id].envelope.version >= airc_proto::DETACHABLE_ENVELOPE_VERSION;
+        let signed = if detachable {
+            match self.signed_or_unreadable(id) {
+                Ok(signed) => signed,
+                // The signed header is kept: the next recheck tries again.
+                Err(crate::RowUnreadable) => {
+                    self.revisions.mark_recheck();
+                    return;
+                }
+            }
         } else {
-            entry.signed = None;
-        }
+            None
+        };
+        let detached = signed.and_then(|signed| Envelope::detach(&signed).ok());
+        let entry = self.entries.get_mut(id).expect("held");
+        entry.held = detached.map_or(super::Held::Unsigned, super::Held::Memory);
+        entry.shed = None;
         if let Some(sealed) = Arc::make_mut(&mut entry.envelope).body.sealed_mut() {
             sealed.ciphertext = Vec::new();
         }

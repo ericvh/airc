@@ -1,10 +1,10 @@
 //! The form of the forward dialog, and the body of a generated invitation.
 
-use airc_api::api::{ChannelKind, Invite, Request};
+use airc_api::api::{ChannelKind, Invite, Request, op};
 use egui::Ui;
 
 use crate::icons::Icon;
-use crate::theme::{self, caption, time};
+use crate::theme::{self, caption};
 use crate::widgets;
 
 use super::multiline;
@@ -35,7 +35,7 @@ impl ForwardForm {
 
     fn request(&self) -> Option<Request> {
         let (channel, _, _) = self.choices.get(self.to?)?;
-        Some(Request::MessageForward {
+        Some(Request::MessageForward(op::MessageForward {
             channel: channel.clone(),
             sub: None,
             from: self.from.clone(),
@@ -43,7 +43,7 @@ impl ForwardForm {
             text: self.text.trim().to_owned(),
             mentions: Vec::new(),
             idem: None,
-        })
+        }))
     }
 
     /// Shows the form: the label of its action and the request it sends,
@@ -117,7 +117,7 @@ pub(super) fn invitation(ui: &mut Ui, invite: &Invite) {
         } else {
             format!("{} participants", invite.uses)
         },
-        time(invite.expires_ms, "%d %b %H:%M UTC")
+        crate::time::utc_minute(invite.expires_ms)
     )));
     ui.add_space(8.0);
 }

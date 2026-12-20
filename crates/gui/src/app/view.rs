@@ -470,15 +470,18 @@ impl Chat {
             });
             let ignores = crate::ignores::known(&self.app.ignores)
                 .filter(|_| self.app.online && self.app.pending_write.is_none());
+            let access = crate::thread::Access {
+                can_write,
+                pending: self.app.pending_write.is_some(),
+                toolbar_blocked: self.app.channel_window.is_some() || self.app.settings.is_some(),
+                ignores,
+            };
             if let Some(action) = thread.show(
                 ui,
                 &self.app.names,
                 &people,
                 draft,
-                can_write,
-                self.app.pending_write.is_some(),
-                self.app.channel_window.is_some() || self.app.settings.is_some(),
-                ignores,
+                access,
                 &mut self.app.previews,
             ) {
                 actions.push(Action::Thread(action));
@@ -743,17 +746,19 @@ impl Chat {
                     reply_to: None,
                 };
                 let draft = self.app.drafts.entry(destination.clone()).or_default();
-                let enabled = can_write && self.app.pending_write.is_none();
+                let writing = composer::Writing {
+                    can_write,
+                    pending: self.app.pending_write.is_some(),
+                    channel_tasks: can_write && group && stream.sub.is_none(),
+                    hint: &hint,
+                    reason: reply_disabled,
+                };
                 let focus = std::mem::take(&mut self.app.focus_composer);
                 if let Some(action) = composer::show(
                     ui,
                     draft,
                     &people,
-                    enabled,
-                    can_write,
-                    can_write && group && stream.sub.is_none(),
-                    &hint,
-                    reply_disabled,
+                    writing,
                     focus,
                     Id::unique("send-message"),
                 ) {
@@ -834,7 +839,7 @@ impl Chat {
             } else if self.app.anchor != Anchor::Latest {
                 (
                     "No messages on this page",
-                    "Use Back to latest to return to the conversation.",
+                    "Choose Latest in the title bar to return to the conversation.",
                 )
             } else {
                 (
@@ -967,6 +972,7 @@ impl Chat {
         let showing = self.app.include_ignored;
         let header = ConversationHeader {
             title: heading,
+            history: self.app.anchor != Anchor::Latest,
             icon,
             details_open: is_group.then_some(self.app.details_open),
             online: self.app.online,
@@ -977,24 +983,14 @@ impl Chat {
                 .map(|(icon, label)| (icon, label, showing)),
         };
         match header.show(ui, |ui| self.conversation_menu(ui, stream, role, actions)) {
+            Some(HeaderAction::Latest) => actions.push(Action::Latest),
             Some(HeaderAction::Details) => actions.push(Action::Details),
             Some(HeaderAction::ShowIgnored) => actions.push(Action::ShowIgnored),
             None => {}
         }
 
-        let info = sub.filter(|sub| sub.archived || !sub.description.is_empty());
-        let older = self
-            .app
-            .timeline
-            .page
-            .as_ref()
-            .is_some_and(|page| page.older);
-        let history = older || self.app.anchor != Anchor::Latest;
-        if info.is_none() && !history {
-            return;
-        }
-        theme::panel(BACKGROUND, 19, 3).show(ui, |ui| {
-            if let Some(sub) = info {
+        if let Some(sub) = sub.filter(|sub| sub.archived || !sub.description.is_empty()) {
+            theme::panel(BACKGROUND, 19, 3).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if sub.archived {
                         ui.label(caption("Archived"));
@@ -1006,23 +1002,8 @@ impl Chat {
                         .on_hover_text(literal(&sub.description, true));
                     }
                 });
-            }
-            if history {
-                ui.horizontal(|ui| {
-                    if older && ui.button("Load earlier messages").clicked() {
-                        actions.push(Action::Earlier);
-                    }
-                    if self.app.anchor != Anchor::Latest {
-                        if self.app.newer && ui.button("Newer").clicked() {
-                            actions.push(Action::Newer);
-                        }
-                        if ui.button("Back to latest").clicked() {
-                            actions.push(Action::Latest);
-                        }
-                    }
-                });
-            }
-        });
+            });
+        }
     }
 
     fn conversation_menu(
@@ -1085,8 +1066,5 @@ impl Chat {
 /// The first line of a pending message, at most 80 characters.
 fn short_text(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default();
-    match line.char_indices().nth(80) {
-        Some((at, _)) => format!("{}…", &line[..at]),
-        None => line.to_owned(),
-    }
+    theme::cut_chars(line, 80, str::to_owned)
 }

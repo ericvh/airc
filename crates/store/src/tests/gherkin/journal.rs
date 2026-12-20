@@ -2,7 +2,7 @@
 
 use super::{Journal, Outcome, records};
 use crate::tests::scalar;
-use crate::{Change, Contents, Error};
+use crate::{COMPRESS_FROM, Change, Contents, Error, LEVEL};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 use std::path::{Path, PathBuf};
@@ -17,6 +17,20 @@ const KEPT: &[u8] = b"header:";
 
 /// The length of the shortest part of a body that the erasure steps find.
 const PART: usize = 16;
+
+/// Bytes that the store's zstd level shortens, but by less than an eighth:
+/// incompressible bytes whose last sixteenth repeats their start.
+fn slightly_repeating(len: usize) -> Vec<u8> {
+    let repeated = len / 16;
+    let mut value = noise(len - repeated);
+    value.extend_from_within(..repeated);
+    let compressed = zstd::bulk::compress(&value, LEVEL).unwrap().len();
+    assert!(
+        compressed < len && compressed > len - len / 8,
+        "{compressed} bytes from {len}"
+    );
+    value
+}
 
 /// Incompressible bytes from a fixed seed.
 fn noise(len: usize) -> Vec<u8> {
@@ -182,11 +196,27 @@ fn private_append_result(s: &mut Journal, expected: String) {
     regex = r#"^the log gives (?:(the private state|join progress) "([^"]+)"|no join progress)$"#
 )]
 fn private_value(s: &mut Journal, item: String, value: String) {
-    let key: &[u8] = match item.as_str() {
+    let actual = s.log.as_ref().unwrap().private(private_key(&item)).unwrap();
+    let expected = (!item.is_empty()).then(|| value.into_bytes());
+    assert_eq!(actual, expected, "{item}");
+}
+
+/// The key of a private value the steps name; join progress when empty.
+fn private_key(item: &str) -> &'static [u8] {
+    match item {
         "the private state" => b"private",
         _ => b"progress",
-    };
-    let actual = s.log.as_ref().unwrap().private(key).unwrap();
+    }
+}
+
+/// Reads one private value with [`crate::read_private`], after the caller
+/// closed the log.
+#[then(
+    regex = r#"^a read of the closed journal gives (?:(the private state|join progress) "([^"]+)"|no join progress)$"#
+)]
+fn closed_private_value(s: &mut Journal, item: String, value: String) {
+    s.log = None;
+    let actual = crate::read_private(&s.path, private_key(&item)).unwrap();
     let expected = (!item.is_empty()).then(|| value.into_bytes());
     assert_eq!(actual, expected, "{item}");
 }
@@ -209,22 +239,36 @@ fn stored_body(s: &mut Journal, location: String) {
     s.body = Some(body);
 }
 
+/// A checkpoint value: a quoted literal, or generated data of two SQLite
+/// pages, or of the length the step names relative to the compression
+/// threshold.
 #[given(
-    regex = r#"^the caller writes the checkpoint ("[^"]*"|with (?:incompressible|repeating) data)( with these row changes:)?$"#
+    regex = r#"^the caller writes the checkpoint ("[^"]*"|with (?:incompressible|repeating|slightly repeating) data)(?: of the compression threshold( - 1)? bytes)?( with these row changes:)?$"#
 )]
 #[when(
-    regex = r#"^the caller writes the checkpoint ("[^"]*"|with (?:incompressible|repeating) data)( with these row changes:)?$"#
+    regex = r#"^the caller writes the checkpoint ("[^"]*"|with (?:incompressible|repeating|slightly repeating) data)(?: of the compression threshold( - 1)? bytes)?( with these row changes:)?$"#
 )]
-fn checkpoint(s: &mut Journal, value: String, table: String, step: &Step) {
-    // Span two SQLite pages in both compression cases.
+fn checkpoint(s: &mut Journal, value: String, below: String, table: String, step: &Step) {
+    let length = if step.value.contains(" of the compression threshold") {
+        COMPRESS_FROM - usize::from(!below.is_empty())
+    } else {
+        // Span two SQLite pages.
+        2 * page_size(s)
+    };
     let value = match value.as_str() {
-        "with incompressible data" => noise(2 * page_size(s)),
-        "with repeating data" => (0..34u8).cycle().take(2 * page_size(s)).collect(),
+        "with incompressible data" => noise(length),
+        "with repeating data" => (0..34u8).cycle().take(length).collect(),
+        "with slightly repeating data" => slightly_repeating(length),
         literal => Vec::from(literal.trim_matches('"')),
     };
     assert_eq!(step.table.is_some(), !table.is_empty());
-    let changes = step
-        .table
+    s.log().checkpoint(&value, row_changes(step)).unwrap();
+    s.written = Some(value);
+}
+
+/// The row changes of a step's table, none without a table.
+fn row_changes(step: &Step) -> impl Iterator<Item = Change<'_>> {
+    step.table
         .iter()
         .flat_map(|_| cucumber::arguments::rows(step, ["Change", "Key", "Value"]))
         .map(|[change, key, value]| match change.as_str() {
@@ -234,9 +278,14 @@ fn checkpoint(s: &mut Journal, value: String, table: String, step: &Step) {
                 Change::Delete(key.as_bytes())
             }
             other => panic!("unknown row change {other:?}"),
-        });
-    s.log().checkpoint(&value, changes).unwrap();
-    s.written = Some(value);
+        })
+}
+
+#[when(regex = r#"^the caller appends the record "([^"]+)" with these row changes:$"#)]
+fn append_with_rows(s: &mut Journal, record: String, step: &Step) {
+    s.log()
+        .append_with_rows([record.as_bytes()], row_changes(step), None)
+        .unwrap();
 }
 
 #[given("a row of the log holds a value of several pages")]
@@ -311,6 +360,13 @@ fn damage_checkpoint(s: &mut Journal) {
     assert_eq!(s.log().connection.execute(sql, []).unwrap(), 1);
 }
 
+#[given("the stored checkpoint value of the log has an encoding the store does not know")]
+fn unknown_encoding(s: &mut Journal) {
+    // 0 is the value as given and 1 a zstd frame.
+    let sql = "UPDATE checkpoint SET encoding = 7";
+    assert_eq!(s.log().connection.execute(sql, []).unwrap(), 1);
+}
+
 #[then("the store refuses to open the log because it is damaged")]
 fn damaged(s: &mut Journal) {
     let error = s.error();
@@ -358,6 +414,16 @@ fn compressed(s: &mut Journal) {
         usize::try_from(stored).unwrap() < written,
         "{stored} >= {written}"
     );
+}
+
+#[then("the database stores the checkpoint value as it is")]
+fn stored_as_given(s: &mut Journal) {
+    let written = s.written.as_ref().expect("write a checkpoint first");
+    let stored: Vec<u8> = scalar(
+        &s.log.as_ref().unwrap().connection,
+        "SELECT contents FROM checkpoint",
+    );
+    assert_eq!(&stored, written);
 }
 
 /// The write-ahead log of the database at `path`.
@@ -422,4 +488,26 @@ fn still_readable(s: &mut Journal) {
     assert!(s.log.is_some(), "the log is not open");
     let mode = std::fs::metadata(&s.path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o644, "mode of {}", s.path.display());
+}
+
+#[given("the caller has a row reader of the log")]
+fn row_reader(s: &mut Journal) {
+    s.row_reader = Some(s.log.as_ref().expect("an open log").row_reader().unwrap());
+}
+
+#[when(regex = r#"^the row reader reads the row "([^"]+)"$"#)]
+fn read_row(s: &mut Journal, key: String) {
+    if s.row_reader.is_none() {
+        row_reader(s);
+    }
+    s.row = Some(s.row_reader.as_ref().unwrap().row(key.as_bytes()));
+}
+
+#[then(regex = r#"^the row reader gives (no row|"[^"]*")$"#)]
+fn row_given(s: &mut Journal, expected: String) {
+    let row = s.row.take().expect("a row read").unwrap();
+    let expected = expected
+        .strip_prefix('"')
+        .map(|value| value.trim_end_matches('"').as_bytes().to_vec());
+    assert_eq!(row, expected);
 }

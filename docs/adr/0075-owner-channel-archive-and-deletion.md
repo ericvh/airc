@@ -515,6 +515,13 @@ owner stayed offline. After the second member restarted and reconnected,
 the writer applied the same proof, reported local purge complete and
 refused reads with `deleted_channel`. The second member listed both a
 receipt and a signed deletion claim for the writer's endpoint.
+
+After both daemons stopped, a backup taken before revocation reopened
+at the same writer endpoint on signing hold. The earlier message was
+readable offline. The second member restarted and delivered the same
+proof again. After local purge the signing hold listed no channels.
+After another offline restart the restored writer retained the proof,
+reported purge complete and refused reads with `deleted_channel`.
 Run `cargo test --locked -p airc-cli --test cli restarted_member_delivers_deletion_to_a_former_writer`.
 
 In six [partition scenarios](../../crates/node/tests/features/sim/lifecycle/partition.feature),
@@ -917,13 +924,18 @@ and a signed deletion claim for the member's endpoint. Reads failed
 with `deleted_channel` even after another offline restart. Repeat with
 `cargo test --locked -p airc-cli --test cli offline_member_learns_deletion_after_restart`.
 
-The pre-lifecycle upgrade run remains pending. Set
-`AIRC_TEST_BEFORE_LIFECYCLE` to the absolute path of an `airc` build
-from before the daemon supported `channel_lifecycle_status`. Run
+The [offline member upgrade test](../../crates/cli/tests/cli/versions.rs)
+passed on macOS loopback with the published 0.3.0 CLI and a 0.4.0
+development build based on `8d9f44f7`. Both peers started on 0.3.0.
+The owner upgraded and deleted the group while the member was offline.
+After upgrading, the member retained its identity, endpoint, journal
+upgrade copy and earlier message. On reconnection it applied the exact
+proof, completed local purge and returned a receipt and signed deletion
+claim. Reads still failed with `deleted_channel` after an offline restart.
+
+To repeat, set `AIRC_TEST_BEFORE_LIFECYCLE` to the absolute path of the
+0.3.0 executable and run
 `cargo test --locked -p airc-cli --test cli offline_member_learns_deletion_after_lifecycle_upgrade -- --ignored`.
-Both peers start on that build. The owner upgrades before deleting the
-group. The member upgrades after deletion and must retain its journal
-upgrade copy as well as its identity, endpoint and earlier message.
 
 Verify these cases before release.
 

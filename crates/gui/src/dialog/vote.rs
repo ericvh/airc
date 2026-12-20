@@ -1,9 +1,9 @@
 //! Review an owner-counted vote and send a ballot.
 
-use airc_api::api::{Quorum, Request};
+use airc_api::api::{Quorum, Request, op};
 use egui::Ui;
 
-use crate::theme::{caption, literal, short, time};
+use crate::theme::{caption, literal, short};
 
 #[derive(Clone)]
 pub(crate) struct Vote {
@@ -56,7 +56,7 @@ impl VoteForm {
         if let Some(deadline) = self.vote.deadline_ms {
             ui.label(caption(format!(
                 "Deadline · {}",
-                time(deadline, "%Y-%m-%d %H:%M UTC")
+                crate::time::utc_minute(deadline)
             )));
         } else {
             ui.label(caption("Deadline unreported by this daemon"));
@@ -98,12 +98,14 @@ impl VoteForm {
         });
         (
             "Cast ballot",
-            self.choice.map(|approve| Request::VoteCastInEpoch {
-                channel: self.channel.clone(),
-                contract: self.vote.contract.clone(),
-                approve,
-                epoch: epoch.clone(),
-                idem: None,
+            self.choice.map(|approve| {
+                Request::VoteCastInEpoch(op::VoteCastInEpoch {
+                    channel: self.channel.clone(),
+                    contract: self.vote.contract.clone(),
+                    approve,
+                    epoch: epoch.clone(),
+                    idem: None,
+                })
             }),
         )
     }

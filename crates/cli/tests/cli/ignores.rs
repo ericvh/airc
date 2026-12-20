@@ -62,7 +62,7 @@ fn private_ignores_hide_threads_across_surfaces_and_survive_backup() {
         &["message", "history", &channel, "--include-ignored"],
         |page| {
             page["items"].as_array().unwrap().iter().any(|item| {
-                item["id"] == reply && item["ignored"] == true && item["addressed"] == false
+                item["id"] == reply && item["ignored"] == true && item.get("addressed").is_none()
             })
         },
     );

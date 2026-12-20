@@ -3,7 +3,7 @@
 //! three groups: what applies to this identity only, who takes part, and
 //! the channel's own settings.
 
-use airc_api::api::{Forge, Member, Request, Role};
+use airc_api::api::{Forge, Member, Request, Role, op};
 use egui::{
     Align, Context, CornerRadius, FontId, Frame, Id, Layout, Margin, Modal, Rect, RichText,
     ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
@@ -770,8 +770,10 @@ fn keys(ui: &mut Ui, channel: &str) -> Option<Request> {
             },
         )
     })
-    .then(|| Request::ChannelRequestKeys {
-        channel: channel.to_owned(),
+    .then(|| {
+        Request::ChannelRequestKeys(op::ChannelRequestKeys {
+            channel: channel.to_owned(),
+        })
     })
 }
 

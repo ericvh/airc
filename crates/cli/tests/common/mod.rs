@@ -30,6 +30,12 @@ const RETRY: Duration = Duration::from_millis(50);
 
 /// Polls `done` until it holds. Fails after [`WAIT`] with `what` and
 /// `report()`, which can describe the last attempt.
+/// Whether a message object is a chat message: API version 2 leaves the
+/// kind of one out.
+pub fn is_chat(message: &Value) -> bool {
+    message.get("kind").is_none_or(|kind| kind == "chat")
+}
+
 pub fn eventually(what: &str, mut done: impl FnMut() -> bool, report: impl Fn() -> String) {
     let deadline = Instant::now() + WAIT;
     while !done() {
@@ -372,13 +378,13 @@ impl Party {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["kind"] == "chat")
+            .filter(|item| is_chat(item))
             .map(|item| item["text"].as_str().unwrap().to_owned())
             .collect()
     }
 
     pub fn sees(&self, channel: &str, expected: &[&str]) {
-        let request = Request::MessageRead {
+        let request = Request::MessageRead(api::op::MessageRead {
             include_ignored: false,
             channel: channel.to_owned(),
             sub: None,
@@ -387,12 +393,12 @@ impl Party {
             wait_ms: 0,
             ack: false,
             max_bytes: None,
-        };
+        });
         self.until_rpc(&request, |value| {
             value["items"].as_array().is_some_and(|items| {
                 items
                     .iter()
-                    .filter(|item| item["kind"] == "chat")
+                    .filter(|item| is_chat(item))
                     .filter_map(|item| item["text"].as_str())
                     .eq(expected.iter().copied())
             })
@@ -467,31 +473,31 @@ pub fn pair(names: (&str, &str)) -> (Party, Party, String) {
     let mut bob = Party::new(names.1);
     alice.start();
     bob.start();
-    let channel: api::Channel = alice.call(&Request::ChannelCreate {
+    let channel: api::Channel = alice.call(&Request::ChannelCreate(api::op::ChannelCreate {
         name: "work".to_owned(),
         observers: Vec::new(),
         max_hops: None,
         sub_ttl_ms: None,
         max_subs: None,
         idem: None,
-    });
+    }));
     let channel = channel.channel;
     invite_writer(&alice, &bob, &channel);
     (alice, bob, channel)
 }
 
 pub fn invite_writer(owner: &Party, guest: &Party, channel: &str) {
-    let invite: api::Invite = owner.call(&Request::ChannelInvite {
+    let invite: api::Invite = owner.call(&Request::ChannelInvite(api::op::ChannelInvite {
         channel: channel.to_owned(),
         role: api::Role::Writer,
         history: api::History::Full,
         ttl_ms: 86_400_000,
         uses: 1,
         name: true,
-    });
-    let _: Value = guest.call(&Request::ChannelJoin {
+    }));
+    let _: Value = guest.call(&Request::ChannelJoin(api::op::ChannelJoin {
         channel: invite.invite,
-    });
+    }));
     guest.until_rpc(&Request::ChannelList, |r| {
         r["channels"].as_array().is_some_and(|channels| {
             channels

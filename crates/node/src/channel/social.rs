@@ -121,12 +121,12 @@ impl Channel {
             return;
         };
         let key = sub.cloned();
-        let stream = view.stream(sub);
+        let stream = view.stream(sub, &self.order);
         let through = view.social.get(&key).map_or(0, |index| index.through);
         if through == stream.len() {
             return;
         }
-        let additions = stream[through..].to_vec();
+        let additions = stream.range(through..stream.len()).to_vec();
         let mut index = self
             .views
             .get_mut(identity)
@@ -492,7 +492,7 @@ impl Channel {
             Bound::Unbounded => Bound::Included((author.clone(), u64::MAX)),
         };
         let entries: Vec<_> = self
-            .slots
+            .slots()
             .range((Bound::Included((author.clone(), 0)), end))
             .rev()
             .map(|(_, id)| id)
@@ -500,7 +500,7 @@ impl Channel {
                 let entry = &self.entries[id];
                 (entry.envelope.is_sealed_control() || matches!(entry.envelope.body, Body::Card(_)))
                     && entry.envelope.sub.is_none()
-                    && view.seen.contains(id)
+                    && view.sees(entry)
             })
             .cloned()
             .collect();
@@ -529,7 +529,7 @@ impl Channel {
         let mut latest: BTreeMap<PublicKey, (u64, Positioned)> = BTreeMap::new();
         for index in 0..count {
             // Validity and bodies leave the reader's view unchanged.
-            let id = self.views[reader].order[index].clone();
+            let id = self.order[self.views[reader].order[index] as usize].clone();
             if !self.is_valid(&id) {
                 continue;
             }

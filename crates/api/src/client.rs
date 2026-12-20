@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::bytes::Bytes;
 use tokio_util::codec::FramedRead;
 
-use crate::api::{self, Operation, Request, Response};
+use crate::api::{self, Operation, Request, Response, op};
 use crate::local::{self, BlockingStream};
 use airc_state::Paths;
 
@@ -54,7 +54,7 @@ impl Error {
     pub fn unknown_operation(&self, operation: &str) -> bool {
         matches!(
             self,
-            Self::Api(error) if error.code == "invalid_request"
+            Self::Api(error) if error.code == crate::api::code::INVALID_REQUEST
                 && error.message.strip_prefix("unknown variant `")
                     .and_then(|detail| detail.split_once("`, expected "))
                     .is_some_and(|(variant, _)| variant == operation)
@@ -108,13 +108,15 @@ impl Client {
             let start = offset as usize;
             let end = (start + LIFECYCLE_PAGE_BYTES).min(proof.len());
             let part = &proof[start..end];
-            let value = self.call(&Request::ChannelLifecycleSubmit {
-                channel: channel.clone(),
-                digest: digest.clone(),
-                total_bytes,
-                offset,
-                part: crate::text::hex(part),
-            })?;
+            let value = self.call(&Request::ChannelLifecycleSubmit(
+                op::ChannelLifecycleSubmit {
+                    channel: channel.clone(),
+                    digest: digest.clone(),
+                    total_bytes,
+                    offset,
+                    part: crate::text::hex(part),
+                },
+            ))?;
             let response: api::LifecycleSubmission =
                 serde_json::from_value(value.clone()).map_err(|_| Error::Protocol)?;
             if (response.received as usize) < end || response.received > total_bytes {
@@ -261,9 +263,9 @@ fn async_response(answer: Option<Bytes>, operation: Operation) -> Result<serde_j
 
 async fn bind_helper(paths: &Paths, identity: &str) -> Result<Connection, Error> {
     let mut stream = async_connection(paths).await?;
-    let bind = Request::SubBind {
+    let bind = Request::SubBind(op::SubBind {
         identity: identity.to_owned(),
-    };
+    });
     let bound: api::Sub = serde_json::from_value(async_response(
         exchange(&mut stream, &bind, None).await?,
         bind.operation(),
@@ -328,11 +330,17 @@ async fn relay_end(stream: &mut Connection) -> Result<(), Error> {
 }
 
 fn request_line(request: &Request, acting: Option<&str>) -> Result<Vec<u8>, Error> {
-    let mut value = serde_json::to_value(request).map_err(|_| Error::Protocol)?;
-    if let (Some(identity), Some(object)) = (acting, value.as_object_mut()) {
-        object.insert("as".to_owned(), identity.into());
+    // Borrow both fields of Call. Going through a Value would duplicate
+    // every string, including the full attachment, before writing the line.
+    #[derive(serde::Serialize)]
+    struct BorrowedCall<'a> {
+        #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+        acting: Option<&'a str>,
+        #[serde(flatten)]
+        request: &'a Request,
     }
-    let mut line = serde_json::to_vec(&value).map_err(|_| Error::Protocol)?;
+    let mut line =
+        serde_json::to_vec(&BorrowedCall { acting, request }).map_err(|_| Error::Protocol)?;
     line.push(b'\n');
     Ok(line)
 }
@@ -364,6 +372,26 @@ fn response_value(answer: &[u8], operation: Operation) -> Result<serde_json::Val
 mod tests {
     use super::*;
 
+    #[test]
+    fn borrowed_request_line_round_trips_with_or_without_an_override() {
+        let upload = crate::attachment::Attachment {
+            channel: "channel".into(),
+            text: "quoted \"text\"\n".into(),
+            ..Default::default()
+        }
+        .request(&[0, 10, 255]);
+        for request in [Request::Status, upload] {
+            for acting in [None, Some("helper")] {
+                let line = request_line(&request, acting).unwrap();
+                assert_eq!(line.iter().filter(|&&b| b == b'\n').count(), 1);
+                assert_eq!(line.last(), Some(&b'\n'));
+                let call: api::Call = serde_json::from_slice(&line).unwrap();
+                assert_eq!(call.acting.as_deref(), acting);
+                assert_eq!(call.request, request);
+            }
+        }
+    }
+
     fn test_socket() -> (tempfile::TempDir, Paths, local::Listener) {
         #[cfg(unix)]
         let temporary = tempfile::tempdir_in("/tmp").unwrap();
@@ -388,7 +416,8 @@ mod tests {
         assert!(check_version(&status(api::API_VERSION)).is_ok());
         let error = check_version(&status(api::API_VERSION + 1)).unwrap_err();
         assert!(matches!(error, Error::Version { daemon } if daemon == api::API_VERSION + 1));
-        assert!(error.to_string().contains("version 2"), "{error}");
+        let expected = format!("version {}", api::API_VERSION + 1);
+        assert!(error.to_string().contains(&expected), "{error}");
     }
 
     #[test]
@@ -397,7 +426,7 @@ mod tests {
             let response = serde_json::json!({
                 "ok": false,
                 "error": {
-                    "code": "invalid_request",
+                    "code": crate::api::code::INVALID_REQUEST,
                     "message": format!("unknown variant `{}`, expected `status`", guide.as_str()),
                     "retryable": false,
                 }

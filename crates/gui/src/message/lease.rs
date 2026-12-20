@@ -8,7 +8,7 @@ use crate::{
     theme::{self, display_name, literal, short},
     typography::Typography,
 };
-use airc_api::api::{Message, MessageKind};
+use airc_api::api::{ContractAction, Message, MessageKind};
 use egui::{Context, text::LayoutJob};
 use std::{collections::HashMap, ops::Range};
 
@@ -63,13 +63,23 @@ impl Link {
 // Only contract entries have these daemon-generated summaries. Keep the
 // participant's token and contract name literal, including embedded quotes.
 fn token(m: &Message) -> Option<&str> {
+    if m.contract != Some(ContractAction::Request) {
+        return None;
+    }
     m.text.strip_prefix("asked for '")?.strip_suffix('\'')
 }
 
 fn declaration(m: &Message) -> Option<(&str, &str)> {
+    if m.contract != Some(ContractAction::Declare) {
+        return None;
+    }
     m.text
         .strip_prefix("declared contract '")?
         .rsplit_once("': ")
+}
+
+fn is(m: &Message, action: ContractAction) -> bool {
+    m.contract == Some(action)
 }
 
 struct History<'a> {
@@ -160,21 +170,23 @@ impl Lease {
             lease.participant(arbiter, names);
             return Some(lease);
         }
-        let (label, jump, grant) = match entry.text.as_str() {
-            "granted" => ("Lease granted", "View lease request", false),
-            "released" => ("Release requested", "View lease request", false),
-            "asked to renew" => ("Renewal requested", "View lease grant", true),
-            "extended" => ("Lease extended", "View lease grant", true),
-            "ended: expired" => ("Lease expired", "View lease grant", true),
-            "ended: released" => ("Lease released", "View lease grant", true),
-            "ended: holder removed" => {
+        let (label, jump, grant) = match entry.contract? {
+            ContractAction::Grant => ("Lease granted", "View lease request", false),
+            ContractAction::Release => ("Release requested", "View lease request", false),
+            ContractAction::Renew => ("Renewal requested", "View lease grant", true),
+            ContractAction::Extend => ("Lease extended", "View lease grant", true),
+            ContractAction::EndExpired => ("Lease expired", "View lease grant", true),
+            ContractAction::EndReleased => ("Lease released", "View lease grant", true),
+            ContractAction::EndRemoved => {
                 ("Lease ended after holder removal", "View lease grant", true)
             }
-            "ended: released by an admin" => {
-                ("Lease released by an admin", "View lease grant", true)
+            ContractAction::EndForced => ("Lease released by an admin", "View lease grant", true),
+            ContractAction::Request if token(entry).is_some() => {
+                ("Lease requested", "View lease contract", false)
             }
-            _ if token(entry).is_some() => ("Lease requested", "View lease contract", false),
-            _ => return None,
+            ContractAction::Request | ContractAction::Declare | ContractAction::Unknown => {
+                return None;
+            }
         };
         // Follow at most grant → request → declaration, including when
         // the three entries lie on different history pages.
@@ -183,7 +195,8 @@ impl Lease {
         let mut contract_slot = Value::Pending;
         let cited = if grant {
             history.related(entry, &mut grant_slot).filter(|g| {
-                g.text == "granted" && (entry.text == "asked to renew" || g.author == entry.author)
+                is(g, ContractAction::Grant)
+                    && (is(entry, ContractAction::Renew) || g.author == entry.author)
             })
         } else {
             Some(entry)
@@ -203,7 +216,7 @@ impl Lease {
             if let Some(contract) = history.related(request, &mut contract_slot)
                 && let Some((title, rules)) = declaration(contract)
             {
-                if let Some(grant) = cited.filter(|g| g.text == "granted")
+                if let Some(grant) = cited.filter(|g| is(g, ContractAction::Grant))
                     && let Some((_, arbiter)) = rules.rsplit_once(", arbiter ")
                     && grant.author != arbiter
                 {
@@ -224,9 +237,9 @@ impl Lease {
                 lease.body = format!("“{}”", literal(resource, false));
             }
             if request.id != entry.id {
-                let who = match entry.text.as_str() {
-                    "released" => "Requested by",
-                    "granted" => "Granted to",
+                let who = match entry.contract {
+                    Some(ContractAction::Release) => "Requested by",
+                    Some(ContractAction::Grant) => "Granted to",
                     _ => "Held by",
                 };
                 lease.body.push_str(&format!(" · {who} "));

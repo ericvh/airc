@@ -211,11 +211,11 @@ fn removal_ends_the_relay_even_when_the_helper_leaves_output_unread() {
             WAIT,
             airc_api::client::call(
                 &paths,
-                &airc_api::api::Request::ChannelRevoke {
+                &airc_api::api::Request::ChannelRevoke(airc_api::api::op::ChannelRevoke {
                     channel: group,
                     identity: helper,
                     idem: None,
-                },
+                }),
             ),
         )
         .await

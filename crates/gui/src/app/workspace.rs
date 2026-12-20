@@ -37,7 +37,6 @@ impl Chat {
         self.app.stream = stream;
         self.app.thread = None;
         self.app.anchor = Anchor::Latest;
-        self.app.newer = false;
         self.app.page_error = None;
         self.app.note = None;
         self.app.timeline.reset(true);
@@ -78,7 +77,6 @@ impl Chat {
             .timeline
             .reset(matches!(anchor, Anchor::Latest | Anchor::Before(_)));
         self.app.anchor = anchor;
-        self.app.newer = false;
         self.app.note = None;
         self.app.page_error = None;
         self.page_poll.invalidate();
@@ -135,7 +133,7 @@ impl Chat {
                 self.select(Stream::main(channel));
             }
             None => self.begin_write(
-                Request::ChannelDirect { identity },
+                Request::ChannelDirect(api::op::ChannelDirect { identity }),
                 PendingWrite::Direct(label),
             ),
         }

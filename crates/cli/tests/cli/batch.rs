@@ -1,6 +1,7 @@
 //! Process contracts for scoped batch writes.
 
-use crate::common::{Party, items, text};
+use crate::common::{Party, is_chat, items, text};
+use airc_api::api::{self, Request};
 use serde_json::{Value, json};
 
 #[test]
@@ -103,4 +104,91 @@ fn jsonl_batch_skips_blank_lines_and_keeps_record_order() {
         assert_eq!(records[index]["result"]["channel"], channel);
     }
     assert_eq!(party.chats(&channel), ["first", "second", "third"]);
+}
+
+/// A batch request writes all its messages or none: a message the protocol
+/// refuses leaves the ones before it unwritten. Grouped `--batch` then
+/// sends each record alone, so that each has its own outcome.
+#[test]
+fn a_refused_batch_writes_nothing_and_its_records_go_on_alone() {
+    let mut party = Party::new("batch-atomic");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "atomic"]), "channel");
+    let too_long = "x".repeat(airc_proto::limits::MAX_TEXT_BYTES + 1);
+    let message = |text: &str| api::op::BatchMessage {
+        text: text.to_owned(),
+        mentions: Vec::new(),
+        reply_to: None,
+        idem: None,
+    };
+    let refused = party.call_result(&Request::MessageSendBatch(api::op::MessageSendBatch {
+        channel: channel.clone(),
+        messages: vec![
+            message("b1"),
+            message("b2"),
+            message(&too_long),
+            message("b4"),
+        ],
+    }));
+    assert!(refused.is_err());
+    assert!(party.chats(&channel).is_empty());
+
+    let input =
+        ["b1", "b2", too_long.as_str(), "b4"]
+            .iter()
+            .fold(String::new(), |mut input, text| {
+                input.push_str(&json!({ "text": text }).to_string());
+                input.push('\n');
+                input
+            });
+    let (out, _, exit) = party.plain(
+        &["--json", "message", "send", &channel, "--batch"],
+        Some(&input),
+    );
+    assert_eq!(exit, 1);
+    let outcomes: Vec<bool> = out
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["ok"] == true)
+        .collect();
+    assert_eq!(outcomes, [true, true, false, true]);
+    assert_eq!(party.chats(&channel), ["b1", "b2", "b4"]);
+}
+
+/// A record that names a sub-channel is written there, also among records
+/// sent as one batch; the batch operation refuses a field it does not take.
+#[test]
+fn a_batched_record_for_a_subchannel_stays_in_it() {
+    let mut party = Party::new("batch-sub-record");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "work"]), "channel");
+    let sub = text(
+        &party.json(&["subchannel", "create", &channel, "build"]),
+        "id",
+    );
+    let input = format!(
+        "{}\n{}\n{}\n",
+        json!({ "text": "main one" }),
+        json!({ "text": "for the build", "sub": sub }),
+        json!({ "text": "main two" }),
+    );
+    let (_, err, exit) = party.plain(
+        &["--json", "message", "send", &channel, "--batch"],
+        Some(&input),
+    );
+    assert_eq!((exit, err.as_str()), (0, ""));
+    assert_eq!(party.chats(&channel), ["main one", "main two"]);
+    let tagged = items(
+        &party.json(&["message", "read", &channel, "--sub", &sub, "--after", "0"]),
+        "items",
+    );
+    assert!(
+        tagged
+            .iter()
+            .any(|item| is_chat(item) && item["text"] == "for the build")
+    );
+    let refused: Result<Value, _> = serde_json::from_value::<api::op::BatchMessage>(
+        json!({ "text": "for the build", "sub": sub }),
+    )
+    .map(|_| Value::Null);
+    assert!(refused.is_err());
 }

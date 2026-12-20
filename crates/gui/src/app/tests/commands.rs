@@ -48,10 +48,10 @@ fn new_task_in_the_composer_posts_only_after_confirmation() {
     let paths = fixture.state("composer-task");
     let daemon = fixture.start(&paths);
     let channel = daemon.create("Planning");
-    let list = Request::TaskList {
+    let list = Request::TaskList(api::op::TaskList {
         channel,
         state: None,
-    };
+    });
     let mut screen = Screen::new(&paths);
     let button = Id::unique("send-message").with("new-task");
     screen.until("Message #Planning");
@@ -123,10 +123,10 @@ fn promoting_a_chat_preserves_the_message_and_unrelated_draft() {
     });
     screen.until("Unfinished draft");
     let tasks = daemon
-        .call(&Request::TaskList {
+        .call(&Request::TaskList(api::op::TaskList {
             channel,
             state: None,
-        })
+        }))
         .unwrap();
     let rows = tasks["tasks"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
@@ -372,14 +372,14 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
     screen.chat.invoke_command(Command::Watch);
     screen.wait_for_label("thread unwatched indicator", |label, _| label == "Watch");
     let thread: api::ThreadPage = reader_api
-        .call_as(&Request::MessageThread {
+        .call_as(&Request::MessageThread(api::op::MessageThread {
             include_ignored: false,
             channel: group,
             message: root,
             before: None,
             after: None,
             limit: None,
-        })
+        }))
         .unwrap();
     assert!(!thread.watched);
     let reply = screen.wait_for_label("thread composer", |label, _| label == "Reply in thread");
@@ -389,9 +389,9 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
     assert!(!screen.chat.command_enabled(Command::Watch));
 
     let dm: api::Channel = reader_api
-        .call_as(&Request::ChannelDirect {
+        .call_as(&Request::ChannelDirect(api::op::ChannelDirect {
             identity: Keys::public(&author).unwrap().identity.to_string(),
-        })
+        }))
         .unwrap();
     reader_api.send(&dm.channel, "Direct chat message", &[]);
     screen.chat.select(Stream::main(dm.channel));
@@ -464,7 +464,7 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
     });
 
     let attached: Written = api
-        .call_as(&Request::MessageAttach {
+        .call_as(&Request::MessageAttach(api::op::MessageAttach {
             channel: channel.clone(),
             sub: None,
             text: "Verified diff".into(),
@@ -473,7 +473,7 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
             media_type: Some("application/octet-stream".into()),
             name: Some("opaque.bin".into()),
             idem: None,
-        })
+        }))
         .unwrap();
     screen.size = egui::vec2(650.0, 560.0);
     screen.click_widget("open attached patch", |ctx| {
@@ -699,13 +699,15 @@ pub(super) fn submit_lifecycle(
     )
     .unwrap();
     let submitted: api::LifecycleSubmission = daemon
-        .call_as(&Request::ChannelLifecycleSubmit {
-            channel: proposal.channel,
-            digest: text::hex(&reference.digest.bytes),
-            offset: 0,
-            total_bytes: bytes.len().try_into().unwrap(),
-            part: text::hex(&bytes),
-        })
+        .call_as(&Request::ChannelLifecycleSubmit(
+            api::op::ChannelLifecycleSubmit {
+                channel: proposal.channel,
+                digest: text::hex(&reference.digest.bytes),
+                offset: 0,
+                total_bytes: bytes.len().try_into().unwrap(),
+                part: text::hex(&bytes),
+            },
+        ))
         .unwrap();
     assert_eq!(
         submitted.disposition,
@@ -736,11 +738,13 @@ fn the_channel_window_lists_the_endpoint_that_applied_the_archive() {
     screen.until("Preview archive");
 
     let preview: api::ChannelArchivePreview = daemon
-        .call_as(&Request::ChannelArchivePreview {
-            channel: channel.clone(),
-            accept_partial: false,
-            wait_ms: 0,
-        })
+        .call_as(&Request::ChannelArchivePreview(
+            api::op::ChannelArchivePreview {
+                channel: channel.clone(),
+                accept_partial: false,
+                wait_ms: 0,
+            },
+        ))
         .unwrap();
     submit_lifecycle(
         &daemon,
@@ -748,9 +752,9 @@ fn the_channel_window_lists_the_endpoint_that_applied_the_archive() {
         preview.proposal.unwrap(),
         Some(&preview.boundary),
     );
-    let lifecycle = Request::ChannelLifecycleStatus {
+    let lifecycle = Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus {
         channel: channel.clone(),
-    };
+    });
     daemon.until(&lifecycle, "the member's signed archive claim", |status| {
         status["archive_claim_peers"][0] == endpoint
     });
@@ -760,7 +764,9 @@ fn the_channel_window_lists_the_endpoint_that_applied_the_archive() {
     screen.until(&endpoint);
 
     let deletion = daemon
-        .call_as(&Request::ChannelDeletePrepare { channel })
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare { channel },
+        ))
         .unwrap();
     submit_lifecycle(&daemon, &paths, deletion, None);
     let selected: api::ChannelLifecycle = daemon.call_as(&lifecycle).unwrap();
@@ -785,16 +791,18 @@ fn deleting_a_forward_source_removes_its_preview_from_the_open_destination() {
     reader.send(&source, "Joined", &[]);
     let message = daemon.send(&source, "Content only in the source", &[]);
     let preview: api::ChannelArchivePreview = daemon
-        .call_as(&Request::ChannelArchivePreview {
-            channel: source.clone(),
-            accept_partial: false,
-            wait_ms: 0,
-        })
+        .call_as(&Request::ChannelArchivePreview(
+            api::op::ChannelArchivePreview {
+                channel: source.clone(),
+                accept_partial: false,
+                wait_ms: 0,
+            },
+        ))
         .unwrap();
     let late = daemon.send(&source, "Outside the archive cut", &[]);
     for (id, comment) in [(&message, "Keep this comment"), (&late, "Another comment")] {
         daemon
-            .call(&Request::MessageForward {
+            .call(&Request::MessageForward(api::op::MessageForward {
                 channel: destination.clone(),
                 sub: None,
                 from: source.clone(),
@@ -802,16 +810,16 @@ fn deleting_a_forward_source_removes_its_preview_from_the_open_destination() {
                 text: comment.into(),
                 mentions: vec![],
                 idem: None,
-            })
+            }))
             .unwrap();
     }
     let stale: api::Message = daemon
-        .call_as(&Request::MessageFetch {
+        .call_as(&Request::MessageFetch(api::op::MessageFetch {
             include_ignored: false,
             channel: source.clone(),
             message: late.clone(),
             wait_ms: Some(0),
-        })
+        }))
         .unwrap();
     let mut screen = Screen::new(&paths);
     screen.until("Connected");
@@ -895,9 +903,11 @@ fn deleting_a_forward_source_removes_its_preview_from_the_open_destination() {
             .any(|(label, _)| label.contains("Outside the archive cut"))
     );
     let proposal = daemon
-        .call_as(&Request::ChannelDeletePrepare {
-            channel: source.clone(),
-        })
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare {
+                channel: source.clone(),
+            },
+        ))
         .unwrap();
     submit_lifecycle(&daemon, &paths, proposal, None);
     screen.wait_for("the source to leave the workspace", |screen| {
@@ -910,9 +920,9 @@ fn deleting_a_forward_source_removes_its_preview_from_the_open_destination() {
         .then_some(())
     });
     daemon.until(
-        &Request::ChannelLifecycleStatus {
+        &Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus {
             channel: source.clone(),
-        },
+        }),
         "the peer to report the selected deletion proof",
         |status| {
             status["proof_peers"]
@@ -957,30 +967,32 @@ fn signed_closure_replaces_the_desktop_view_with_only_retained_history() {
     let channel = daemon.create("Release record");
     daemon.send(&channel, "Retained after closure", &[]);
     let preview: api::ChannelArchivePreview = daemon
-        .call_as(&Request::ChannelArchivePreview {
-            channel: channel.clone(),
-            accept_partial: false,
-            wait_ms: 0,
-        })
+        .call_as(&Request::ChannelArchivePreview(
+            api::op::ChannelArchivePreview {
+                channel: channel.clone(),
+                accept_partial: false,
+                wait_ms: 0,
+            },
+        ))
         .unwrap();
     let late: api::Written = daemon
-        .call_as(&Request::SubchannelCreate {
+        .call_as(&Request::SubchannelCreate(api::op::SubchannelCreate {
             channel: channel.clone(),
             parent: None,
             name: "late".into(),
             description: String::new(),
             idem: None,
-        })
+        }))
         .unwrap();
     daemon
-        .call(&Request::MessageSend {
+        .call(&Request::MessageSend(api::op::MessageSend {
             channel: channel.clone(),
             sub: Some(late.id.clone()),
             text: "Excluded after closure".into(),
             mentions: vec![],
             reply_to: None,
             idem: None,
-        })
+        }))
         .unwrap();
     let mut screen = Screen::new(&paths);
     screen.until("Retained after closure");
@@ -1023,9 +1035,11 @@ fn signed_closure_replaces_the_desktop_view_with_only_retained_history() {
     );
 
     let proposal = daemon
-        .call_as(&Request::ChannelDeletePrepare {
-            channel: channel.clone(),
-        })
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare {
+                channel: channel.clone(),
+            },
+        ))
         .unwrap();
     submit_lifecycle(&daemon, &paths, proposal, None);
     screen.wait_for("the deleted stream to close", |screen| {
@@ -1104,9 +1118,9 @@ fn the_channel_window_prepares_drafts_and_confirms_signed_closure_for_the_exact_
     ));
     let status = |id: &str| {
         daemon
-            .call_as::<api::ChannelLifecycle>(&Request::ChannelLifecycleStatus {
-                channel: id.into(),
-            })
+            .call_as::<api::ChannelLifecycle>(&Request::ChannelLifecycleStatus(
+                api::op::ChannelLifecycleStatus { channel: id.into() },
+            ))
             .unwrap()
     };
     assert_eq!(status(&channel).state, api::ChannelLifecycleState::Open);
@@ -1132,9 +1146,11 @@ fn the_channel_window_prepares_drafts_and_confirms_signed_closure_for_the_exact_
         serde_json::from_slice(&std::fs::read(&draft_path).unwrap()).unwrap();
     assert_eq!(deletion.channel, channel);
     let unrelated: api::LifecycleStatement = daemon
-        .call_as(&Request::ChannelDeletePrepare {
-            channel: other.clone(),
-        })
+        .call_as(&Request::ChannelDeletePrepare(
+            api::op::ChannelDeletePrepare {
+                channel: other.clone(),
+            },
+        ))
         .unwrap();
     let wrong_path = root.join("other.delete.proof");
     std::fs::write(&wrong_path, sign_lifecycle(&paths, &unrelated, None)).unwrap();
@@ -1164,7 +1180,7 @@ fn the_channel_window_prepares_drafts_and_confirms_signed_closure_for_the_exact_
     assert_eq!(status(&channel).state, api::ChannelLifecycleState::Deleted);
     assert_eq!(status(&other).state, api::ChannelLifecycleState::Open);
     daemon.until(
-        &Request::ChannelLifecycleStatus { channel },
+        &Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus { channel }),
         "the local purge to finish",
         |status| status["purge"] == "complete",
     );

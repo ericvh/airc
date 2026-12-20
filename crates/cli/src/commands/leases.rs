@@ -18,7 +18,7 @@ pub(super) fn contract(command: ContractCommand, session: &Session) -> Result<Ou
             idem,
         } => written(
             "Declared",
-            session.call(Request::ContractDeclare {
+            session.call(Request::ContractDeclare(api::op::ContractDeclare {
                 channel,
                 name,
                 arbiter,
@@ -26,10 +26,10 @@ pub(super) fn contract(command: ContractCommand, session: &Session) -> Result<Ou
                 lease_ms,
                 margin_ms,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         ContractCommand::List { channel } => {
-            let value = session.call(Request::ContractList { channel })?;
+            let value = session.call(Request::ContractList(api::op::ContractList { channel }))?;
             let contracts: Vec<api::Contract> = list(&value, "contracts")?;
             Ok(Output::listing(
                 value,
@@ -39,7 +39,11 @@ pub(super) fn contract(command: ContractCommand, session: &Session) -> Result<Ou
                         contract.id.clone(),
                         contract.declared_by.clone(),
                         contract.declared_owner.clone(),
-                        optional(contract.declared_kind.as_deref()),
+                        optional(
+                            contract
+                                .declared_kind
+                                .map(airc_api::api::AssertedKind::as_str),
+                        ),
                         contract.arbiter.clone(),
                         contract.slots.to_string(),
                         contract.lease_ms.to_string(),
@@ -66,13 +70,13 @@ pub(super) fn lease(command: LeaseCommand, session: &Session) -> Result<Output, 
             idem,
         } => written(
             "Requested lease",
-            session.call(Request::LeaseRequest {
+            session.call(Request::LeaseRequest(api::op::LeaseRequest {
                 channel,
                 contract,
                 token,
                 auto_renew,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         LeaseCommand::Renew(LeaseAction {
             channel,
@@ -81,12 +85,12 @@ pub(super) fn lease(command: LeaseCommand, session: &Session) -> Result<Output, 
             idem,
         }) => written(
             "Requested renewal",
-            session.call(Request::LeaseRenew {
+            session.call(Request::LeaseRenew(api::op::LeaseRenew {
                 channel,
                 contract,
                 request,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         LeaseCommand::Release(LeaseAction {
             channel,
@@ -95,12 +99,12 @@ pub(super) fn lease(command: LeaseCommand, session: &Session) -> Result<Output, 
             idem,
         }) => written(
             "Released lease request",
-            session.call(Request::LeaseRelease {
+            session.call(Request::LeaseRelease(api::op::LeaseRelease {
                 channel,
                 contract,
                 request,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
     }
 }
@@ -113,7 +117,9 @@ fn contract_text(contract: &api::Contract) -> String {
         label(&contract.name),
         contract.declared_by,
         contract.declared_owner,
-        contract.declared_kind.as_deref().unwrap_or("-"),
+        contract
+            .declared_kind
+            .map_or("-", airc_api::api::AssertedKind::as_str),
         contract.arbiter,
         contract.slots,
         contract.lease_ms,

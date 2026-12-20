@@ -38,6 +38,70 @@ class LauncherTest(unittest.TestCase):
             identity="agent",
         )
 
+    def test_direct_questions_survive_an_empty_inbox_and_need_a_real_answer(self):
+        parent = {
+            "id": "review",
+            "kind": "chat",
+            "author": "agent",
+            "owner": "owner",
+            "sub": "sub",
+            "addressed": False,
+            "refers_to": None,
+            "text": "Review",
+            "timestamp_ms": 1,
+        }
+        question = dict(
+            parent,
+            id="question",
+            author="peer",
+            refers_to="review",
+            addressed=True,
+            mentions=[],
+            text="Which branch?",
+            timestamp_ms=2,
+        )
+        items = [parent, question]
+        with patch("participant.agent", return_value={"items": items}) as read:
+            self.assertEqual(participant.thread_questions(self.state), [("question", "review")])
+            read.assert_called_once_with(
+                self.state, "message", "history", "ch", "--sub", "sub", "--limit", "100"
+            )
+            self.assertEqual(participant.thread_questions(self.state, handled={"question"}), [])
+            self.assertEqual(participant.thread_questions(self.state, since_ms=3), [])
+            items.append(dict(parent, id="answer", refers_to="question"))
+            self.assertEqual(participant.thread_questions(self.state), [])
+
+    def test_follow_up_requires_the_right_parent_and_scope(self):
+        question = {
+            "id": "question",
+            "kind": "chat",
+            "author": "peer",
+            "owner": "owner",
+            "sub": "sub",
+            "addressed": True,
+            "refers_to": "older",
+            "text": "Which branch?",
+            "timestamp_ms": 2,
+        }
+        root = dict(question, id="older", author="agent", refers_to=None)
+        page = {"items": [question]}
+        thread = {"root": root, "replies": [question]}
+        with patch("participant.agent", side_effect=[page, thread, page, thread]):
+            self.assertEqual(participant.thread_questions(self.state), [("question", "older")])
+            root["author"] = "someone-else"
+            self.assertEqual(participant.thread_questions(self.state), [])
+        for change in (
+            {"owner": "unrelated"},
+            {"sub": "unrelated"},
+            {"addressed": False},
+            {"author": "agent"},
+            {"text": "Thanks"},
+            {"kind": "reaction"},
+            {"refers_to": None},
+        ):
+            with patch("participant.agent", return_value={"items": [dict(question, **change)]}):
+                self.assertEqual(participant.thread_questions(self.state), [])
+
     def test_agent_names_are_stable_and_skip_taken_names(self):
         name = participant.agent_name("new agent", [])
         self.assertEqual(name, participant.agent_name("new agent", ["Hugo"]))
@@ -73,7 +137,14 @@ class LauncherTest(unittest.TestCase):
     def test_record_roundtrip_and_version(self):
         runtime.save(self.root, self.state)
         self.assertEqual(runtime.load(self.root), self.state)
-        runtime.save(self.root, {**self.state, "version": 2})
+        old = {k: v for k, v in self.state.items() if k not in ("follow", "read_channels")}
+        old["version"] = 1
+        runtime.save(self.root, old)
+        migrated = runtime.load(self.root)
+        self.assertEqual(migrated, self.state)
+        runtime.save(self.root, migrated)
+        self.assertEqual(json.loads((self.root / "record.v1.json").read_text()), old)
+        runtime.save(self.root, {**self.state, "version": 3})
         with self.assertRaisesRegex(RuntimeError, "version"):
             runtime.load(self.root)
 
@@ -84,6 +155,39 @@ class LauncherTest(unittest.TestCase):
             runtime.locked(self.root),
         ):
             self.fail("Second writer acquired the lock")
+
+    def test_retry_read_only_membership_timeout_once_from_the_owner(self):
+        with (
+            patch(
+                "participant.membership", side_effect=[True, runtime.CommandTimeout(), True, True]
+            ) as grant,
+            patch("participant.agent", return_value={}),
+            patch("participant.check_identity") as identity,
+            patch("participant.stream_active", return_value=True),
+            patch("participant.check_disk") as disk,
+        ):
+            participant.verify(self.state, directory=self.root)
+            self.assertEqual(grant.call_count, 4)
+            self.assertEqual(identity.call_count, 2)
+            disk.assert_called_once()
+
+    def test_timeout_does_not_hide_revocation_or_repeat_forever(self):
+        for second in [False, runtime.CommandTimeout()]:
+            with (
+                patch(
+                    "participant.membership", side_effect=[runtime.CommandTimeout(), second]
+                ) as grant,
+                self.assertRaises(RuntimeError),
+            ):
+                participant.verify(self.state, directory=self.root)
+            self.assertEqual(grant.call_count, 2)
+        (self.root / "cancel").touch()
+        with (
+            patch("participant.membership", side_effect=runtime.CommandTimeout()) as grant,
+            self.assertRaisesRegex(RuntimeError, "Cancelled"),
+        ):
+            participant.verify(self.state, directory=self.root)
+        grant.assert_called_once()
 
     def test_approval_is_not_reusable(self):
         with self.assertRaisesRegex(RuntimeError, "unused approval"):
@@ -140,6 +244,7 @@ class LauncherTest(unittest.TestCase):
         with (
             patch("launch.checkpoint", return_value="clean"),
             patch("launch.verify"),
+            patch("launch.thread_questions", return_value=[]),
             patch("launch.dev"),
             patch("launch.probe", return_value="ready"),
             patch("launch.relay", side_effect=RuntimeError("lost relay")),

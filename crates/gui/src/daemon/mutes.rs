@@ -24,17 +24,17 @@ pub(super) fn change(
         let status = client.check_version()?;
         if status.identity != identity || status.sub.is_some() {
             return Err(api::Error::new(
-                "unknown_identity",
+                airc_api::api::code::UNKNOWN_IDENTITY,
                 "the daemon identity changed before the mute could be saved",
             )
             .into());
         }
         for (rule, active) in edits {
-            match client.call_as(&Request::MuteSet {
+            match client.call_as(&Request::MuteSet(api::op::MuteSet {
                 channel: rule.channel.clone(),
                 sub: rule.sub.clone(),
                 active,
-            }) {
+            })) {
                 Ok(mutes) => {
                     changes.mutes = Some(mutes);
                     changes.accepted.push(rule);

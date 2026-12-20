@@ -1795,6 +1795,64 @@ source: crates/cli/tests/mcp.rs
         "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Posts `messages` to a channel's main stream in one request, in order: each has `text`, and may have `mentions`, `reply_to` and `idem`. Messages written together are signed once, so a batch costs less than the same messages sent one by one. Returns the entries written, in order.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "messages": {
+            "description": "The messages, in the order they are written: at most MAX_BATCH_MESSAGES.",
+            "items": {
+              "additionalProperties": false,
+              "description": "One message of a MessageSendBatch, written in the main channel. A field it does not name, as `sub`, is refused rather than ignored.",
+              "properties": {
+                "idem": {
+                  "description": "Retry key.",
+                  "type": "string"
+                },
+                "mentions": {
+                  "default": [],
+                  "description": "Identities to address.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "reply_to": {
+                  "description": "Message this one replies to.",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "Message text.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel",
+          "messages"
+        ],
+        "type": "object"
+      },
+      "name": "send_batch"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
         "readOnlyHint": true
       },
       "description": "This identity's chat entries that a closed channel holds outside its cutover's boundary: written before the cutover was known, stored, and not part of the channel.",

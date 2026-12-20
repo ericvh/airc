@@ -1,4 +1,4 @@
-use airc_api::api::{MessageKind, ProfileCard, Request, TimelinePage};
+use airc_api::api::{MessageKind, ProfileCard, Request, TimelinePage, op};
 
 use super::{Fixture, Screen};
 use crate::commands::Command;
@@ -12,27 +12,27 @@ fn view_task_lands_on_the_request_for_the_clicked_update() {
     let channel = daemon.create("Tasks");
     let request = |text: &str| {
         daemon
-            .call_as::<airc_api::api::Written>(&Request::TaskRequest {
+            .call_as::<airc_api::api::Written>(&Request::TaskRequest(op::TaskRequest {
                 channel: channel.clone(),
                 text: text.to_owned(),
                 mentions: Vec::new(),
                 deadline_ms: None,
                 idem: None,
-            })
+            }))
             .unwrap()
             .id
     };
     let other = request("Different request");
     for index in 0..12 {
         daemon
-            .call(&Request::MessageSend {
+            .call(&Request::MessageSend(op::MessageSend {
                 channel: channel.clone(),
                 sub: None,
                 reply_to: Some(other.clone()),
                 text: format!("Thread reply {index}"),
                 mentions: Vec::new(),
                 idem: None,
-            })
+            }))
             .unwrap();
     }
     let target = request("Request to reveal");
@@ -41,11 +41,11 @@ fn view_task_lands_on_the_request_for_the_clicked_update() {
     }
     let cancel = |task| {
         daemon
-            .call_as::<airc_api::api::Written>(&Request::TaskCancel {
+            .call_as::<airc_api::api::Written>(&Request::TaskCancel(op::TaskCancel {
                 channel: channel.clone(),
                 task,
                 idem: None,
-            })
+            }))
             .unwrap()
             .id
     };
@@ -115,23 +115,23 @@ fn mark_read_reaches_past_an_entire_page_of_ignored_chat() {
         .unwrap()
         .identity;
     reader
-        .call(&Request::IgnoreSet {
+        .call(&Request::IgnoreSet(op::IgnoreSet {
             scope: airc_api::api::IgnoreScope::Identity {
                 identity,
                 channel: Some(channel.clone()),
             },
             active: true,
-        })
+        }))
         .unwrap();
     let message = writer.send(&channel, "Still unread", &[]);
-    let latest = Request::MessageTimeline {
+    let latest = Request::MessageTimeline(op::MessageTimeline {
         channel: channel.clone(),
         sub: None,
         before: None,
         after: None,
         limit: Some(PAGE_SIZE),
         include_ignored: false,
-    };
+    });
     reader.until(&latest, "ordinary message received", |timeline| {
         timeline["page"]["items"]
             .as_array()
@@ -183,27 +183,27 @@ fn reading_a_thread_clears_trailing_replies_without_skipping_another_thread() {
     let first = reader.send(&channel, "First topic", &[]);
     let second = reader.send(&channel, "Second topic", &[]);
     writer.until(
-        &Request::MessageThread {
+        &Request::MessageThread(op::MessageThread {
             channel: channel.clone(),
             message: second.clone(),
             before: None,
             after: None,
             limit: None,
             include_ignored: false,
-        },
+        }),
         "thread available to the writer",
         |page| page["root"]["id"] == second,
     );
     let reply = |root: &str, text: &str| {
         writer
-            .call(&Request::MessageSend {
+            .call(&Request::MessageSend(op::MessageSend {
                 channel: channel.clone(),
                 sub: None,
                 reply_to: Some(root.into()),
                 text: text.into(),
                 mentions: Vec::new(),
                 idem: None,
-            })
+            }))
             .unwrap();
     };
     let mut screen = Screen::new(&owner);
@@ -223,7 +223,7 @@ fn reading_a_thread_clears_trailing_replies_without_skipping_another_thread() {
         (screen.chat.app.activity.unread() == 0).then_some(())
     });
     assert_eq!(screen.chat.app.channel().unwrap().unread, 1);
-    screen.click("Back to latest");
+    screen.click_control(egui::Id::unique("conversation-latest"));
     unread(&mut screen, 0);
 
     reply(&second, "Elsewhere");
@@ -253,7 +253,7 @@ fn publishing_a_name_after_chatting_is_a_profile_event() {
     screen.until("Already here");
     let publish = |name: &str| {
         daemon
-            .call(&Request::ProfileSet {
+            .call(&Request::ProfileSet(op::ProfileSet {
                 card: ProfileCard {
                     display_name: name.into(),
                     kind: None,
@@ -262,7 +262,7 @@ fn publishing_a_name_after_chatting_is_a_profile_event() {
                     about: String::new(),
                     avatar: None,
                 },
-            })
+            }))
             .unwrap();
     };
     publish("Gauss");
@@ -298,21 +298,23 @@ fn navigation_skips_a_profile_update_without_a_timeline_row() {
         avatar: None,
     };
     daemon
-        .call(&Request::ProfileSet { card: card.clone() })
+        .call(&Request::ProfileSet(op::ProfileSet { card: card.clone() }))
         .unwrap();
     let baseline = daemon.send(&channel, "Last read message", &[]);
     card.about = "Updated biography".into();
-    daemon.call(&Request::ProfileSet { card }).unwrap();
+    daemon
+        .call(&Request::ProfileSet(op::ProfileSet { card }))
+        .unwrap();
     let first = daemon.send(&channel, "First visible unread message", &[]);
     let timeline: TimelinePage = daemon
-        .call_as(&Request::MessageTimeline {
+        .call_as(&Request::MessageTimeline(op::MessageTimeline {
             include_ignored: false,
             channel: channel.clone(),
             sub: None,
             before: None,
             after: None,
             limit: None,
-        })
+        }))
         .unwrap();
     let update = timeline
         .page
@@ -326,10 +328,10 @@ fn navigation_skips_a_profile_update_without_a_timeline_row() {
     screen.until("Message #Unread history");
     screen.chat.history(Anchor::Around(baseline));
     daemon
-        .call(&Request::MessageUnread {
+        .call(&Request::MessageUnread(op::MessageUnread {
             channel: channel.clone(),
             message: update.id.clone(),
-        })
+        }))
         .unwrap();
     screen.chat.invoke_command(Command::FirstUnread);
     screen.wait_for("jumped past the profile update", |screen| {
@@ -345,11 +347,11 @@ fn navigation_skips_a_profile_update_without_a_timeline_row() {
         .unwrap()
         .position;
     daemon
-        .call(&Request::MessageAck {
+        .call(&Request::MessageAck(op::MessageAck {
             channel: channel.clone(),
             sub: None,
             position,
-        })
+        }))
         .unwrap();
     screen.chat.invoke_command(Command::FirstUnread);
     assert!(screen.chat.app.pending_jump.is_some());
@@ -372,10 +374,10 @@ fn an_ignored_reference_leaves_the_current_conversation_open() {
     let message = daemon.send(&channel, "Hidden reference text", &[]);
     let reference = crate::finder::reference(&channel, &message);
     daemon
-        .call(&Request::IgnoreSet {
+        .call(&Request::IgnoreSet(op::IgnoreSet {
             scope: airc_api::api::IgnoreScope::Message { channel, message },
             active: true,
-        })
+        }))
         .unwrap();
 
     let mut screen = Screen::new(&paths);
@@ -417,44 +419,44 @@ fn loading_an_unsubscribed_mention_leaves_the_source_unread() {
     owner.share(&guest, &channel);
     let reader: api::Status = guest.call_as(&Request::Status).unwrap();
     let sub: api::Written = owner
-        .call_as(&Request::SubchannelCreate {
+        .call_as(&Request::SubchannelCreate(op::SubchannelCreate {
             channel: channel.clone(),
             parent: None,
             name: "builds".into(),
             description: String::new(),
             idem: None,
-        })
+        }))
         .unwrap();
     let mut screen = Screen::new(&guest_paths);
     screen.until("Message #Review");
     let message: api::Written = owner
-        .call_as(&Request::MessageSend {
+        .call_as(&Request::MessageSend(op::MessageSend {
             channel: channel.clone(),
             sub: Some(sub.id.clone()),
             reply_to: None,
             text: "Please check this build".into(),
             mentions: vec![reader.identity.clone()],
             idem: None,
-        })
+        }))
         .unwrap();
     screen.until("Load message");
     let local = || {
-        guest.call(&Request::MessageFetch {
+        guest.call(&Request::MessageFetch(op::MessageFetch {
             channel: channel.clone(),
             message: message.id.clone(),
             include_ignored: false,
             wait_ms: Some(0),
-        })
+        }))
     };
     assert!(local().is_err());
     owner
-        .call(&Request::MessageEdit {
+        .call(&Request::MessageEdit(op::MessageEdit {
             channel: channel.clone(),
             message: message.id.clone(),
             text: "This build is obsolete".into(),
             mentions: vec![reader.identity.clone()],
             idem: None,
-        })
+        }))
         .unwrap();
     screen.click("Load message");
     screen.until("Please check this build");
@@ -467,33 +469,33 @@ fn loading_an_unsubscribed_mention_leaves_the_source_unread() {
     assert!(local().is_ok());
     assert_eq!(screen.chat.app.stream, Some(Stream::main(channel.clone())));
     let page: TimelinePage = guest
-        .call_as(&Request::MessageTimeline {
+        .call_as(&Request::MessageTimeline(op::MessageTimeline {
             channel: channel.clone(),
             sub: Some(sub.id.clone()),
             include_ignored: false,
             before: None,
             after: None,
             limit: None,
-        })
+        }))
         .unwrap();
     assert_eq!(page.page.cursor, 0);
 
     guest
-        .call(&Request::SubchannelSubscribe {
+        .call(&Request::SubchannelSubscribe(op::SubchannelSubscribe {
             channel: channel.clone(),
             patterns: vec![sub.id.clone()],
             idem: None,
-        })
+        }))
         .unwrap();
     let stored: api::Written = owner
-        .call_as(&Request::MessageSend {
+        .call_as(&Request::MessageSend(op::MessageSend {
             channel: channel.clone(),
             sub: Some(sub.id),
             reply_to: None,
             text: format!("Initial summary {}", "A word to wrap. ".repeat(54)),
             mentions: vec![reader.identity.clone()],
             idem: None,
-        })
+        }))
         .unwrap();
     screen.click("Show more");
     screen.until("Initial summary");
@@ -501,13 +503,13 @@ fn loading_an_unsubscribed_mention_leaves_the_source_unread() {
     screen.click("Show less");
     screen.until("Show more");
     owner
-        .call(&Request::MessageEdit {
+        .call(&Request::MessageEdit(op::MessageEdit {
             channel: channel.clone(),
             message: stored.id.clone(),
             text: "Revised summary".into(),
             mentions: vec![reader.identity],
             idem: None,
-        })
+        }))
         .unwrap();
     screen.until("Revised summary");
     assert!(
@@ -517,7 +519,7 @@ fn loading_an_unsubscribed_mention_leaves_the_source_unread() {
             .any(|(text, _)| text.contains("Initial summary"))
     );
     owner
-        .call(&Request::MessageRetract {
+        .call(&Request::MessageRetract(op::MessageRetract {
             channel,
             message: stored.id,
             visibility: api::Visibility::Shown,
@@ -525,7 +527,7 @@ fn loading_an_unsubscribed_mention_leaves_the_source_unread() {
             reason_text: None,
             public: false,
             idem: None,
-        })
+        }))
         .unwrap();
     screen.until("Retracted by");
     assert!(

@@ -50,20 +50,22 @@ impl Lifecycle {
     async fn status(&self) -> api::ChannelLifecycle {
         self.local
             .running()
-            .request(api::Request::ChannelLifecycleStatus {
-                channel: self.channel.clone(),
-            })
+            .request(api::Request::ChannelLifecycleStatus(
+                api::op::ChannelLifecycleStatus {
+                    channel: self.channel.clone(),
+                },
+            ))
             .await
     }
 
     fn submission(&self, offset: usize, end: usize, digest: &str) -> api::Request {
-        api::Request::ChannelLifecycleSubmit {
+        api::Request::ChannelLifecycleSubmit(api::op::ChannelLifecycleSubmit {
             channel: self.channel.clone(),
             digest: digest.to_owned(),
             total_bytes: self.proof.len().try_into().unwrap(),
             offset: offset.try_into().unwrap(),
             part: text::hex(&self.proof[offset..end]),
-        }
+        })
     }
 }
 
@@ -79,11 +81,13 @@ async fn prepare(s: &mut Lifecycle, action: String) {
     let daemon = s.local.running();
     let proposal = if action == "an archive" {
         let preview: api::ChannelArchivePreview = daemon
-            .request(api::Request::ChannelArchivePreview {
-                channel: s.channel.clone(),
-                accept_partial: false,
-                wait_ms: 0,
-            })
+            .request(api::Request::ChannelArchivePreview(
+                api::op::ChannelArchivePreview {
+                    channel: s.channel.clone(),
+                    accept_partial: false,
+                    wait_ms: 0,
+                },
+            ))
             .await;
         let proposal = preview.proposal.clone().unwrap();
         s.preview = Some(preview);
@@ -91,9 +95,11 @@ async fn prepare(s: &mut Lifecycle, action: String) {
     } else {
         s.preview = None;
         daemon
-            .request(api::Request::ChannelDeletePrepare {
-                channel: s.channel.clone(),
-            })
+            .request(api::Request::ChannelDeletePrepare(
+                api::op::ChannelDeletePrepare {
+                    channel: s.channel.clone(),
+                },
+            ))
             .await
     };
     assert_eq!(proposal.channel, s.channel);
@@ -262,7 +268,9 @@ async fn mismatched_proof(s: &mut Lifecycle, error: String) {
         (s.channel.clone(), "00".repeat(s.digest.len() / 2))
     };
     let mut request = s.submission(0, s.proof.len(), &digest);
-    let api::Request::ChannelLifecycleSubmit { channel, .. } = &mut request else {
+    let api::Request::ChannelLifecycleSubmit(api::op::ChannelLifecycleSubmit { channel, .. }) =
+        &mut request
+    else {
         unreachable!()
     };
     *channel = target;
@@ -366,11 +374,13 @@ async fn partial_preview(s: &mut Lifecycle, acceptance: String) {
     s.preview = Some(
         s.local
             .running()
-            .request(api::Request::ChannelArchivePreview {
-                channel: s.channel.clone(),
-                accept_partial: acceptance == "and accepts",
-                wait_ms: 25,
-            })
+            .request(api::Request::ChannelArchivePreview(
+                api::op::ChannelArchivePreview {
+                    channel: s.channel.clone(),
+                    accept_partial: acceptance == "and accepts",
+                    wait_ms: 25,
+                },
+            ))
             .await,
     );
 }
@@ -480,9 +490,9 @@ async fn member_backup(s: &mut Lifecycle) {
     )
     .unwrap();
     let _: api::Backup = member
-        .request(api::Request::DaemonBackup {
+        .request(api::Request::DaemonBackup(api::op::DaemonBackup {
             to: api::BackupPath::from_path(&dir.join("before")),
-        })
+        }))
         .await;
     member.stop().await;
 }
@@ -561,9 +571,11 @@ async fn peer_claim(s: &mut Lifecycle, expected: String) {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let status: api::ChannelLifecycle = owner
-                .request(api::Request::ChannelLifecycleStatus {
-                    channel: s.channel.clone(),
-                })
+                .request(api::Request::ChannelLifecycleStatus(
+                    api::op::ChannelLifecycleStatus {
+                        channel: s.channel.clone(),
+                    },
+                ))
                 .await;
             assert_eq!(status.proof.as_deref(), Some(s.digest.as_str()));
             let claimed = status.deletion_claim_peers.contains(&member);

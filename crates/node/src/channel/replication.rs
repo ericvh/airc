@@ -134,7 +134,7 @@ impl Channel {
             .iter()
             .filter_map(|(&author, log)| {
                 let (_, end) = log.ranges.last()?;
-                let held = self.slots.get(&(author.clone(), *end))?;
+                let held = self.slots().get(&(author.clone(), *end))?;
                 (*held != log.head).then(|| (author, held.clone()))
             })
             .collect();
@@ -150,8 +150,8 @@ impl Channel {
                 .iter()
                 .zip(&log.heads)
                 .find_map(|(&(_, end), head)| {
-                    let held = self.slots.get(&(log.author.clone(), end))?;
-                    (held != head && self.entries[held].signed.is_some()).then(|| held.clone())
+                    let held = self.slots().get(&(log.author.clone(), end))?;
+                    (held != head && self.entries[held].is_signed()).then(|| held.clone())
                 });
             if let Some(held) = differing {
                 disputed.insert(&log.author, held);
@@ -208,7 +208,7 @@ impl Channel {
     /// Whether this replica holds the body of an entry of `author` at a
     /// position from `from` to `to`.
     fn holds_body_in(&self, author: &PublicKey, from: u64, to: u64) -> bool {
-        self.slots
+        self.slots()
             .range((author.clone(), from)..=(author.clone(), to))
             .any(|(_, id)| self.entries[id].holds_body())
     }
@@ -216,7 +216,7 @@ impl Channel {
     /// Whether the held entry `id` is a header without the body this
     /// replica still wants: no retraction that holds removed the body.
     fn is_bare(&self, id: &MsgId) -> bool {
-        !self.entries[id].envelope.has_body() && !self.revisions.is_withheld(id)
+        !self.entries[id].has_body() && !self.revisions.is_withheld(id)
     }
 
     /// Forgets the cached summary after a change of what it describes.
@@ -278,7 +278,7 @@ impl Channel {
                 let (start, end) = (start.max(first), end.min(last));
                 for (from, to) in gaps(reported, start, end) {
                     let positions = (author.clone(), from)..=(author.clone(), to);
-                    for ((_, seq), id) in self.slots.range(positions) {
+                    for ((_, seq), id) in self.slots().range(positions) {
                         let entry = &self.entries[id];
                         if contains_position(bare, *seq) && !entry.holds_body() {
                             continue;
@@ -300,9 +300,9 @@ impl Channel {
     fn held_logs(&self) -> Summary {
         let mut have: Vec<AuthorLog> = Vec::new();
         let mut bare: Vec<BareLog> = Vec::new();
-        for ((author, seq), id) in &self.slots {
+        for ((author, seq), id) in self.slots().iter() {
             let entry = &self.entries[id];
-            if entry.signed.is_none()
+            if !entry.is_signed()
                 || (self.is_archived()
                     && (!self.in_archive(id, &entry.envelope)
                         || self.outside_boundary(author, *seq)
@@ -377,7 +377,7 @@ impl Channel {
         if !whole.bare.is_empty() {
             ranges.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         }
-        let head = |author: &PublicKey, end: u64| self.slots[&(author.clone(), end)].clone();
+        let head = |author: &PublicKey, end: u64| self.slots()[&(author.clone(), end)].clone();
         // Closes `page` as `window`. A held log's head is set when the log
         // starts; one that gained ranges since is set again here.
         let close = |page: &mut Summary, window: LogWindow| {
@@ -470,14 +470,18 @@ impl Channel {
 
     /// Held entries that `theirs` lacks and that one of `readers`, or a
     /// successor seat with access to the `seat` content epochs, may be
-    /// given, in arrival order. `sync` is the version the peer sent
-    /// `theirs` in.
+    /// given, in the order [`Channel::offer_lacking`] describes. `sync` is
+    /// the version the peer sent `theirs` in.
     ///
     /// Where the peer's head for an author, or the head of one of its bare
     /// ranges, differs from the entry held at that position, the author's
     /// whole held log is included, so that the peer finds the lowest
     /// position at which the logs diverge. At a
     /// position `theirs` reports bare, only an entry with its body is sent.
+    ///
+    /// `pacing` decides which entries other than fork witnesses are sent
+    /// (ADR 0086). Witnesses are returned apart, are never passed over and
+    /// are not recorded as in transit, so that fork evidence does not wait.
     pub fn missing_for(
         &mut self,
         theirs: &Summary,
@@ -485,7 +489,8 @@ impl Channel {
         readers: &BTreeSet<PublicKey>,
         seat: Option<&BTreeSet<MsgId>>,
         mailbox: MailboxAccess,
-    ) -> Vec<(Signed<Envelope>, Option<KeyFingerprint>)> {
+        mut pacing: Pacing<'_>,
+    ) -> Response {
         let floor = self
             .retention_floor(theirs.retain_since_ms)
             .max(theirs.retain_from_ms);
@@ -495,7 +500,7 @@ impl Channel {
         // round.
         let peer = self.peer_logs(theirs, sync >= BARE_WIRE_VERSION);
         if peer.disputed.is_empty() && !self.holds_more_than(&peer) {
-            return Vec::new();
+            return Response::default();
         }
         let wanted = |this: &Self, id: &MsgId| {
             let entry = &this.entries[id];
@@ -513,9 +518,17 @@ impl Channel {
                     .get(&envelope.author)
                     .is_some_and(|f| envelope.seq >= f.seq))
         };
-        let mut missing = Vec::new();
+        let mut response = Response::default();
         // Adds `id` when it is wanted and allowed; true once a batch is full.
         let take = |this: &mut Self, id: &MsgId| {
+            let witness = peer.disputed.values().any(|head| head == id);
+            if !witness {
+                match &pacing {
+                    Pacing::WitnessesOnly => return true,
+                    Pacing::InTransit(sent) if sent.contains(id) => return false,
+                    _ => {}
+                }
+            }
             if !wanted(this, id) {
                 return false;
             }
@@ -537,18 +550,31 @@ impl Channel {
             if let Some(proof) = proof
                 && let Some(signed) = this.archive_transfer(id)
             {
-                missing.push((signed, proof));
+                if witness {
+                    response.witnesses.push((signed, proof));
+                } else {
+                    response.entries.push((signed, proof));
+                    if let Pacing::InTransit(sent) = &mut pacing {
+                        sent.insert(id.clone());
+                    }
+                }
             }
-            missing.len() >= BATCH
+            response.len() >= BATCH
         };
         self.offer_lacking(&peer, take);
-        missing
+        response
     }
 
     /// Passes `take` the held heads of `peer`'s disputed authors, then the
-    /// entries it lacks in arrival order, until `take` reports a full
-    /// batch. Witnesses of a fork go first even if the common prefix would
-    /// fill the batch.
+    /// entries it lacks, until `take` reports a full batch. Witnesses of a
+    /// fork go first even if the common prefix would fill the batch.
+    ///
+    /// When the lacking entries fit one batch they follow arrival order.
+    /// Otherwise membership and key operations come next, since content
+    /// that cites them waits until they arrive, then at most
+    /// [`RECENT_SHARE`] of the newest entries, and then the log from its
+    /// start, so that a short connection can read the recent conversation
+    /// and repeated ones still advance older history (ADR 0084).
     fn offer_lacking(
         &mut self,
         peer: &PeerLogs<'_>,
@@ -575,25 +601,56 @@ impl Channel {
             }
             return;
         }
-        // Otherwise the log is walked from its start twice: first for
-        // entries held with their body, then for headers held alone, which
-        // a peer may hold already. A peer that does not count this
-        // replica's bare headers as held is not offered them, as in
-        // `lacking`. A full batch ends the walk early. The first pass notes
-        // where the headers are, so the second visits only those.
-        // An entry the peer reports as held is passed over without `take`.
+        // An entry held with its body that the peer does not report.
+        let offered = |this: &Self, index: usize| {
+            let id = &this.order[index];
+            let entry = &this.entries[id];
+            entry.holds_body()
+                && !peer.reports(&entry.envelope.author, entry.envelope.seq)
+                && !heads.contains(id)
+        };
+        let mut early = BTreeSet::new();
+        for index in 0..self.order.len() {
+            if offered(self, index) && is_acl(&self.entries[&self.order[index]].envelope) {
+                early.insert(index);
+                let id = self.order[index].clone();
+                if take(self, &id) {
+                    return;
+                }
+            }
+        }
+        let mut recent = 0;
+        for index in (0..self.order.len()).rev() {
+            if recent == RECENT_SHARE {
+                break;
+            }
+            if early.contains(&index) || !offered(self, index) {
+                continue;
+            }
+            early.insert(index);
+            recent += 1;
+            let id = self.order[index].clone();
+            if take(self, &id) {
+                return;
+            }
+        }
+        // Then the log is walked from its start twice: first for entries
+        // held with their body, then for headers held alone, which a peer
+        // may hold already. A peer that does not count this replica's bare
+        // headers as held is not offered them, as in `lacking`. A full
+        // batch ends the walk early. The first pass notes where the headers
+        // are, so the second visits only those. An entry the peer reports
+        // as held is passed over without `take`.
         let mut headers = Vec::new();
         for index in 0..self.order.len() {
-            let id = &self.order[index];
-            let entry = &self.entries[id];
-            if !entry.holds_body() {
+            if !self.entries[&self.order[index]].holds_body() {
                 headers.push(index);
                 continue;
             }
-            if peer.reports(&entry.envelope.author, entry.envelope.seq) || heads.contains(id) {
+            if early.contains(&index) || !offered(self, index) {
                 continue;
             }
-            let id = id.clone();
+            let id = self.order[index].clone();
             if take(self, &id) {
                 return;
             }
@@ -784,8 +841,41 @@ fn insert_position(ranges: &mut Vec<(u64, u64)>, position: u64) -> bool {
     true
 }
 
-/// Most entries [`Channel::missing_for`] returns at once.
-const BATCH: usize = 256;
+/// Most entries one sync response carries for a page of a peer's summary.
+pub const MAX_SYNC_RESPONSE: usize = 256;
+const BATCH: usize = MAX_SYNC_RESPONSE;
+
+/// Which entries a sync response may carry besides fork witnesses
+/// (ADR 0086).
+pub enum Pacing<'a> {
+    /// Every lacking entry, as in a first answer to a peer.
+    Unpaced,
+    /// Lacking entries not named in the set; those sent are added to it.
+    InTransit(&'a mut BTreeSet<MsgId>),
+    /// Fork witnesses only, while earlier responses to the peer still wait.
+    WitnessesOnly,
+}
+
+/// The envelopes of one sync response, each with the proof a mailbox
+/// recipient needs.
+#[derive(Default)]
+pub struct Response {
+    /// Held heads of authors whose head the peer reports differently.
+    pub witnesses: Vec<(Signed<Envelope>, Option<KeyFingerprint>)>,
+    /// Other entries the peer lacks, in the order of ADR 0084.
+    pub entries: Vec<(Signed<Envelope>, Option<KeyFingerprint>)>,
+}
+
+impl Response {
+    /// Envelopes in the response.
+    pub fn len(&self) -> usize {
+        self.witnesses.len() + self.entries.len()
+    }
+}
+
+/// Most entries a response takes from the newest end of the log when more
+/// than a response is missing.
+const RECENT_SHARE: usize = BATCH / 2;
 
 /// The positions from `start` to `end` that ascending, disjoint `ranges` do
 /// not cover, as inclusive ranges in order.
@@ -869,16 +959,18 @@ mod tests {
     ) {
         let signed = envelope.seal(secret, registry).unwrap();
         replica.order.push(id.clone());
-        replica
-            .slots
-            .insert((envelope.author.clone(), envelope.seq), id.clone());
+        replica.slot_index.insert(
+            (envelope.author.clone(), envelope.seq),
+            crate::channel::arrival_index(replica.order.len() - 1),
+        );
         replica.entries.insert(
             id,
             Entry {
                 arrival: replica.order.len() - 1,
-                signed: Some(signed),
+                held: crate::channel::Held::Memory(signed),
                 envelope: envelope.into(),
                 arrived_ms: None,
+                shed: None,
             },
         );
     }
@@ -904,17 +996,39 @@ mod tests {
         }
         let mut restored: Channel =
             airc_proto::decode_strict(&airc_proto::encode(&replica).unwrap()).unwrap();
-        for (key, value) in replica.rows(true).unwrap() {
-            let (id, entry) = super::super::decode_row(&key, &value).unwrap();
-            restored.restore_entry(id, entry);
+        let rows = replica.rows(true).unwrap();
+        let authors: std::collections::HashMap<_, airc_crypto::PublicKey> = rows
+            .iter()
+            .filter_map(|(key, value)| {
+                let (_, author) = super::super::author_row_of(key)?;
+                Some((author, airc_proto::decode_strict(value).unwrap()))
+            })
+            .collect();
+        for (key, value) in rows {
+            if super::super::author_row_of(&key).is_some() {
+                continue;
+            }
+            let (id, entry, arrival) = super::super::decode_row(
+                &key,
+                &value,
+                &|author| authors.get(author).cloned(),
+                &|_| None,
+            )
+            .unwrap();
+            assert!(
+                restored
+                    .place_restored(arrival.unwrap(), id, entry)
+                    .unwrap()
+            );
         }
-        restored.restore_arrival_order();
+        restored.check_placed().unwrap();
+        restored.finish_restore();
 
         // Every subset of the two authors' positions, including disjoint gaps.
         for mask in 0..256 {
             let mut theirs = replica.empty_summary();
             let expected: Vec<_> = (0..8).filter(|index| mask & (1 << index) == 0).collect();
-            for ((author, seq), id) in &replica.slots {
+            for ((author, seq), id) in replica.slots().iter() {
                 let index = replica.order.iter().position(|entry| entry == id).unwrap();
                 if mask & (1 << index) == 0 {
                     continue;
@@ -963,11 +1077,7 @@ mod tests {
         for gap in [1, COUNT - 2] {
             let mut theirs = replica.summary();
             theirs.have[0].ranges = vec![(0, gap - 1), (gap + 1, COUNT - 1)];
-            let expected = replica.entries[&digest(gap)]
-                .signed
-                .as_ref()
-                .unwrap()
-                .clone();
+            let expected = replica.signed(&digest(gap)).unwrap();
             let readers = BTreeSet::new();
             for _ in 0..3 {
                 let start = std::time::Instant::now();
@@ -978,9 +1088,10 @@ mod tests {
                         &readers,
                         None,
                         MailboxAccess::Active,
+                        Pacing::Unpaced,
                     );
                     assert_eq!(batch.len(), 1);
-                    assert_eq!(batch[0].0.payload(), expected.payload());
+                    assert_eq!(batch.entries[0].0.payload(), expected.payload());
                 }
                 eprintln!("gap {gap}, time per sync {:?}", start.elapsed() / 1000);
             }
@@ -1201,7 +1312,7 @@ mod tests {
             assert!(ranges <= 100);
             for log in &page.have {
                 let end = log.ranges.last().unwrap().1;
-                assert_eq!(log.head, replica.slots[&(log.author.clone(), end)]);
+                assert_eq!(log.head, replica.slots()[&(log.author.clone(), end)]);
             }
         }
         for (_, author) in &keys {

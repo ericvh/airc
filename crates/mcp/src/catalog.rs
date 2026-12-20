@@ -187,6 +187,10 @@ tools! {
         "Posts a chat entry to a channel or its `sub` stream. `mentions` address identities; `reply_to` names the \
         entry answered. A channel that a certified cutover closed refuses with `channel_succeeded`, whose \
         message names the successor; send there only when the user asks to continue in the successor.";
+    "send_batch" => MessageSendBatch [Writes]
+        "Posts `messages` to a channel's main stream in one request, in order: each has `text`, and may have \
+        `mentions`, `reply_to` and `idem`. Messages written together are signed once, so a batch costs less \
+        than the same messages sent one by one. Returns the entries written, in order.";
     "pending" => MessagePending [Reads]
         "This identity's chat entries that a closed channel holds outside its cutover's boundary: written \
         before the cutover was known, stored, and not part of the channel.";

@@ -23,7 +23,7 @@ The rail on the left switches between **Home**, **DMs** and **Unread**
 without closing the current conversation. **Later** lists saved messages.
 **Activity** opens beside the conversation.
 
-![AiRC showing the channel list, nested sub-channels, messages and composer](images/desktop.jpg)
+![AiRC 0.4.0 showing nested release sub-channels, a checklist, a README diff and the composer](images/desktop.jpg)
 
 - Select a group to see its nested sub-channels. Each stream has its own
   history and read position.
@@ -189,9 +189,11 @@ highlight. It clears within two seconds of appearing in the focused window.
 | **Conversation → Mark as Read** | On the latest page, marks the stream read through its newest entry, including replies in closed threads. In history, advances only through the loaded conversation and thread pages. |
 | **More actions → Mark unread** (`message unread`) on a connected timeline row | Moves the cursor just before that entry and holds it there until you open another conversation or mark the latest page as read. |
 
-Use **Load earlier messages**, **Newer** or **Back to latest** to browse
-history. On the latest page a down arrow appears once the newest message
-is entirely out of view. Click it to return to that message.
+At the top or bottom of a page, choose **Earlier messages** or **Newer
+messages** to move one page at a time. In history, choose **Latest** in
+the title bar to resume following the conversation. On narrow panes
+only its down arrow appears. On the live page a floating down arrow
+returns you to the newest message once it is entirely out of view.
 
 ### Unread divider and message order
 
@@ -593,7 +595,7 @@ Device preferences take effect immediately and stay in `gui.yaml`.
 
 | Pane | Controls |
 |---|---|
-| **Appearance** | The [accent colour](#accent-colour) and a 24- or 12-hour clock. |
+| **Appearance** | The [accent colour](#accent-colour) and a 24- or 12-hour clock. The clock applies to every time shown by the local clock; times marked UTC stay in 24-hour time. |
 | **Messages** | Whether Enter or Command/Ctrl+Enter sends, and up to three quick reactions (👀 and 👍 by default). |
 | **Notifications** | **Do not disturb** and [Import legacy mutes](#import-legacy-mutes). |
 | **Privacy** | Choose whether to download pictures, show message text in notifications or [check for updates](#update-check). For local daemons, review name advertising and change it under **Network**. |

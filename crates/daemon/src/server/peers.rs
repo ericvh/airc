@@ -9,7 +9,7 @@ use airc_net::iroh::{Error, PeerAuth};
 use serde_json::{Value, json};
 
 use super::names::NameLookup;
-use super::{Core, Request, Shared, api, now, result, text};
+use super::{Core, Shared, api, now, result, text};
 
 /// The pins of `owner-contacts.yaml` and the pins saved in `state.json`,
 /// as the transport takes them.
@@ -51,7 +51,7 @@ fn peer_auth_error(error: &Error) -> Option<api::Error> {
             "no pin names the peer authentication key of the endpoint",
         ),
         Error::PeerAuthFailed(reason) => api::Error::new(
-            "peer_auth_failed",
+            api::code::PEER_AUTH_FAILED,
             format!("peer authentication failed: {reason}"),
         ),
         _ => return None,
@@ -66,150 +66,172 @@ fn hint(addr: PeerAddr) -> api::PeerHint {
 }
 
 impl Shared {
-    pub(super) async fn handle_peer(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::PeerAdd { addr } => {
-                let parsed =
-                    text::parse_peer_addr(&addr).ok_or_else(|| api::Error::argument("address"))?;
-                parsed
-                    .validate()
-                    .map_err(|_| api::Error::argument("address"))?;
-                let mut core = self.core();
-                core.update_saved(&self.paths, |saved| {
-                    saved.remember_peer(&parsed.peer, addr.clone(), now());
-                })?;
-                self.transport
-                    .add_peer(&parsed)
-                    .map_err(|_| api::Error::argument("address"))?;
-                self.request_sync(&mut core, &parsed.peer, now())
-                    .map_err(super::node_error)?;
-                let lookup = NameLookup::new(&mut core);
-                result(self.peer(&mut core, &lookup, &parsed.peer, Some(addr), Vec::new()))
-            }
-            Request::PeerList => {
-                let mut core = self.core();
-                let mut peer_ids = self.peers(&core);
-                peer_ids.extend(core.owner_routes.iter().cloned());
-                let mut notices: BTreeMap<_, Vec<_>> = BTreeMap::new();
-                for (peer, notice) in version_notices(&core) {
-                    peer_ids.insert(peer.clone());
-                    notices.entry(peer).or_default().push(notice);
-                }
-                let lookup = NameLookup::new(&mut core);
-                // Each saved address is parsed once; the first one of an
-                // endpoint is listed.
-                let mut saved: BTreeMap<PeerId, String> = BTreeMap::new();
-                for token in &core.saved.peers {
-                    if let Some(addr) = text::parse_peer_addr(token) {
-                        saved.entry(addr.peer).or_insert_with(|| token.clone());
-                    }
-                }
-                let peers: Vec<_> = peer_ids
-                    .into_iter()
-                    .map(|peer| {
-                        let addr = if core.owner_routes.contains(&peer) {
-                            self.transport
-                                .configured_address(&peer)
-                                .as_ref()
-                                .map(text::peer_addr)
-                        } else {
-                            saved.remove(&peer)
-                        };
-                        let notices = notices.remove(&peer).unwrap_or_default();
-                        self.peer(&mut core, &lookup, &peer, addr, notices)
-                    })
-                    .collect();
-                Ok(json!({ "peers": peers }))
-            }
-            Request::PeerDiscover { addr } => self.discover_peers(&addr).await,
-            Request::PeerLookup { peer } => self.lookup_peer(&peer).await,
-            Request::PeerPin { peer, key } => {
-                let id = endpoint(&peer)?;
-                let peer = text::peer(&id);
-                let fingerprint = text::compact::parse_fingerprint(&key);
-                let full = text::parse_peer_auth_key(&key);
-                if fingerprint.is_none() && full.is_none() {
-                    return Err(api::Error::argument(
-                        "peer authentication key or fingerprint",
-                    ));
-                }
-                let key = full
-                    .as_ref()
-                    .map(text::peer_auth_key)
-                    .or_else(|| fingerprint.map(text::compact::fingerprint))
-                    .unwrap();
-                let mut core = self.core();
-                let mut state = core.compact.clone();
-                if let Some(fingerprint) = fingerprint {
-                    // The journaled fingerprint takes precedence if a restart
-                    // interrupts removal of the old full key.
-                    if state.pins.insert(peer.clone(), fingerprint) != Some(fingerprint) {
-                        state.cancel_pending(&id.0);
-                        self.commit_compact(&mut core, state)?;
-                        self.install_pins(&core);
-                    }
-                    core.try_update_saved(&self.paths, |saved| {
-                        saved.peer_pins.remove(&peer);
-                    })?;
-                } else {
-                    // Persist the full key before removing the fingerprint.
-                    let previous = core.try_update_saved(&self.paths, |saved| {
-                        saved.peer_pins.insert(peer.clone(), key.clone())
-                    })?;
-                    if state.pins.remove(&peer).is_some() || previous.as_ref() != Some(&key) {
-                        state.cancel_pending(&id.0);
-                        self.commit_compact(&mut core, state)?;
-                    }
-                }
-                self.install_pins(&core);
-                self.transport.retry_peer(&id);
-                result(api::PeerPin { peer, key })
-            }
-            Request::PeerUnpin { peer } => {
-                let id = endpoint(&peer)?;
-                let mut core = self.core();
-                let mut removed = core.try_update_saved(&self.paths, |saved| {
-                    saved.peer_pins.remove(&text::peer(&id)).is_some()
-                })?;
-                let mut state = core.compact.clone();
-                let removed_compact = state.pins.remove(&text::peer(&id)).is_some();
-                if removed || removed_compact {
-                    state.cancel_pending(&id.0);
-                    self.commit_compact(&mut core, state)?;
-                    removed |= removed_compact;
-                }
-                self.install_pins(&core);
-                if removed {
-                    self.transport.retry_peer(&id);
-                }
-                Ok(json!({ "peer": text::peer(&id), "removed": removed }))
-            }
-            Request::PeerAuthShow => result(self.peer_auth_key()),
-            Request::PeerAuthRotate => {
-                let paths = self.paths.clone();
-                let passphrase = self.passphrase.clone();
-                let keys = tokio::task::spawn_blocking(move || {
-                    airc_keys::Keys::rotate_peer_auth(&paths, passphrase.as_ref())
-                })
-                .await
-                .map_err(api::Error::internal)?
-                .map_err(|error| match error {
-                    airc_state::Error::Locked(_) => {
-                        api::Error::new("keys_locked", "the keys are protected by a passphrase")
-                    }
-                    airc_state::Error::CredentialStore(error) => {
-                        api::Error::new("keyring", error.to_string())
-                    }
-                    error => api::Error::internal(error),
-                })?;
-                let _core = self.core();
-                self.transport
-                    .set_peer_auth_key(keys.peer_auth)
-                    .map_err(api::Error::internal)?;
-                result(self.peer_auth_key())
-            }
-            _ => unreachable!("request belongs to the peer dispatcher"),
+    pub(super) async fn handle_peer_add(
+        &self,
+        api::op::PeerAdd { addr }: api::op::PeerAdd,
+    ) -> Result<Value, api::Error> {
+        let parsed = text::parse_peer_addr(&addr).ok_or_else(|| api::Error::argument("address"))?;
+        parsed
+            .validate()
+            .map_err(|_| api::Error::argument("address"))?;
+        let mut core = self.core();
+        core.update_saved(&self.paths, |saved| {
+            saved.remember_peer(&parsed.peer, addr.clone(), now());
+        })?;
+        self.transport
+            .add_peer(&parsed)
+            .map_err(|_| api::Error::argument("address"))?;
+        self.request_sync(&mut core, &parsed.peer, now())
+            .map_err(super::node_error)?;
+        let lookup = NameLookup::new(&mut core);
+        result(self.peer(&mut core, &lookup, &parsed.peer, Some(addr), Vec::new()))
+    }
+
+    pub(super) async fn handle_peer_list(&self) -> Result<Value, api::Error> {
+        let mut core = self.core();
+        let mut peer_ids = self.peers(&core);
+        peer_ids.extend(core.owner_routes.iter().cloned());
+        let mut notices: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (peer, notice) in version_notices(&core) {
+            peer_ids.insert(peer.clone());
+            notices.entry(peer).or_default().push(notice);
         }
+        let lookup = NameLookup::new(&mut core);
+        // Each saved address is parsed once; the first one of an
+        // endpoint is listed.
+        let mut saved: BTreeMap<PeerId, String> = BTreeMap::new();
+        for token in &core.saved.peers {
+            if let Some(addr) = text::parse_peer_addr(token) {
+                saved.entry(addr.peer).or_insert_with(|| token.clone());
+            }
+        }
+        let peers: Vec<_> = peer_ids
+            .into_iter()
+            .map(|peer| {
+                let addr = if core.owner_routes.contains(&peer) {
+                    self.transport
+                        .configured_address(&peer)
+                        .as_ref()
+                        .map(text::peer_addr)
+                } else {
+                    saved.remove(&peer)
+                };
+                let notices = notices.remove(&peer).unwrap_or_default();
+                self.peer(&mut core, &lookup, &peer, addr, notices)
+            })
+            .collect();
+        Ok(json!({ "peers": peers }))
+    }
+
+    pub(super) async fn handle_peer_discover(
+        &self,
+        api::op::PeerDiscover { addr }: api::op::PeerDiscover,
+    ) -> Result<Value, api::Error> {
+        self.discover_peers(&addr).await
+    }
+
+    pub(super) async fn handle_peer_lookup(
+        &self,
+        api::op::PeerLookup { peer }: api::op::PeerLookup,
+    ) -> Result<Value, api::Error> {
+        self.lookup_peer(&peer).await
+    }
+
+    pub(super) async fn handle_peer_pin(
+        &self,
+        api::op::PeerPin { peer, key }: api::op::PeerPin,
+    ) -> Result<Value, api::Error> {
+        let id = endpoint(&peer)?;
+        let peer = text::peer(&id);
+        let fingerprint = text::compact::parse_fingerprint(&key);
+        let full = text::parse_peer_auth_key(&key);
+        if fingerprint.is_none() && full.is_none() {
+            return Err(api::Error::argument(
+                "peer authentication key or fingerprint",
+            ));
+        }
+        let key = full
+            .as_ref()
+            .map(text::peer_auth_key)
+            .or_else(|| fingerprint.map(text::compact::fingerprint))
+            .unwrap();
+        let mut core = self.core();
+        let mut state = core.compact.clone();
+        if let Some(fingerprint) = fingerprint {
+            // The journaled fingerprint takes precedence if a restart
+            // interrupts removal of the old full key.
+            if state.pins.insert(peer.clone(), fingerprint) != Some(fingerprint) {
+                state.cancel_pending(&id.0);
+                self.commit_compact(&mut core, state)?;
+                self.install_pins(&core);
+            }
+            core.try_update_saved(&self.paths, |saved| {
+                saved.peer_pins.remove(&peer);
+            })?;
+        } else {
+            // Persist the full key before removing the fingerprint.
+            let previous = core.try_update_saved(&self.paths, |saved| {
+                saved.peer_pins.insert(peer.clone(), key.clone())
+            })?;
+            if state.pins.remove(&peer).is_some() || previous.as_ref() != Some(&key) {
+                state.cancel_pending(&id.0);
+                self.commit_compact(&mut core, state)?;
+            }
+        }
+        self.install_pins(&core);
+        self.transport.retry_peer(&id);
+        result(api::PeerPin { peer, key })
+    }
+
+    pub(super) async fn handle_peer_unpin(
+        &self,
+        api::op::PeerUnpin { peer }: api::op::PeerUnpin,
+    ) -> Result<Value, api::Error> {
+        let id = endpoint(&peer)?;
+        let mut core = self.core();
+        let mut removed = core.try_update_saved(&self.paths, |saved| {
+            saved.peer_pins.remove(&text::peer(&id)).is_some()
+        })?;
+        let mut state = core.compact.clone();
+        let removed_compact = state.pins.remove(&text::peer(&id)).is_some();
+        if removed || removed_compact {
+            state.cancel_pending(&id.0);
+            self.commit_compact(&mut core, state)?;
+            removed |= removed_compact;
+        }
+        self.install_pins(&core);
+        if removed {
+            self.transport.retry_peer(&id);
+        }
+        Ok(json!({ "peer": text::peer(&id), "removed": removed }))
+    }
+
+    pub(super) async fn handle_peer_auth_show(&self) -> Result<Value, api::Error> {
+        result(self.peer_auth_key())
+    }
+
+    pub(super) async fn handle_peer_auth_rotate(&self) -> Result<Value, api::Error> {
+        let paths = self.paths.clone();
+        let passphrase = self.passphrase.clone();
+        let keys = tokio::task::spawn_blocking(move || {
+            airc_keys::Keys::rotate_peer_auth(&paths, passphrase.as_ref())
+        })
+        .await
+        .map_err(api::Error::internal)?
+        .map_err(|error| match error {
+            airc_state::Error::Locked(_) => {
+                api::Error::new("keys_locked", "the keys are protected by a passphrase")
+            }
+            airc_state::Error::CredentialStore(error) => {
+                api::Error::new("keyring", error.to_string())
+            }
+            error => api::Error::internal(error),
+        })?;
+        let _core = self.core();
+        self.transport
+            .set_peer_auth_key(keys.peer_auth)
+            .map_err(api::Error::internal)?;
+        result(self.peer_auth_key())
     }
 
     /// This daemon's endpoint and peer authentication key.

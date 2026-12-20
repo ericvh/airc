@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use airc_crypto::SeededEntropy;
 use cucumber::{World, arguments::names, given, then, when};
 
-use super::{Error, KemSecretKey, Paths, Registry, SecretKey, SubStore, fs};
+use super::{Error, KemSecretKey, NewSub, Paths, Registry, SecretKey, SubStore, fs};
 use crate::state::{Keys, scratch};
 
 struct Helper {
@@ -71,11 +71,13 @@ fn held(s: &mut Removal, helpers: String) {
         s.live
             .put(
                 &s.paths,
-                identity.clone(),
-                "channel".into(),
-                "delegation".into(),
-                "retry key".into(),
-                1000,
+                NewSub {
+                    identity: identity.clone(),
+                    channel: "channel".into(),
+                    chain: "delegation".into(),
+                    idem: "retry key".into(),
+                    expires_ms: 1000,
+                },
                 &signing,
                 &encapsulation,
             )

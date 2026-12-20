@@ -9,6 +9,15 @@ use common::bench::{micros_per, setting, timed};
 
 use super::*;
 
+/// Rows held in memory, as a daemon's journal holds them.
+struct RowMap(BTreeMap<Vec<u8>, Vec<u8>>);
+
+impl airc_node::SavedRows for RowMap {
+    fn row(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.0.get(key).cloned()
+    }
+}
+
 /// Retracts `target` as `me` on `peer`, shown, without a reason.
 fn retract_shown(
     world: &mut World,
@@ -262,8 +271,29 @@ fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: u
             .len()
     });
 
-    let journal = world.node(&late_peer).take_stored();
+    let (journal, ids) = world.node(&late_peer).take_stored_with_ids();
     let records = journal.len();
+    // As a daemon writes them: each entry as its rows, with a record that
+    // names them (ADR 0089).
+    let mut rows = BTreeMap::new();
+    let mut ids_left = ids.iter();
+    let saved: Vec<Stored> = journal
+        .iter()
+        .map(|record| match record.envelope() {
+            Some(_) => {
+                let (channel, id) = ids_left.next().unwrap();
+                rows.extend(
+                    world
+                        .node(&late_peer)
+                        .stored_rows(record, channel, id)
+                        .unwrap()
+                        .unwrap(),
+                );
+                Stored::SavedEnvelope(id.clone())
+            }
+            None => record.clone(),
+        })
+        .collect();
     let (mut restored, _) = world.detached_node("dave", "dave", "restored");
     let ((), replay) = timed(|| {
         for stored in journal {
@@ -274,6 +304,21 @@ fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: u
     let (replayed, replay_read) =
         timed(|| restored.read(&late, &channel, 0, usize::MAX).unwrap().len());
     assert_eq!(replayed, items);
+    let (mut from_rows, _) = world.detached_node("dave", "dave", "from rows");
+    from_rows.read_saved_rows(std::sync::Arc::new(RowMap(rows)));
+    let ((), replay_rows) = timed(|| {
+        for stored in saved {
+            from_rows.restore(stored).unwrap();
+        }
+        from_rows.restored();
+    });
+    assert_eq!(
+        from_rows
+            .read(&late, &channel, 0, usize::MAX)
+            .unwrap()
+            .len(),
+        items
+    );
 
     let (checkpoint, encode) = timed(|| restored.checkpoint().unwrap());
     let row_bytes: usize = checkpoint.rows.values().map(Vec::len).sum();
@@ -292,6 +337,7 @@ fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: u
          say_us={:.1} retract_us={:.1} edit_us={:.1} live_us_per_message={:.1} \
          grant_local_us={:.0} grant_total_us={:.0} catch_up_us_per_entry={:.1} rounds={rounds} \
          read_us={:.0} records={records} replay_us_per_record={:.1} replay_read_us={:.0} \
+         replay_rows_us_per_record={:.1} \
          checkpoint_encode_us={:.0} checkpoint_state_bytes={} checkpoint_rows={} \
          checkpoint_row_bytes={row_bytes} reopen_us={:.0} reopen_read_us={:.0}",
         us(say_time, count),
@@ -304,6 +350,7 @@ fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: u
         us(read, 1),
         us(replay, records),
         us(replay_read, 1),
+        us(replay_rows, records),
         us(encode, 1),
         checkpoint.state.len(),
         checkpoint.rows.len(),

@@ -38,7 +38,7 @@ async fn next(transport: &Transport) -> (PeerId, Vec<u8>) {
         .expect("a datagram arrives")
         .expect("transport is open");
     assert_eq!(datagram.to, transport.peer_id());
-    (datagram.from, datagram.bytes)
+    (datagram.from, datagram.bytes.into())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -171,7 +171,7 @@ async fn an_endpoint_keeps_its_id_with_its_key_and_reconnects_after_a_restart() 
             && let Ok(Some(datagram)) =
                 tokio::time::timeout(Duration::from_millis(500), b.recv()).await
         {
-            assert_eq!(datagram.bytes, b"two");
+            assert_eq!(datagram.bytes.as_ref(), b"two");
             break;
         }
         assert!(tokio::time::Instant::now() < deadline, "no reconnection");
@@ -249,7 +249,7 @@ async fn connections_beyond_the_limit_are_closed() {
                 tokio::time::timeout(Duration::from_millis(500), a.recv()).await
         {
             assert_eq!(
-                (datagram.from, datagram.bytes),
+                (datagram.from, datagram.bytes.into()),
                 (c.peer_id(), b"fourth".to_vec())
             );
             break;
@@ -705,7 +705,7 @@ async fn pinned_keys_authenticate_both_ends_in_required_mode() {
         .expect("transport is open");
     assert_eq!(datagram.from, a.peer_id());
     assert_eq!(datagram.to, b.peer_id());
-    assert_eq!(datagram.bytes, b"ping");
+    assert_eq!(datagram.bytes.as_ref(), b"ping");
     assert_eq!(proof.as_ref(), Some(&key_a));
     b.send(&a.peer_id(), b"pong").await.unwrap();
     assert_eq!(next(&a).await, (b.peer_id(), b"pong".to_vec()));
@@ -767,7 +767,7 @@ async fn an_unpinned_key_is_reported_and_a_wrong_pin_is_refused_in_required_mode
             && let Ok(Some(datagram)) =
                 tokio::time::timeout(Duration::from_millis(500), strict.recv()).await
         {
-            assert_eq!(datagram.bytes, b"admitted");
+            assert_eq!(datagram.bytes.as_ref(), b"admitted");
             break;
         }
         assert!(tokio::time::Instant::now() < deadline, "not admitted");

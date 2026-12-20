@@ -165,7 +165,7 @@ fn group_bootstrap_uses_the_genesis_owner_and_observer_across_recovery() {
         .endorse_migration_bootstrap(&policy, observer_key, &observer.secret)
         .unwrap();
 
-    let genesis = node.valid_ids(&source).unwrap().into_iter().next().unwrap();
+    let genesis = genesis_of(&mut node, &source, &f.registry);
     let first = node.export(&source, &genesis).unwrap();
     let mut alternative = airc_proto::Envelope::open(&first, &f.registry)
         .unwrap()
@@ -359,7 +359,7 @@ fn a_successor_roster_binds_a_recovered_owner_to_its_active_keys() {
     node.pin_owner(f.pin.clone(), std::slice::from_ref(&f.root))
         .unwrap();
     node.pin_owner(f.pin.clone(), &f.recovered(&next)).unwrap();
-    let genesis = node.valid_ids(&source).unwrap().into_iter().next().unwrap();
+    let genesis = genesis_of(&mut node, &source, &f.registry);
 
     let suite = f.registry.get(suites::Classic::ID).unwrap();
     let observer_seat = MigrationSeat {
@@ -474,7 +474,7 @@ fn a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor() 
 
     // The owner recovered to `next`; the observer and the owner's new key
     // certify a successor that seats the owner as creator.
-    let genesis = node.valid_ids(&source).unwrap().into_iter().next().unwrap();
+    let genesis = genesis_of(&mut node, &source, &f.registry);
     let head = {
         let envelope =
             airc_proto::Envelope::open(&node.export(&source, &said).unwrap(), &f.registry)
@@ -1257,4 +1257,26 @@ fn benchmark_history_archive() {
         ms(first_read),
         ms(repeat),
     );
+}
+
+/// The ID of `source`'s genesis, the operation that creates it.
+fn genesis_of(
+    node: &mut Node,
+    source: &airc_proto::ChannelId,
+    registry: &airc_crypto::Registry,
+) -> airc_proto::MsgId {
+    node.valid_ids(source)
+        .unwrap()
+        .into_iter()
+        .find(|id| {
+            let signed = node.export(source, id).unwrap();
+            matches!(
+                airc_proto::Envelope::open(&signed, registry)
+                    .unwrap()
+                    .envelope
+                    .body,
+                airc_proto::Body::Acl(airc_proto::AclOp::Create(..))
+            )
+        })
+        .unwrap()
 }

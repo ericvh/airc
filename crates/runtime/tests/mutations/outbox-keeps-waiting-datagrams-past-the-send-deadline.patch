@@ -1,0 +1,9 @@
+--- a/crates/runtime/src/driver.rs
++++ b/crates/runtime/src/driver.rs
+@@ -148,5 +148,5 @@
+                 bytes_per_peer,
+                 QUEUED_BYTES_PER_PEER,
+-                SEND_TIMEOUT.as_millis() as u64,
++                2 * SEND_TIMEOUT.as_millis() as u64,
+             ),
+             limit: limit.max(1),

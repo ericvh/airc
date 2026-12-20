@@ -200,7 +200,7 @@ async fn benchmark_connected_transport() {
             let sent = Instant::now();
             hub.send(id, &payload).await.unwrap();
             let (frame, key) = peer.recv_with_peer_key().await.unwrap();
-            assert_eq!(frame.bytes, payload);
+            assert_eq!(frame.bytes.as_ref(), payload);
             assert!(key.is_some());
             peer.charge(&frame.from, Duration::from_micros(10));
             latency.push(sent.elapsed());
@@ -222,4 +222,72 @@ async fn benchmark_connected_transport() {
     for (_, peer) in peers {
         peer.close().await;
     }
+}
+
+/// Model one cached hybrid binding reused for four sync pages, then measure
+/// delivery separately so that QUIC scheduling cannot hide encoding costs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "release benchmark of sync encoding and delivery"]
+async fn benchmark_sync_buffers() {
+    use airc_crypto::Registry;
+    use airc_net::{Datagram, DatagramPermit};
+    use airc_proto::{Signed, TransportBinding, TransportKind, Wire};
+
+    let hub = bind(Mode::Unpinned, 101).await;
+    let peer = bind(Mode::Unpinned, 102).await;
+    let to = local(&peer);
+    hub.add_peer(&to).unwrap();
+    hub.send(&to.peer, b"ready").await.unwrap();
+    receive(&peer).await;
+    let (secret, identity) = Hybrid
+        .sig_keygen(&mut SeededEntropy::new(b"sync buffers"))
+        .unwrap();
+    let binding = TransportBinding {
+        identity,
+        transport: TransportKind::Iroh,
+        node_id: vec![1; 32],
+        not_after_ms: 1_800_000_000_000,
+    };
+    let cached = Signed::seal(&binding, &secret, &Registry::default()).unwrap();
+    let encode = || {
+        let bindings = [cached.clone()];
+        std::array::from_fn::<_, 4, _>(|index| {
+            Wire::Sync {
+                bindings: bindings.to_vec(),
+                summaries: Vec::new(),
+                reply: index != 0,
+            }
+            .to_bytes()
+            .unwrap()
+        })
+    };
+    let [payload, ..] = encode();
+    let boundary = |phase: &str| {
+        println!("phase={phase}");
+        if std::env::var_os("AIRC_BENCH_WAIT").is_some() {
+            assert!(std::io::stdin().read_line(&mut String::new()).unwrap() > 0);
+        }
+    };
+    let permit = DatagramPermit::default();
+    boundary("encode");
+    for _ in 0..50_000 {
+        std::hint::black_box(encode());
+    }
+    for (phase, bytes) in [("small", vec![42; 512]), ("hybrid", payload)] {
+        let frame = Datagram {
+            from: hub.peer_id(),
+            to: to.peer.clone(),
+            bytes: bytes.into(),
+        };
+        println!("bytes={}", frame.bytes.len());
+        boundary(phase);
+        for _ in 0..4096 {
+            hub.send_datagram(&frame, None, &permit).await.unwrap();
+            let received = peer.recv().await.unwrap();
+            assert_eq!(received.bytes, frame.bytes);
+        }
+    }
+    boundary("done");
+    hub.close().await;
+    peer.close().await;
 }

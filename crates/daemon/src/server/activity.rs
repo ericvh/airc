@@ -7,133 +7,137 @@ use airc_node::{ActivityEntry, ActivityOrder, ActivityPreview};
 use airc_proto::EndReason;
 use serde_json::Value;
 
-use super::{Core, Request, Shared, api, kind_out, message, now, page_limit, result, search, text};
+use super::{Core, Shared, api, kind_out, message, now, page_limit, result, search, text};
 
 impl Shared {
-    pub(super) fn handle_activity(&self, request: Request) -> Result<Value, api::Error> {
+    pub(super) fn handle_activity_list(
+        &self,
+        api::op::ActivityList {
+            include_mutes,
+            kind,
+            unread_only,
+            query,
+            before,
+            limit,
+        }: api::op::ActivityList,
+    ) -> Result<Value, api::Error> {
         let mut core = self.core();
-        match request {
-            Request::ActivityList {
-                include_mutes,
-                kind,
-                unread_only,
-                query,
-                before,
-                limit,
-            } => {
-                let limit = page_limit(limit)?;
-                let before = before.map(parse_cursor).transpose()?;
-                let notification_mutes = if include_mutes {
-                    if self.me != self.main {
-                        self.active_helper(&mut core)?;
-                    }
-                    let identity = text::identity(&self.me);
-                    Some(api::ActivityMutes {
-                        mutes: super::mutes::listed_mutes(&core, &identity),
-                        identity,
-                    })
-                } else {
-                    None
-                };
-                let entries = self.scoped_activity(&mut core)?;
-                let needle = query.unwrap_or_default().trim().to_lowercase();
-                let mut items = Vec::new();
-                let mut unread = 0;
-                for entry in entries {
-                    let unseen = self.unread_activity(&core, &entry);
-                    unread += usize::from(unseen);
-                    if items.len() > limit
-                        || kind.is_some_and(|filter| filter != activity_kind(entry.kind))
-                        || unread_only && !unseen
-                        || before
-                            .as_ref()
-                            .is_some_and(|position| entry.order >= *position)
-                        || !needle.is_empty()
-                            && !preview_text(&entry.preview)
-                                .to_lowercase()
-                                .contains(&needle)
-                    {
-                        continue;
-                    }
-                    items.push(self.activity_row(&mut core, entry, unseen));
-                }
-                let next = if items.len() > limit {
-                    items.truncate(limit);
-                    items.last().map(|item| item.cursor.clone())
-                } else {
-                    None
-                };
-                result(api::ActivityPage {
-                    items,
-                    next,
-                    unread,
-                    notification_mutes,
-                })
+        let limit = page_limit(limit)?;
+        let before = before.map(parse_cursor).transpose()?;
+        let notification_mutes = if include_mutes {
+            if self.me != self.main {
+                self.active_helper(&mut core)?;
             }
-            Request::ActivityRead { event, through } => {
-                let (event, through) = match (event, through) {
-                    (Some(event), None) => (Some(message(&event)?), None),
-                    (None, Some(through)) => (None, Some(parse_cursor(through)?)),
-                    _ => return Err(api::Error::argument("exactly one of event or through")),
-                };
-                let entries = self.scoped_activity(&mut core)?;
-                if event.as_ref().is_some_and(|event| {
-                    !entries.iter().any(|entry| {
-                        entry.order.event == *event
-                            || entry.reaction.as_ref().is_some_and(|group| {
-                                group.events.iter().any(|source| source.event == *event)
-                            })
-                    })
-                }) {
-                    return Err(api::Error::new(
-                        "not_found",
-                        "no visible activity with that token",
-                    ));
-                }
-                let identity = text::identity(&self.me);
-                // Sources seen by this request and not before, by channel.
-                let mut fresh: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-                let mut marked = 0;
-                for entry in entries {
-                    let channel = text::channel(&entry.channel);
-                    let mut mark = |event: &airc_proto::MsgId| {
-                        let token = text::message(event);
-                        !core.saved.activity_seen(&identity, &channel, &token)
-                            && fresh.entry(channel.clone()).or_default().insert(token)
-                    };
-                    let wrote =
-                        if let Some(reaction) = &entry.reaction {
-                            let boundary = through.as_ref().or_else(|| {
-                                event.as_ref().and_then(|event| {
-                                    reaction.events.iter().find(|source| source.event == *event)
-                                })
-                            });
-                            let mut wrote = false;
-                            for source in reaction.events.iter().filter(|source| {
-                                boundary.is_some_and(|boundary| *source <= boundary)
-                            }) {
-                                wrote |= mark(&source.event);
-                            }
-                            wrote
-                        } else {
-                            let selected = event.as_ref() == Some(&entry.order.event)
-                                || through
-                                    .as_ref()
-                                    .is_some_and(|position| entry.order <= *position)
-                                    && self.unread_activity(&core, &entry);
-                            selected && mark(&entry.order.event)
-                        };
-                    marked += usize::from(wrote);
-                }
-                if !fresh.is_empty() {
-                    core.update_saved(&self.paths, |saved| {
-                        saved.mark_activity_reads(identity, fresh);
-                    })?;
-                }
-                result(api::ActivityRead { marked })
+            let identity = text::identity(&self.me);
+            Some(api::ActivityMutes {
+                mutes: super::mutes::listed_mutes(&core, &identity),
+                identity,
+            })
+        } else {
+            None
+        };
+        let entries = self.scoped_activity(&mut core)?;
+        let needle = query.unwrap_or_default().trim().to_lowercase();
+        let mut items = Vec::new();
+        let mut unread = 0;
+        for entry in entries {
+            let unseen = self.unread_activity(&core, &entry);
+            unread += usize::from(unseen);
+            if items.len() > limit
+                || kind.is_some_and(|filter| filter != activity_kind(entry.kind))
+                || unread_only && !unseen
+                || before
+                    .as_ref()
+                    .is_some_and(|position| entry.order >= *position)
+                || !needle.is_empty()
+                    && !preview_text(&entry.preview)
+                        .to_lowercase()
+                        .contains(&needle)
+            {
+                continue;
             }
-            _ => unreachable!("activity request"),
+            items.push(self.activity_row(&mut core, entry, unseen));
         }
+        let next = if items.len() > limit {
+            items.truncate(limit);
+            items.last().map(|item| item.cursor.clone())
+        } else {
+            None
+        };
+        result(api::ActivityPage {
+            items,
+            next,
+            unread,
+            notification_mutes,
+        })
+    }
+
+    pub(super) fn handle_activity_read(
+        &self,
+        api::op::ActivityRead { event, through }: api::op::ActivityRead,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.core();
+        let (event, through) = match (event, through) {
+            (Some(event), None) => (Some(message(&event)?), None),
+            (None, Some(through)) => (None, Some(parse_cursor(through)?)),
+            _ => return Err(api::Error::argument("exactly one of event or through")),
+        };
+        let entries = self.scoped_activity(&mut core)?;
+        if event.as_ref().is_some_and(|event| {
+            !entries.iter().any(|entry| {
+                entry.order.event == *event
+                    || entry.reaction.as_ref().is_some_and(|group| {
+                        group.events.iter().any(|source| source.event == *event)
+                    })
+            })
+        }) {
+            return Err(api::Error::new(
+                api::code::NOT_FOUND,
+                "no visible activity with that token",
+            ));
+        }
+        let identity = text::identity(&self.me);
+        // Sources seen by this request and not before, by channel.
+        let mut fresh: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut marked = 0;
+        for entry in entries {
+            let channel = text::channel(&entry.channel);
+            let mut mark = |event: &airc_proto::MsgId| {
+                let token = text::message(event);
+                !core.saved.activity_seen(&identity, &channel, &token)
+                    && fresh.entry(channel.clone()).or_default().insert(token)
+            };
+            let wrote = if let Some(reaction) = &entry.reaction {
+                let boundary = through.as_ref().or_else(|| {
+                    event.as_ref().and_then(|event| {
+                        reaction.events.iter().find(|source| source.event == *event)
+                    })
+                });
+                let mut wrote = false;
+                for source in reaction
+                    .events
+                    .iter()
+                    .filter(|source| boundary.is_some_and(|boundary| *source <= boundary))
+                {
+                    wrote |= mark(&source.event);
+                }
+                wrote
+            } else {
+                let selected = event.as_ref() == Some(&entry.order.event)
+                    || through
+                        .as_ref()
+                        .is_some_and(|position| entry.order <= *position)
+                        && self.unread_activity(&core, &entry);
+                selected && mark(&entry.order.event)
+            };
+            marked += usize::from(wrote);
+        }
+        if !fresh.is_empty() {
+            core.update_saved(&self.paths, |saved| {
+                saved.mark_activity_reads(identity, fresh);
+            })?;
+        }
+        result(api::ActivityRead { marked })
     }
 
     fn scoped_activity(&self, core: &mut Core) -> Result<Vec<ActivityEntry>, api::Error> {

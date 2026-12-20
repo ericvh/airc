@@ -74,9 +74,14 @@ fn message_out(
             .sub
             .or_else(|| item.envelope.sub.as_ref().map(text::message)),
         author: text::identity(&item.envelope.author),
-        owner: text::identity(&item.owner),
+        owner: if item.owner == item.envelope.author {
+            String::new()
+        } else {
+            text::identity(&item.owner)
+        },
         author_kind: kind_out(item.kind),
         timestamp_ms: item.envelope.timestamp_ms,
+        arrived_ms: item.arrived_ms,
         kind,
         text: body.text,
         refers_to: body.refers_to,
@@ -90,6 +95,7 @@ fn message_out(
         notice,
         first_card,
         renamed_from,
+        contract: body.contract,
     }
 }
 

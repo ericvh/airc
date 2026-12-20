@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use egui::{FontId, Galley, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
-use jiff::tz::TimeZone;
 
 use crate::theme::{self, BORDER, MUTED, SURFACE, TEXT, accent, literal};
 use crate::typography::Typography;
@@ -63,11 +62,9 @@ impl Quote {
                         ..Default::default()
                     },
                 );
-                let when = theme::timestamp(*timestamp_ms).map_or_else(String::new, |at| {
-                    at.to_zoned_datetime(TimeZone::system())
-                        .strftime("%b %d, %H:%M")
-                        .to_string()
-                });
+                let when = crate::time::Local::of(ui.ctx())
+                    .date_time(*timestamp_ms)
+                    .unwrap_or_default();
                 heading.append(
                     &format!("  {}  ·  {when}", literal(location, false)),
                     0.0,

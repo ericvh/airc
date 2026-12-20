@@ -10,12 +10,13 @@ use airc_proto::lifecycle::{
 use airc_proto::{ChannelId, limits};
 
 use super::Node;
-use super::exchange::{PULL_TIMEOUT_MS, RateWindow, evidence_page};
+use super::exchange::{
+    MAX_PULLS, PAGES_PER_WINDOW, PULL_TIMEOUT_MS, Page, Progress, RateWindow, Received,
+    evidence_page,
+};
 use super::sync::peer_signers;
 use crate::channel::MailboxAccess;
 
-const MAX_TRANSFERS: usize = 2;
-const PAGES_PER_WINDOW: u8 = 8;
 const RETRY_MS: u64 = 1_000;
 const TRANSFER_TIMEOUT_MS: u64 = 2 * PULL_TIMEOUT_MS;
 const RECENT_TRANSFERS: usize = 128;
@@ -39,8 +40,7 @@ fn remember_invitation_route(
 
 struct Pull {
     proof: LifecycleProofRef,
-    bytes: Vec<u8>,
-    total: Option<u32>,
+    received: Received,
     started_ms: u64,
     progress_ms: u64,
     requested_ms: u64,
@@ -219,6 +219,7 @@ impl Node {
             issued_ms: now_ms,
         };
         if let Ok(bytes) = claim.sign(&local.secret, &self.registry) {
+            let bytes = airc_net::Bytes::from(bytes);
             for peer in recipients {
                 self.send_bytes(peer, bytes.clone());
             }
@@ -483,7 +484,16 @@ impl Node {
                 offset,
                 total,
                 bytes,
-            } => self.receive_lifecycle_page(peer, proof, offset, total, bytes, now_ms),
+            } => self.receive_lifecycle_page(
+                peer,
+                proof,
+                Page {
+                    offset,
+                    total,
+                    bytes,
+                },
+                now_ms,
+            ),
         };
         if let Some(answer) = answer {
             self.emit_lifecycle(peer, access, &answer);
@@ -526,11 +536,11 @@ impl Node {
                     return None;
                 }
                 pull.requested_ms = now_ms;
-                let offset = u32::try_from(pull.bytes.len()).expect("the proof length is bounded");
+                let offset = pull.received.offset();
                 return Some(LifecycleExchange::Read { proof, offset });
             }
         }
-        if transfers.pulls.len() + transfers.received.len() >= MAX_TRANSFERS
+        if transfers.pulls.len() + transfers.received.len() >= MAX_PULLS
             || transfers.pulls.values().any(|pull| pull.proof == proof)
         {
             return None;
@@ -539,8 +549,7 @@ impl Node {
             peer.clone(),
             Pull {
                 proof: proof.clone(),
-                bytes: Vec::new(),
-                total: None,
+                received: Received::default(),
                 started_ms: now_ms,
                 progress_ms: now_ms,
                 requested_ms: now_ms,
@@ -577,44 +586,35 @@ impl Node {
         })
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one checked page and its receive context"
-    )]
     fn receive_lifecycle_page(
         &mut self,
         peer: &PeerId,
         proof: LifecycleProofRef,
-        offset: u32,
-        total: u32,
-        bytes: Vec<u8>,
+        page: Page,
         now_ms: u64,
     ) -> Option<LifecycleExchange> {
         let transfers = &mut self.lifecycle_transfers;
         let pull = transfers.pulls.get_mut(peer)?;
-        if pull.proof != proof
-            || offset as usize != pull.bytes.len()
-            || pull.total.is_some_and(|known| known != total)
-        {
+        if pull.proof != proof {
             return None;
         }
-        pull.total = Some(total);
-        pull.bytes.extend(bytes);
-        pull.progress_ms = now_ms;
-        if pull.bytes.len() < total as usize {
-            pull.requested_ms = now_ms;
-            let offset = u32::try_from(pull.bytes.len()).expect("the proof length is bounded");
-            return Some(LifecycleExchange::Read { proof, offset });
-        }
-        let pull = transfers.pulls.remove(peer)?;
+        let bytes = match pull.received.accept(page)? {
+            Progress::Next(offset) => {
+                pull.progress_ms = now_ms;
+                pull.requested_ms = now_ms;
+                return Some(LifecycleExchange::Read { proof, offset });
+            }
+            Progress::Complete(bytes) => bytes,
+        };
+        transfers.pulls.remove(peer);
         let reference =
-            LifecycleProofRef::new(proof.channel.clone(), &pull.bytes, &self.registry).ok()?;
+            LifecycleProofRef::new(proof.channel.clone(), &bytes, &self.registry).ok()?;
         if reference == proof {
-            if LifecycleProof::permits_peer_exchange(&pull.bytes, &self.registry) == Ok(true) {
+            if LifecycleProof::permits_peer_exchange(&bytes, &self.registry) == Ok(true) {
                 transfers
                     .received
                     .entry(proof.channel.clone())
-                    .or_insert(pull.bytes);
+                    .or_insert(bytes);
             }
             if transfers.recent.len() == RECENT_TRANSFERS {
                 transfers.recent.pop_front();
@@ -654,7 +654,15 @@ mod tests {
         );
         assert!(invitee.pull_lifecycle(&issuer, archive, 0).is_some());
         let pull = invitee.lifecycle_transfers.pulls.get_mut(&issuer).unwrap();
-        pull.bytes.extend(b"first page");
+        let first = Page {
+            offset: 0,
+            total: 20,
+            bytes: b"first page".to_vec(),
+        };
+        assert!(matches!(
+            pull.received.accept(first),
+            Some(Progress::Next(10))
+        ));
         pull.progress_ms = 1;
         assert!(
             invitee
@@ -668,6 +676,9 @@ mod tests {
                 offset: 0
             }),
         );
-        assert!(invitee.lifecycle_transfers.pulls[&issuer].bytes.is_empty());
+        assert_eq!(
+            invitee.lifecycle_transfers.pulls[&issuer].received.offset(),
+            0
+        );
     }
 }

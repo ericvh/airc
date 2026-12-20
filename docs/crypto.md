@@ -105,6 +105,7 @@ five). Before is master at `b4dbe4c`, after is this change:
 | Verify | 38 | 141 | 814 |
 | Validate a signing key, before / after | 4 / 4 | 0 / 0 | 65 / 0.5 |
 | Encapsulate / decapsulate | 48 / 47 | 41 / 84 | 87 / 177 |
+| Decapsulate, derived key kept with the secret (ADR 0089) | 47 | 49 | 128 |
 
 - Signing keeps the decoded key pair and its encoded public key with the
   `SecretKey` (`SecretKey::prepared`), as the classic suite keeps its
@@ -115,7 +116,25 @@ five). Before is master at `b4dbe4c`, after is this change:
 - Validating a hybrid signing key checks the length of the ML-DSA key and
   the P-384 point without expanding the ML-DSA matrix: every encoding of the
   right length decodes.
-- P-384 ECDSA verification (`p384` 0.14) is about 80% of a hybrid
+- Verification keeps the decoded verifying keys of up to 1,024 hybrid keys
+  in the process, so an author's entries decode its key once; at the bound
+  all are dropped and decoded again on use. Measured at `fe41ad81`: hybrid
+  verification 763.5 µs with the key decoded once, against 814 µs.
+- On native targets the P-384 component verifies with AWS-LC
+  (`aws-lc-rs`), and in the browser with `p384`
+  ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Hybrid verification
+  measured 244 µs with AWS-LC against 763.5 µs with `p384`, both with the
+  key decoded once. Signing stays with `p384`: its RFC 6979 nonces give one
+  signature per signer and message, which AWS-LC's randomized signing
+  does not. It multiplies the generator with `p384`'s precomputed table
+  (`precomputed-tables`, which needs `std`): hybrid signing 479 µs against
+  1,112–1,249 µs without it.
+- An entry's body key depends only on the epoch's chain key and the
+  author, so each epoch keeps the keys it derived, by chain and author, up
+  to 1,024, as long as the epoch's keys are held: an author's entries
+  derive theirs once instead of hashing the author's key, 2 KB hybrid, for
+  each entry ([ADR 0089](adr/0089-carry-text-not-overhead.md)).
+- With `p384`, P-384 ECDSA verification (`p384` 0.14) is about 80% of a hybrid
   verification in a CPU profile; the ML-DSA-65 verification and key decoding
   are under 20%.
 - Other processes shared the machine for part of the measurements. The
@@ -171,7 +190,7 @@ A channel's keys come in epochs. An epoch has two random symmetric keys, one per
 | Content | Every other sealed entry: conversation, tasks, forwards, reactions, attachment pieces | Every observer: all epochs. Members: the epochs their history access covers |
 
 - An epoch is created by an ACL operation that carries a fresh key update, and is identified by that operation's envelope ID. Its recipients are the identities the update is wrapped to.
-- A key update holds one wrap per recipient: a bundle of keys encrypted to the recipient's KEM key, bound to the channel, the author, the log position, and the recipient.
+- A key update holds one wrap per recipient: a bundle of keys encrypted to the recipient's KEM key, bound to the channel, the author, the log position, and the recipient. From envelope version 22 a group channel's wrap names its recipient by the SHA-384 fingerprint of the recipient's key (`airc/wrap-recipient/v1`), and binds that fingerprint; a direct channel's wrap carries the key.
 - KEM keys are stated in the channel: the creator's and observers' in the genesis, a member's in the grant that admitted it. The granting member asserts the subject's KEM key. The subject confirms it by writing under that admission: a node writes nothing where the key recorded for its identity is not its own. A build without that rule confirms nothing by writing; [trust.md](trust.md) states who that exposes.
 - A KEM key belongs to the identity that introduced it. Rotation transfers
   the seat to a new signing identity and its KEM key.

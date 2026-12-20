@@ -3,7 +3,7 @@
 
 use serde::de::DeserializeOwned;
 
-use crate::api::{self, Request};
+use crate::api::{self, Request, op};
 use crate::client::{Client, Error};
 
 /// Sends `request` and decodes the list in the result's `field`.
@@ -24,13 +24,21 @@ pub fn channels(client: &mut Client) -> Result<Vec<api::Channel>, Error> {
 
 /// The owner key histories the daemon has pinned.
 pub fn owners(client: &mut Client) -> Result<Vec<api::OwnerHistory>, Error> {
-    list(client, &Request::OwnerShow { owner: None }, "owners")
+    list(
+        client,
+        &Request::OwnerShow(op::OwnerShow { owner: None }),
+        "owners",
+    )
 }
 
 /// The members of `channel`.
 pub fn members(client: &mut Client, channel: &str) -> Result<Vec<api::Member>, Error> {
     let channel = channel.to_owned();
-    list(client, &Request::ChannelMembers { channel }, "members")
+    list(
+        client,
+        &Request::ChannelMembers(op::ChannelMembers { channel }),
+        "members",
+    )
 }
 
 /// The acting identity's helpers held by this daemon.
@@ -41,7 +49,11 @@ pub fn subs(client: &mut Client) -> Result<Vec<api::Sub>, Error> {
 /// The cards published in `channel`.
 pub fn cards(client: &mut Client, channel: &str) -> Result<Vec<api::Card>, Error> {
     let channel = channel.to_owned();
-    list(client, &Request::CardList { channel }, "cards")
+    list(
+        client,
+        &Request::CardList(op::CardList { channel }),
+        "cards",
+    )
 }
 
 /// The latest card `identity` published in `channel`, if any. A daemon of
@@ -52,13 +64,13 @@ pub fn card(
     channel: &str,
     identity: &str,
 ) -> Result<Option<api::Card>, Error> {
-    let request = Request::CardGet {
+    let request = Request::CardGet(op::CardGet {
         channel: channel.to_owned(),
         identity: identity.to_owned(),
-    };
+    });
     match client.call_as(&request) {
         Ok(card) => Ok(Some(card)),
-        Err(Error::Api(error)) if error.code == "not_found" => Ok(None),
+        Err(Error::Api(error)) if error.code == crate::api::code::NOT_FOUND => Ok(None),
         Err(error) if error.unknown_operation("card_get") => Ok(cards(client, channel)?
             .into_iter()
             .find(|card| card.identity == identity)),
@@ -69,35 +81,51 @@ pub fn card(
 /// The member statuses of `channel`.
 pub fn statuses(client: &mut Client, channel: &str) -> Result<Vec<api::MemberStatus>, Error> {
     let channel = channel.to_owned();
-    list(client, &Request::StatusList { channel }, "statuses")
+    list(
+        client,
+        &Request::StatusList(op::StatusList { channel }),
+        "statuses",
+    )
 }
 
 /// The sub-channels of `channel`.
 pub fn subchannels(client: &mut Client, channel: &str) -> Result<Vec<api::Subchannel>, Error> {
     let channel = channel.to_owned();
-    list(client, &Request::SubchannelList { channel }, "subchannels")
+    list(
+        client,
+        &Request::SubchannelList(op::SubchannelList { channel }),
+        "subchannels",
+    )
 }
 
 /// The tasks of `channel` in every state.
 pub fn tasks(client: &mut Client, channel: &str) -> Result<Vec<api::Task>, Error> {
     let channel = channel.to_owned();
-    let request = Request::TaskList {
+    let request = Request::TaskList(op::TaskList {
         channel,
         state: None,
-    };
+    });
     list(client, &request, "tasks")
 }
 
 /// The contracts of `channel`.
 pub fn contracts(client: &mut Client, channel: &str) -> Result<Vec<api::Contract>, Error> {
     let channel = channel.to_owned();
-    list(client, &Request::ContractList { channel }, "contracts")
+    list(
+        client,
+        &Request::ContractList(op::ContractList { channel }),
+        "contracts",
+    )
 }
 
 /// The quorums of `channel`.
 pub fn quorums(client: &mut Client, channel: &str) -> Result<Vec<api::Quorum>, Error> {
     let channel = channel.to_owned();
-    list(client, &Request::QuorumList { channel }, "quorums")
+    list(
+        client,
+        &Request::QuorumList(op::QuorumList { channel }),
+        "quorums",
+    )
 }
 
 /// What one group channel holds about its participants.

@@ -24,6 +24,13 @@ Feature: Checkpoint recovery
         | minimum      |
         | proportional |
 
+    Scenario: A failed periodic checkpoint preserves the previous recovery point
+      Given a driver recording a new group
+      When the driver records up to one before the minimum checkpoint interval
+      And SQLite refuses to clear the tail on the next chat
+      Then the driver reports the checkpoint failure
+      And reopening recovers the preceding checkpoint and tail
+
   Rule: A busy database delays compaction
 
     Scenario: Retry after the reader releases its snapshot

@@ -44,6 +44,7 @@ pub use airc_api::ssh::RemoteDaemon;
 mod syntax;
 mod theme;
 mod thread;
+mod time;
 mod timeline;
 pub mod typography;
 mod update_check;

@@ -85,6 +85,10 @@ impl Suite for Classic {
         Ok(())
     }
 
+    fn signature_len(&self) -> usize {
+        ed25519_dalek::SIGNATURE_LENGTH
+    }
+
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature> {
         check_suite(Self::ID, secret.suite)?;
         let key = signing_key(secret)?;

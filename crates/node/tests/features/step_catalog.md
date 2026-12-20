@@ -48,6 +48,7 @@ remains a separate step.
 | When | `^(.+) follows? the channel$` | [Relay](../iroh.rs) |
 | Then | `^the replicas for (.+) have no channels$` | [Relay](../iroh.rs) |
 | Given | `^(\w+) creates a channel(?: with a reply limit of (\d+))?$` | [Simulator](../sim/behaviour/gherkin.rs) |
+| Given | `^(\w+) creates a hybrid channel$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Given | `^(\w+) authorizes the mailbox$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Given, When | `^(\w+) creates a private channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Given | `^(\w+) creates a channel with (\w+ as a permanent observer\|\w+(?:, \w+)* and \w+ as permanent observers)$` | [Simulator](../sim/behaviour/gherkin/membership.rs) |
@@ -198,6 +199,23 @@ remains a separate step.
 |---|---|---|
 | When | `^(\w+) (receives\|replays) only "([^"]+)" from (\w+)( without optional causal parents)?$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
 | When | `^(\w+) receives a different signed entry at the position of "([^"]+)" from (\w+)$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
+| When | `^(\w+) sends a summary to (\w+)( and the answer is lost)?$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(\w+) receives "([^"]+)" from (\w+) with a damaged signature$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^(\w+) has refused (\d+) entr(?:y\|ies) over its quota$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^the summary carries (no transport bindings\|transport bindings)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(\w+)'s earlier responses to (\w+) (are still waiting\|have been sent)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(\d+) minutes pass$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^the relay window passes$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^the answer carries (no envelopes\|envelopes\|no summary of its own\|a summary of its own)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(\w+)'s queued frames reach (\w+) alone$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^the answer carries (\d+) envelopes? in (\d+) frames?$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^(\w+) has queued (no envelopes\|envelopes) for (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+
+The summary steps exchange one sync round between two participants and
+keep the answer for the `the answer carries` steps. See
+[sync pacing](sim/sync/pacing.feature). `queued frames reach` delivers
+what a node queued for one participant, drops the rest, and keeps those
+frames as the answer. See [forwarding](sim/sync/forwarding.feature).
 
 ## Send and read chat in channels or direct conversations
 
@@ -212,6 +230,9 @@ remains a separate step.
 | Given, When | `^(\w+) sends "([^"]+)" in (channel\|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Given | `these participants send messages:` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Given, When | `^(\w+) sends these messages(?: to thread (\d+))?:$` | [Simulator](../sim/behaviour/gherkin.rs) |
+| Given, When | `^(\w+) sends these messages as one batch:$` | [Simulator](../sim/behaviour/gherkin.rs) |
+| Then | `^the messages of (\w+)'s batch share one run signature:$` | [Simulator](../sim/behaviour/gherkin.rs) |
+| Then | `^the messages of (\w+)'s batch are each signed alone:$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Then | `^(.+) reads? (no messages\|these messages(?: in order)?)(?: in ((?:sub-)?channel\|the direct channel)(?: "([^"]+)")?)?(?::(?: (.+))?)?$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | When | `^(\w+) tries to send "([^"]+)"(?: as a reply to "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | Then | `^the node rejects the send request because (there is no usable key\|signing is on hold)$` | [Simulator](../sim/behaviour/gherkin.rs) |
@@ -345,6 +366,7 @@ remains a separate step.
 | Then | `^(Alice and Ben\|Alice\|Ben) reads? (no messages\|these messages in order) in the direct (source\|successor)(?: with her (original\|recovered) key)?:?$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs) |
 | When | `Ben delivers the source history keys to Alice's recovered key` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs) |
 | Then | `^the replicas for (\w+) and (\w+) have the same valid entries$` | [Simulator](../sim/behaviour/gherkin/membership.rs) |
+| Then | `^the replicas for (\w+) and (\w+) have the same tips$` | [Simulator](../sim/behaviour/gherkin/membership.rs) |
 | Then | `^the recovered device holds the encrypted body of "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
 | When | `the observer delivers the source history keys` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
 | When | `the recovered device records the source deletion` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |

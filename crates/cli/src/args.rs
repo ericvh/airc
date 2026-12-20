@@ -21,7 +21,7 @@ pub(crate) use channels::{
 use channels::{InviteRoleArg, RoleArg};
 pub(crate) use conversation::{
     AttachArgs, Batch, DownloadArgs, IgnoreArgs, IgnoreCommand, MessageCommand, MuteCommand,
-    TaskCommand, TaskStateArg,
+    ReadArgs, SendArgs, TaskCommand, TaskStateArg,
 };
 pub(crate) use coordination::{
     BallotArg, ContractCommand, ElectorateArgs, LeaseAction, LeaseCommand, QuorumCommand,

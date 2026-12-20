@@ -67,8 +67,10 @@ database's backup path. See [upgrade backups](upgrade/backups.feature).
 | Given | `^the private state holds "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given | `the database refuses updates to private state` | [Store](../../src/tests/gherkin/journal.rs) |
 | When | `^the caller appends "([^"]+)" with join progress and private state "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs) |
+| When | `^the caller appends the record "([^"]+)" with these row changes:$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the append (succeeds\|is refused by the second private update)$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the log gives (?:(the private state\|join progress) "([^"]+)"\|no join progress)$` | [Store](../../src/tests/gherkin/journal.rs) |
+| Then | `^a read of the closed journal gives (?:(the private state\|join progress) "([^"]+)"\|no join progress)$` | [Store](../../src/tests/gherkin/journal.rs) |
 | When | `^the process stops before the end of an append that wrote (the records? .+)$` | [Store](../../src/tests/gherkin/journal.rs) |
 
 ## Write and read checkpoints, rows, and records
@@ -76,15 +78,20 @@ database's backup path. See [upgrade backups](upgrade/backups.feature).
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | Given | `^a (record\|row) of the log holds a body$` | [Store](../../src/tests/gherkin/journal.rs) |
-| Given, When | `^the caller writes the checkpoint ("[^"]*"\|with (?:incompressible\|repeating) data)( with these row changes:)?$` | [Store](../../src/tests/gherkin/journal.rs) |
+| Given, When | `^the caller writes the checkpoint ("[^"]*"\|with (?:incompressible\|repeating\|slightly repeating) data)(?: of the compression threshold( - 1)? bytes)?( with these row changes:)?$` | [Store](../../src/tests/gherkin/journal.rs) |
+| Given | `the caller has a row reader of the log` | [Store](../../src/tests/gherkin/journal.rs) |
+| When | `^the row reader reads the row "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs) |
+| Then | `^the row reader gives (no row\|"[^"]*")$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given | `a row of the log holds a value of several pages` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given | `the stored checkpoint value of the log does not decompress` | [Store](../../src/tests/gherkin/journal.rs) |
+| Given | `the stored checkpoint value of the log has an encoding the store does not know` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `the store refuses to open the log because it is damaged` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `the log has no checkpoint, no rows, and no records` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the log gives the checkpoint ("[^"]*"\|value that the caller wrote)$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the log gives (no records\|the records? .+?)(?: in order)?$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `the log gives these rows:` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `the database stores the checkpoint value in fewer bytes than the value` | [Store](../../src/tests/gherkin/journal.rs) |
+| Then | `the database stores the checkpoint value as it is` | [Store](../../src/tests/gherkin/journal.rs) |
 
 ## Compact the database and verify physical effects
 

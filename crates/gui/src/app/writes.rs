@@ -339,7 +339,7 @@ impl Chat {
             Ok(result) => result,
             Err(error) => {
                 if matches!(write, Write::Guide { .. })
-                    && matches!(&error, airc_api::client::Error::Api(error) if error.code == "unknown_identity")
+                    && matches!(&error, airc_api::client::Error::Api(error) if error.code == airc_api::api::code::UNKNOWN_IDENTITY)
                     && let Some(window) = &mut self.app.channel_window
                 {
                     window.reset_guide();
@@ -444,16 +444,18 @@ fn join_error(error: &airc_api::client::Error) -> Option<String> {
         return None;
     };
     let message = match error.code.as_str() {
-        "invitation_expired" => airc_api::api::JoinStage::Expired.message(),
-        "compact_exchange" => {
+        airc_api::api::code::INVITATION_EXPIRED => airc_api::api::JoinStage::Expired.message(),
+        airc_api::api::code::COMPACT_EXCHANGE => {
             "The inviter did not complete the exchange. Check that their daemon is running and that you have a route to it."
         }
-        "compact_route" => {
+        airc_api::api::code::COMPACT_ROUTE => {
             "No route to the inviter is configured. Ask for an invitation with a reachable address."
         }
-        "compact_pending" => "The daemon is still working on this invitation.",
-        "compact_refused" => "The inviter refused this invitation. Ask them for a new one.",
-        "peer_auth_failed" => {
+        airc_api::api::code::COMPACT_PENDING => "The daemon is still working on this invitation.",
+        airc_api::api::code::COMPACT_REFUSED => {
+            "The inviter refused this invitation. Ask them for a new one."
+        }
+        airc_api::api::code::PEER_AUTH_FAILED => {
             "The inviter could not prove the expected key. Confirm the invitation with the issuer."
         }
         _ => return None,
@@ -467,12 +469,12 @@ fn revision_error(error: &airc_api::client::Error) -> Option<String> {
         return None;
     };
     match error.code.as_str() {
-        "not_editable" => Some(
+        airc_api::api::code::NOT_EDITABLE => Some(
             "This message cannot be edited: you are not its author, it is more than 5 \
              minutes old, it was retracted, or the channel policy denies edits."
                 .to_owned(),
         ),
-        "not_retractable" => Some(
+        airc_api::api::code::NOT_RETRACTABLE => Some(
             "You cannot retract this message: only its author, an admin, or an operator \
              the channel policy permits can, and no admin retracts another admin's."
                 .to_owned(),

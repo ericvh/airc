@@ -3,14 +3,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
-/// Encodes `value` in the canonical wire encoding (postcard).
+/// Encodes `value` in the canonical wire encoding (postcard), into a
+/// buffer of exactly its size: counting reads byte strings by length
+/// only, and growing by doubling would copy a large value several times
+/// and leave up to half its buffer unused (ADR 0089).
 pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
-    encode_after(Vec::new(), value)
+    encode_frame(&[], value)
 }
 
 /// Appends the canonical encoding of `value` to `prefix`.
 pub(crate) fn encode_after<T: Serialize>(prefix: Vec<u8>, value: &T) -> Result<Vec<u8>> {
     postcard::serialize_with_flavor(value, Append(prefix)).map_err(|e| Error::Encode(e.to_string()))
+}
+
+/// Allocate one contiguous frame. Postcard counts byte strings by length
+/// without reading their contents, including signed payloads and signatures.
+pub(crate) fn encode_frame<T: Serialize>(prefix: &[u8], value: &T) -> Result<Vec<u8>> {
+    let size = postcard::experimental::serialized_size(value)
+        .map_err(|error| Error::Encode(error.to_string()))?;
+    let mut bytes = Vec::with_capacity(prefix.len() + size);
+    bytes.extend_from_slice(prefix);
+    encode_after(bytes, value)
 }
 
 /// Decodes `bytes` and rejects any input that is not exactly the canonical
@@ -21,10 +34,42 @@ pub(crate) fn encode_after<T: Serialize>(prefix: Vec<u8>, value: &T) -> Result<V
 /// against the input, without a copy, and the check stops at the first
 /// differing byte.
 pub fn decode_strict<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    // Wrap recipients are keys outside an envelope of version 22, also
+    // after a decode that failed inside one.
+    crate::keys::decode_named_recipients(false);
     let (value, rest) =
         postcard::take_from_bytes::<T>(bytes).map_err(|e| Error::Decode(e.to_string()))?;
     if !rest.is_empty() || postcard::serialize_with_flavor(&value, Matches(bytes)) != Ok(true) {
         return Err(Error::NonCanonical);
+    }
+    Ok(value)
+}
+
+/// [`decode_strict`] for a value that borrows from `bytes`.
+pub(crate) fn decode_strict_borrowed<'a, T: Serialize + serde::Deserialize<'a>>(
+    bytes: &'a [u8],
+) -> Result<T> {
+    crate::keys::decode_named_recipients(false);
+    let (value, rest) =
+        postcard::take_from_bytes::<T>(bytes).map_err(|e| Error::Decode(e.to_string()))?;
+    if !rest.is_empty() || postcard::serialize_with_flavor(&value, Matches(bytes)) != Ok(true) {
+        return Err(Error::NonCanonical);
+    }
+    Ok(value)
+}
+
+/// Decodes `bytes` and rejects trailing bytes, without checking that the
+/// input is the canonical encoding. For containers that are never hashed
+/// or signed, such as a datagram: each signed value inside keeps its
+/// strict check, which gives it one ID (ADR 0089).
+pub(crate) fn decode_whole<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    // As in [`decode_strict`]: a key update's recipients are keys outside
+    // an envelope of version 22, also after a decode that failed in one.
+    crate::keys::decode_named_recipients(false);
+    let (value, rest) =
+        postcard::take_from_bytes::<T>(bytes).map_err(|e| Error::Decode(e.to_string()))?;
+    if !rest.is_empty() {
+        return Err(Error::Decode("trailing bytes".to_owned()));
     }
     Ok(value)
 }
@@ -150,15 +195,20 @@ pub(crate) struct Detached {
 impl Detached {
     /// Encodes `value` behind the version byte, within the size bound.
     pub(crate) fn encode<T: Serialize>(&self, value: &T) -> Result<Vec<u8>> {
-        self.check_size(value)?;
-        encode(&(self.version, value))
+        let size = self.checked_size(value)?;
+        encode_after(Vec::with_capacity(size), &(self.version, value))
     }
 
     /// Checks that `value` encodes within the size bound.
     pub(crate) fn check_size<T: Serialize>(&self, value: &T) -> Result<()> {
+        self.checked_size(value).map(|_| ())
+    }
+
+    fn checked_size<T: Serialize>(&self, value: &T) -> Result<usize> {
         let size = postcard::experimental::serialized_size(&(self.version, value))
             .map_err(|error| Error::Encode(error.to_string()))?;
-        check_max(self.what, self.max, size)
+        check_max(self.what, self.max, size)?;
+        Ok(size)
     }
 
     /// The encoding after the version byte, once the size bound and the
@@ -251,9 +301,7 @@ impl Family {
 
     /// Encodes one frame behind the prefix and version.
     pub(crate) fn encode<T: Serialize>(&self, frame: &T) -> Result<Vec<u8>> {
-        let mut bytes = self.prefix.to_vec();
-        bytes.push(self.version);
-        bytes.extend(encode(frame)?);
+        let bytes = encode_frame(self.prefix, &(self.version, frame))?;
         check_max(self.what, self.max, bytes.len())?;
         Ok(bytes)
     }

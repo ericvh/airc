@@ -1,9 +1,9 @@
 --- a/crates/runtime/src/driver.rs
 +++ b/crates/runtime/src/driver.rs
-@@ -51,5 +51,5 @@
-         .iter()
+@@ -53,5 +53,5 @@
          .any(|entry| matches!(entry, Stored::Retention { .. }));
--    if node.take_compaction_request() || retention_changed {
-+    if node.take_compaction_request() || (false && retention_changed) {
-         journal.checkpoint(node)?;
-     } else {
+     if node.take_compaction_request()
+-        || retention_changed
++        || (false && retention_changed)
+         || journal.checkpoint_due_after(node, stored.len())
+     {

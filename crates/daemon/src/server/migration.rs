@@ -13,7 +13,7 @@ use airc_proto::migration::{
 };
 use serde_json::Value;
 
-use super::{Core, Request, Shared, api, channel, result, text};
+use super::{Core, Shared, api, channel, result, text};
 
 fn file<T>(
     what: &str,
@@ -132,59 +132,101 @@ fn proposal_out(
 }
 
 impl Shared {
-    pub(super) fn handle_migration(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::MigrationPolicy {
-                channel: token,
-                voters,
-                threshold,
-                max_faults,
-            } => {
-                result(self.migration_policy(&channel(&token)?, &voters, threshold, max_faults)?)
-            }
-            Request::MigrationApprove { policy } => result(self.migration_approve(&policy)?),
-            Request::MigrationPin {
-                bootstrap,
-                policy,
-                id,
-            } => result(self.migration_pin(
-                bootstrap.as_deref(),
-                policy.as_deref(),
-                id.as_deref(),
-            )?),
-            request @ Request::MigrationPropose { .. } => result(self.migration_propose(request)?),
-            Request::MigrationCheck {
-                proposal,
-                history,
-                roster,
-                leave_contracts,
-            } => result(self.migration_check(
-                &proposal,
-                &history,
-                &roster,
-                contract_rule(leave_contracts),
-            )?),
-            Request::MigrationCertify { proposal, votes } => {
-                result(self.migration_certify(&proposal, &votes)?)
-            }
-            Request::MigrationUnlock {
-                channel: token,
-                migrations,
-                signatures,
-            } => result(self.migration_unlock(&channel(&token)?, &migrations, &signatures)?),
-            Request::MigrationActivation {
-                certificate,
-                roster,
-            } => result(self.migration_activation(&certificate, &roster)?),
-            Request::MigrationActivate { activation } => {
-                result(self.migration_activate(&activation)?)
-            }
-            Request::MigrationStatus { channel: token } => {
-                let id = channel(&token)?;
-                result(self.migration_status(&mut self.core(), &id)?)
-            }
-            _ => unreachable!("request belongs to the migration dispatcher"),
-        }
+    pub(super) fn handle_migration_policy(
+        &self,
+        api::op::MigrationPolicy {
+            channel: token,
+            voters,
+            threshold,
+            max_faults,
+        }: api::op::MigrationPolicy,
+    ) -> Result<Value, api::Error> {
+        result(self.migration_policy(&channel(&token)?, &voters, threshold, max_faults)?)
+    }
+
+    pub(super) fn handle_migration_approve(
+        &self,
+        api::op::MigrationApprove { policy }: api::op::MigrationApprove,
+    ) -> Result<Value, api::Error> {
+        result(self.migration_approve(&policy)?)
+    }
+
+    pub(super) fn handle_migration_pin(
+        &self,
+        api::op::MigrationPin {
+            bootstrap,
+            policy,
+            id,
+        }: api::op::MigrationPin,
+    ) -> Result<Value, api::Error> {
+        result(self.migration_pin(bootstrap.as_deref(), policy.as_deref(), id.as_deref())?)
+    }
+
+    pub(super) fn handle_migration_propose(
+        &self,
+        request: api::op::MigrationPropose,
+    ) -> Result<Value, api::Error> {
+        result(self.migration_propose(request)?)
+    }
+
+    pub(super) fn handle_migration_check(
+        &self,
+        api::op::MigrationCheck {
+            proposal,
+            history,
+            roster,
+            leave_contracts,
+        }: api::op::MigrationCheck,
+    ) -> Result<Value, api::Error> {
+        result(self.migration_check(
+            &proposal,
+            &history,
+            &roster,
+            contract_rule(leave_contracts),
+        )?)
+    }
+
+    pub(super) fn handle_migration_certify(
+        &self,
+        api::op::MigrationCertify { proposal, votes }: api::op::MigrationCertify,
+    ) -> Result<Value, api::Error> {
+        result(self.migration_certify(&proposal, &votes)?)
+    }
+
+    pub(super) fn handle_migration_unlock(
+        &self,
+        api::op::MigrationUnlock {
+            channel: token,
+            migrations,
+            signatures,
+        }: api::op::MigrationUnlock,
+    ) -> Result<Value, api::Error> {
+        result(self.migration_unlock(&channel(&token)?, &migrations, &signatures)?)
+    }
+
+    pub(super) fn handle_migration_activation(
+        &self,
+        api::op::MigrationActivation {
+            certificate,
+            roster,
+        }: api::op::MigrationActivation,
+    ) -> Result<Value, api::Error> {
+        result(self.migration_activation(&certificate, &roster)?)
+    }
+
+    pub(super) fn handle_migration_activate(
+        &self,
+        api::op::MigrationActivate { activation }: api::op::MigrationActivate,
+    ) -> Result<Value, api::Error> {
+        result(self.migration_activate(&activation)?)
+    }
+
+    pub(super) fn handle_migration_status(
+        &self,
+        api::op::MigrationStatus { channel: token }: api::op::MigrationStatus,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        result(self.migration_status(&mut self.core(), &id)?)
     }
 
     fn migration_policy(
@@ -292,8 +334,9 @@ impl Shared {
         self.migration_status(&mut core, &source)
     }
 
-    fn migration_propose(&self, request: Request) -> Result<api::MigrationProposal, api::Error> {
-        let Request::MigrationPropose {
+    fn migration_propose(
+        &self,
+        api::op::MigrationPropose {
             channel: token,
             suite,
             name,
@@ -301,10 +344,8 @@ impl Shared {
             sub_ttl_ms,
             max_subs,
             leave_contracts,
-        } = request
-        else {
-            unreachable!("a proposal request");
-        };
+        }: api::op::MigrationPropose,
+    ) -> Result<api::MigrationProposal, api::Error> {
         let id = channel(&token)?;
         let suite = match suite.as_deref() {
             None => id.suite(),

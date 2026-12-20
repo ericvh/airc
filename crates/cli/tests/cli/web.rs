@@ -382,11 +382,12 @@ fn browser_withdrawal_is_durable_before_failed_key_cleanup() {
     let removals = || {
         let (_journal, contents) = airc_daemon::state::Journal::open(&paths).unwrap();
         let registry = airc_crypto::Registry::default();
+        let rows = contents.rows.as_deref().unwrap();
         contents
             .records
             .iter()
-            .filter_map(airc_node::Stored::envelope)
-            .map(|signed| Envelope::open(signed, &registry).unwrap())
+            .filter_map(|record| record.envelope_in(rows))
+            .map(|signed| Envelope::open(&signed, &registry).unwrap())
             .filter(|opened| {
                 matches!(&opened.envelope.body, Body::Acl(AclOp::Revoke { subject, .. })
                 if airc_api::text::identity(subject) == status.identity)

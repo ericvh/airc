@@ -372,7 +372,7 @@ fn ended_quorum_activity(node: &mut Node, owner: &PublicKey, channel: &ChannelId
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn running_and_stopped_snapshots_gate_deleted_history() {
     use airc_api::{
-        api::{self, Request},
+        api::{self, Request, op},
         client, text,
     };
     use airc_daemon::state::Saved;
@@ -535,8 +535,10 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         backup(&source, &blocked),
         Err(BackupError::Running)
     ));
-    let request = |path: &Path| Request::DaemonBackup {
-        to: api::BackupPath::from_path(path),
+    let request = |path: &Path| {
+        Request::DaemonBackup(op::DaemonBackup {
+            to: api::BackupPath::from_path(path),
+        })
     };
     match client::call(&source, &request(&blocked)).await.unwrap_err() {
         client::Error::Api(error) => {
@@ -660,23 +662,23 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         Journal::inspect_history_purge(&restored).unwrap(),
         (BTreeSet::from([deleted]), false),
     );
-    let countdown_context = Request::MessageContext {
+    let countdown_context = Request::MessageContext(op::MessageContext {
         include_ignored: true,
         channel: deleted_token.clone(),
         message: scoped_deleted_event,
         radius: Some(0),
-    };
+    });
     match client::call(&source, &countdown_context).await.unwrap_err() {
         client::Error::Api(error) => assert_eq!(error.code, "deleted_channel"),
         error => panic!("expected the deleted group refusal, got {error}"),
     }
-    let ignore = Request::IgnoreSet {
+    let ignore = Request::IgnoreSet(op::IgnoreSet {
         scope: api::IgnoreScope::Identity {
             identity: text::identity(&owner),
             channel: Some(deleted_token),
         },
         active: true,
-    };
+    });
     match client::call(&source, &ignore).await.unwrap_err() {
         client::Error::Api(error) => assert_eq!(error.code, "deleted_channel"),
         error => panic!("expected the deleted group refusal, got {error}"),

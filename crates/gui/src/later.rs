@@ -178,7 +178,7 @@ fn row(ui: &mut Ui, item: &LaterItem, labels: &Labels<'_>) -> Option<LaterAction
         fetch: false,
         activity: None,
     };
-    let (status, tone) = status(item);
+    let (status, tone) = status(ui.ctx(), item);
     let status = ui
         .painter()
         .layout_no_wrap(status, FontId::proportional(11.5), tone);
@@ -276,24 +276,19 @@ fn row(ui: &mut Ui, item: &LaterItem, labels: &Labels<'_>) -> Option<LaterAction
 }
 
 /// What a row says of its reminder, and in which colour.
-fn status(item: &LaterItem) -> (String, Color32) {
+fn status(ctx: &egui::Context, item: &LaterItem) -> (String, Color32) {
     match item.remind_ms {
         Some(_) if item.due => ("Reminder due".to_owned(), WARNING),
-        Some(at) => (format!("Remind {}", local_time(at)), accent()),
-        None => (format!("Saved {}", local_time(item.saved_ms)), MUTED),
+        Some(at) => (format!("Remind {}", local_time(ctx, at)), accent()),
+        None => (format!("Saved {}", local_time(ctx, item.saved_ms)), MUTED),
     }
 }
 
 /// A time by the local clock, as a reminder is chosen.
-pub(crate) fn local_time(ms: u64) -> String {
-    theme::timestamp(ms).map_or_else(
-        || format!("{ms} ms"),
-        |at| {
-            at.to_zoned_datetime(jiff::tz::TimeZone::system())
-                .strftime("%b %d, %H:%M")
-                .to_string()
-        },
-    )
+pub(crate) fn local_time(ctx: &egui::Context, ms: u64) -> String {
+    crate::time::Local::of(ctx)
+        .date_time(ms)
+        .unwrap_or_else(|| format!("{ms} ms"))
 }
 
 #[cfg(test)]

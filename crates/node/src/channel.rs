@@ -29,10 +29,16 @@ mod views;
 
 pub(crate) use admission::{EntrySource, Incoming, Outcome};
 pub use attachments::Attachment;
-pub(crate) use checkpoint::{decode_row, row_key, version_3};
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) use checkpoint::version_3_reading;
+pub(crate) use checkpoint::{
+    author_row_of, decode_row, held_in_row, inline_key_indexes, order_ids, row_is_placed, row_key,
+    run_row_of, version_3, view_ids,
+};
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
 pub(crate) use replication::MailboxAccess;
+pub use replication::{MAX_SYNC_RESPONSE, Pacing};
 pub use retention::Retention;
 pub use revisions::{Edited, Retraction, RetractionKind, Revision, RevisionText};
 pub use social::CardChange;
@@ -45,6 +51,16 @@ use crate::subchannel::{self, Subchannel};
 /// Its iteration order is arbitrary: a caller that picks one of several
 /// entries orders them itself.
 pub(crate) type IdMap<V> = HashMap<MsgId, V, hashlink::DefaultHashBuilder>;
+
+/// Decrypted bodies in the order they were opened, the oldest dropped
+/// first beyond [`MAX_OPENED`].
+pub(crate) type OpenedBodies = hashlink::LinkedHashMap<MsgId, Body, hashlink::DefaultHashBuilder>;
+
+/// Most decrypted bodies a replica keeps: five pages of
+/// `airc_api::api::MAX_PAGE`, about 250 KB. A body dropped is decrypted
+/// again when it is next read, which costs microseconds; a hybrid body
+/// kept costs about 500 bytes (ADR 0089).
+pub(crate) const MAX_OPENED: usize = 512;
 
 /// KEM secret keys of the identities held by this node.
 pub(crate) type Locals = BTreeMap<PublicKey, KemSecretKey>;
@@ -91,17 +107,45 @@ pub enum Reject {
 pub(crate) struct Entry {
     /// Index in the channel's arrival order, rebuilt from that order on restore.
     pub(crate) arrival: usize,
-    pub signed: Option<Signed<Envelope>>,
-    /// Shared with the items reads return.
+    /// Where the signed envelope is; [`Channel::signed`] reads it.
+    pub(crate) held: Held,
+    /// Shared with the items reads return. The ciphertext of a detachable
+    /// content body is left out once the entry is stored: see `shed`.
     pub envelope: Arc<Envelope>,
     pub arrived_ms: Option<u64>,
+    /// The length of the content ciphertext left out of `envelope`, which
+    /// the signed envelope holds, in memory or in the entry's row
+    /// ([`Channel::full_envelope`] reads it back; ADR 0089).
+    pub(crate) shed: Option<u32>,
+}
+
+/// Where an entry's signed envelope is held.
+pub(crate) enum Held {
+    /// Pruned: the entry is held without its signature.
+    Unsigned,
+    /// In memory: not yet saved, or the node reads no saved rows.
+    Memory(Signed<Envelope>),
+    /// Only in the entry's checkpoint row, read through
+    /// [`SavedRows`](crate::SavedRows) when it is needed (ADR 0089).
+    Saved,
 }
 
 impl Entry {
+    /// Whether the entry is held with its signature, in memory or saved.
+    pub fn is_signed(&self) -> bool {
+        !matches!(self.held, Held::Unsigned)
+    }
+
     /// Whether the entry is held with its signature and its body: not
     /// pruned, retracted, or received as a header alone.
     pub fn holds_body(&self) -> bool {
-        self.signed.is_some() && self.envelope.has_body()
+        self.is_signed() && self.has_body()
+    }
+
+    /// Whether the entry's body is held: in the decoded envelope, or left
+    /// out of it and held by the signed envelope.
+    pub fn has_body(&self) -> bool {
+        self.shed.is_some() || self.envelope.has_body()
     }
 }
 
@@ -123,13 +167,28 @@ struct View {
     sub_addressed: addressing::SubIndexes,
     #[serde(skip)]
     feed: Option<BTreeMap<MsgId, u64>>,
-    order: Vec<MsgId>,
-    seen: BTreeSet<MsgId>,
+    /// The main stream, as arrival indices of the replica's entries.
+    #[serde(with = "checkpoint::positions")]
+    order: Vec<u32>,
+    /// The arrival indices of every entry the view holds, in a stream or
+    /// not.
+    #[serde(with = "checkpoint::seen")]
+    seen: roaring::RoaringBitmap,
     /// The contract entries among them.
     contracts: Vec<MsgId>,
     quorum: Vec<MsgId>,
     announcements: Vec<MsgId>,
-    tagged: BTreeMap<MsgId, Vec<MsgId>>,
+    /// Each sub-channel stream, as arrival indices.
+    #[serde(with = "checkpoint::tagged_positions")]
+    tagged: BTreeMap<MsgId, Vec<u32>>,
+    /// Whether the entry at each position of the main stream counts as
+    /// unread for this reader, as far as known: kept so that counting does
+    /// not open every unread body again (ADR 0089).
+    #[serde(skip)]
+    counted: views::Counted,
+    /// The same for each sub-channel stream.
+    #[serde(skip)]
+    tagged_counted: BTreeMap<MsgId, views::Counted>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -144,9 +203,13 @@ pub(crate) struct Channel {
     /// Entries added or changed since the last checkpoint was written.
     #[serde(skip)]
     unsaved: BTreeSet<MsgId>,
-    /// Arrival order.
+    /// Arrival order. Views name entries by their index in it.
+    #[serde(with = "checkpoint::arrival_order")]
     order: Vec<MsgId>,
-    slots: BTreeMap<(PublicKey, u64), MsgId>,
+    /// Held entries by author and log position, as arrival indices: read
+    /// through [`Channel::slots`].
+    #[serde(with = "checkpoint::key_index")]
+    slot_index: BTreeMap<(PublicKey, u64), u32>,
     forks: BTreeMap<PublicKey, Fork>,
     acl: AclGraph,
     #[serde(skip)]
@@ -155,17 +218,25 @@ pub(crate) struct Channel {
     mailbox_statistics: mailbox::Statistics,
     #[serde(skip)]
     pending: Vec<Incoming>,
-    /// Entries no held entry refers to.
+    /// Entries no held entry refers to. Since checkpoint version 19 built
+    /// again from the entries at restore: see [`checkpoint::tips`].
+    #[serde(with = "checkpoint::tips")]
     tips: BTreeSet<MsgId>,
-    idem: BTreeMap<(PublicKey, IdemKey), MsgId>,
+    /// Entries held entries refer to that this replica does not hold: one
+    /// that arrives later is no tip.
+    #[serde(skip)]
+    awaited: std::collections::HashSet<MsgId>,
+    /// Each author's latest entry under a retry key, as an arrival index.
+    #[serde(with = "checkpoint::key_index")]
+    idem_index: BTreeMap<(PublicKey, IdemKey), u32>,
     /// Recipients of each key epoch, by the operation that created it.
     epochs: BTreeMap<MsgId, BTreeSet<PublicKey>>,
     /// Epoch keys held by each local identity.
     #[serde(skip)]
     keyring: BTreeMap<PublicKey, BTreeMap<MsgId, EpochKeys>>,
-    /// Decrypted bodies.
+    /// Decrypted bodies, at most [`MAX_OPENED`].
     #[serde(skip)]
-    opened: IdMap<Body>,
+    opened: OpenedBodies,
     views: BTreeMap<PublicKey, View>,
     /// Resolved sub-channel metadata, invalidated when controls change.
     #[serde(skip)]
@@ -214,6 +285,73 @@ pub(crate) struct Channel {
     /// from it.
     #[serde(skip)]
     summary: std::cell::OnceCell<airc_proto::Summary>,
+    /// Reads the signed envelopes of saved entries back from their rows.
+    #[serde(skip)]
+    saved_rows: Option<Arc<dyn crate::SavedRows>>,
+    /// The key of each author of a held entry, by its name in a sync 11
+    /// summary.
+    #[serde(skip)]
+    author_names: HashMap<airc_crypto::KeyFingerprint, PublicKey>,
+    /// Authors whose keys this process knows the store to hold in rows.
+    #[serde(skip)]
+    saved_authors: std::collections::HashSet<airc_crypto::KeyFingerprint>,
+    /// Runs whose signatures this process knows the store to hold in rows
+    /// (ADR 0090).
+    #[serde(skip)]
+    saved_runs: std::collections::HashSet<airc_crypto::KeyFingerprint>,
+}
+
+/// Held entries by author and log position: the index's arrival indices
+/// resolved against the replica's arrival order, which only grows
+/// (ADR 0089).
+#[derive(Clone, Copy)]
+pub(crate) struct Slots<'a> {
+    index: &'a BTreeMap<(PublicKey, u64), u32>,
+    order: &'a [MsgId],
+}
+
+impl<'a> Slots<'a> {
+    fn id(self, arrival: u32) -> &'a MsgId {
+        &self.order[arrival as usize]
+    }
+
+    pub(crate) fn get(self, key: &(PublicKey, u64)) -> Option<&'a MsgId> {
+        self.index.get(key).map(|arrival| self.id(*arrival))
+    }
+
+    pub(crate) fn contains_key(self, key: &(PublicKey, u64)) -> bool {
+        self.index.contains_key(key)
+    }
+
+    pub(crate) fn range<R: std::ops::RangeBounds<(PublicKey, u64)>>(
+        self,
+        range: R,
+    ) -> impl DoubleEndedIterator<Item = (&'a (PublicKey, u64), &'a MsgId)> {
+        self.index
+            .range(range)
+            .map(move |(key, arrival)| (key, self.id(*arrival)))
+    }
+
+    pub(crate) fn iter(self) -> impl DoubleEndedIterator<Item = (&'a (PublicKey, u64), &'a MsgId)> {
+        self.index
+            .iter()
+            .map(move |(key, arrival)| (key, self.id(*arrival)))
+    }
+}
+
+impl<'a> std::ops::Index<&(PublicKey, u64)> for Slots<'a> {
+    type Output = MsgId;
+
+    fn index(&self, key: &(PublicKey, u64)) -> &MsgId {
+        self.id(self.index[key])
+    }
+}
+
+/// The arrival index of the entry at `arrival` in a replica's order.
+fn arrival_index(arrival: usize) -> u32 {
+    // Each held entry keeps hundreds of bytes in memory: a replica cannot
+    // hold 2^32 of them.
+    u32::try_from(arrival).expect("a replica holds fewer than 2^32 entries")
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -318,17 +456,18 @@ impl Channel {
             entries: IdMap::default(),
             unsaved: BTreeSet::new(),
             order: Vec::new(),
-            slots: BTreeMap::new(),
+            slot_index: BTreeMap::new(),
             forks: BTreeMap::new(),
             acl: AclGraph::default(),
             mailbox_registrations: mailbox::Registrations::default(),
             mailbox_statistics: mailbox::Statistics::default(),
             pending: Vec::new(),
             tips: BTreeSet::new(),
-            idem: BTreeMap::new(),
+            awaited: std::collections::HashSet::new(),
+            idem_index: BTreeMap::new(),
             epochs: BTreeMap::new(),
             keyring: BTreeMap::new(),
-            opened: IdMap::default(),
+            opened: OpenedBodies::default(),
             views: BTreeMap::new(),
             subchannel_cache: BTreeMap::new(),
             dirty: BTreeSet::new(),
@@ -348,6 +487,10 @@ impl Channel {
             pending_archive: None,
             revisions: revisions::State::default(),
             summary: std::cell::OnceCell::new(),
+            saved_rows: None,
+            author_names: HashMap::new(),
+            saved_authors: std::collections::HashSet::new(),
+            saved_runs: std::collections::HashSet::new(),
         }
     }
 
@@ -416,7 +559,7 @@ impl Channel {
         current.members.contains_key(author)
             || current.cutoffs.contains_key(author)
             || self
-                .slots
+                .slots()
                 .range((author.clone(), 0)..=(author.clone(), u64::MAX))
                 .next()
                 .is_some()
@@ -463,6 +606,96 @@ impl Channel {
         self.entries.get(id)
     }
 
+    /// The key of the author of a held entry that a sync 11 summary names
+    /// `name`.
+    pub(crate) fn author_key(&self, name: &airc_crypto::KeyFingerprint) -> Option<PublicKey> {
+        self.author_names.get(name).cloned()
+    }
+
+    /// Records the name of `author`, an author of a held entry.
+    fn name_author(&mut self, author: &PublicKey) {
+        let name = airc_proto::author_name(author);
+        self.author_names
+            .entry(name)
+            .or_insert_with(|| author.clone());
+    }
+
+    /// Leaves the content ciphertext of stored entry `id` out of its decoded
+    /// envelope: its signed envelope holds it, in memory or in its row. A
+    /// detachable content body alone: what the views decrypt once and keep
+    /// within [`MAX_OPENED`] (ADR 0089).
+    pub(crate) fn shed_body(&mut self, id: &MsgId) {
+        let Some(entry) = self.entries.get_mut(id) else {
+            return;
+        };
+        if entry.shed.is_some() || !entry.is_signed() {
+            return;
+        }
+        let Body::Detachable(body) = &entry.envelope.body else {
+            return;
+        };
+        if body.sealed.chain != airc_proto::Chain::Content || body.sealed.ciphertext.is_empty() {
+            return;
+        }
+        let Ok(length) = u32::try_from(body.sealed.ciphertext.len()) else {
+            return;
+        };
+        if let Body::Detachable(body) = &mut Arc::make_mut(&mut entry.envelope).body {
+            body.sealed.ciphertext = Vec::new();
+        }
+        entry.shed = Some(length);
+    }
+
+    /// The envelope of entry `id` with its body: decoded again from the
+    /// signed envelope when the decoded one left its ciphertext out.
+    pub(crate) fn full_envelope(&self, id: &MsgId) -> Option<std::borrow::Cow<'_, Envelope>> {
+        let entry = self.entries.get(id)?;
+        if entry.shed.is_none() {
+            return Some(std::borrow::Cow::Borrowed(&entry.envelope));
+        }
+        let signed = self.signed(id)?;
+        airc_proto::decode_strict::<Envelope>(signed.payload())
+            .ok()
+            .map(std::borrow::Cow::Owned)
+    }
+
+    /// The signed envelope of entry `id`, from memory or read back from its
+    /// checkpoint row. `None` when it is pruned, or its row cannot be read.
+    /// [`Channel::signed`], telling an entry whose row could not be read,
+    /// an error, from one held without its signed envelope, `None`.
+    pub(crate) fn signed_or_unreadable(
+        &self,
+        id: &MsgId,
+    ) -> Result<Option<Signed<Envelope>>, crate::RowUnreadable> {
+        let Some(entry) = self.entries.get(id) else {
+            return Ok(None);
+        };
+        if !matches!(entry.held, Held::Saved) {
+            return Ok(self.signed(id));
+        }
+        let Some(rows) = self.saved_rows.as_ref() else {
+            return Err(crate::RowUnreadable);
+        };
+        let key = row_key(id).map_err(|_| crate::RowUnreadable)?;
+        let value = rows.read(&key)?.ok_or(crate::RowUnreadable)?;
+        checkpoint::signed_in_row(&value, &entry.envelope.author, rows.as_ref())
+            .map(Some)
+            .ok_or(crate::RowUnreadable)
+    }
+
+    pub(crate) fn signed(&self, id: &MsgId) -> Option<Signed<Envelope>> {
+        match &self.entries.get(id)?.held {
+            Held::Unsigned => None,
+            Held::Memory(signed) => Some(signed.clone()),
+            Held::Saved => {
+                let entry = self.entries.get(id)?;
+                let rows = self.saved_rows.as_ref()?;
+                let value = rows.row(&row_key(id).ok()?)?;
+                checkpoint::signed_in_row(&value, &entry.envelope.author, rows.as_ref())
+            }
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.order.len()
     }
@@ -477,12 +710,22 @@ impl Channel {
 
     /// Entry an author already wrote under a retry key.
     pub fn by_idem(&self, author: &PublicKey, key: &IdemKey) -> Option<&MsgId> {
-        self.idem.get(&(author.clone(), *key))
+        self.idem_index
+            .get(&(author.clone(), *key))
+            .map(|arrival| &self.order[*arrival as usize])
+    }
+
+    /// Held entries by author and log position.
+    pub(crate) fn slots(&self) -> Slots<'_> {
+        Slots {
+            index: &self.slot_index,
+            order: &self.order,
+        }
     }
 
     /// Last held log position of `author`.
     pub fn last_seq(&self, author: &PublicKey) -> Option<(u64, &MsgId)> {
-        self.slots
+        self.slots()
             .range((author.clone(), 0)..=(author.clone(), u64::MAX))
             .next_back()
             .map(|((_, seq), id)| (*seq, id))
@@ -490,6 +733,12 @@ impl Channel {
 
     pub fn acl_heads(&self) -> Vec<MsgId> {
         self.acl.heads()
+    }
+
+    /// The entries no held entry refers to.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub(crate) fn tips(&self) -> impl Iterator<Item = &MsgId> {
+        self.tips.iter()
     }
 
     /// Up to [`limits::MAX_PARENTS`] tips, ascending, excluding `skip`.
@@ -511,7 +760,7 @@ impl Channel {
     /// Drops opened and transient history, keeping signed evidence until purge.
     pub(crate) fn discard_opened_history(&mut self) {
         self.keyring.clear();
-        self.opened = IdMap::default();
+        self.opened = OpenedBodies::default();
         self.pending.clear();
         self.views.clear();
         self.subchannel_cache.clear();
@@ -560,6 +809,21 @@ impl Channel {
 
     pub fn members(&mut self) -> BTreeMap<PublicKey, Member> {
         self.acl.current().members.clone()
+    }
+
+    /// The member map's own copy of `key`, whose bytes its other uses
+    /// share, when `key` is a current member.
+    pub(crate) fn member_key(&mut self, key: &PublicKey) -> Option<PublicKey> {
+        self.acl
+            .current()
+            .members
+            .get_key_value(key)
+            .map(|(held, _)| held.clone())
+    }
+
+    /// The current membership of `key`, without copying the others.
+    pub(crate) fn member(&mut self, key: &PublicKey) -> Option<Member> {
+        self.acl.current().members.get(key).cloned()
     }
 
     /// The subject's admission in a group whose creator seat the caller holds.
@@ -696,7 +960,7 @@ impl Channel {
     /// Detached public genesis, independent of its epoch wraps.
     pub(crate) fn lifecycle_genesis_evidence(&self) -> Option<&airc_proto::Genesis> {
         let genesis = self.lifecycle_genesis()?;
-        let id = self.slots.get(&(genesis.author.clone(), genesis.seq))?;
+        let id = self.slots().get(&(genesis.author.clone(), genesis.seq))?;
         let Body::Acl(AclOp::Create(genesis, _)) = &self.entry(id)?.envelope.body else {
             return None;
         };
@@ -719,7 +983,7 @@ impl Channel {
             Envelope::open(signed, registry)
                 .is_ok_and(|verified| fresh_rotation(&verified.envelope.body))
         }) || self
-            .slots
+            .slots()
             .range((seat.clone(), fork.seq)..=(seat.clone(), u64::MAX))
             .any(|(_, id)| fresh_rotation(&self.entries[id].envelope.body))
     }

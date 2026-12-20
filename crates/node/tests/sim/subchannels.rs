@@ -694,7 +694,7 @@ fn pending_key_deliveries_preserve_tagged_positions_on_replay() {
             .unwrap()
             .wraps
             .iter()
-            .find(|wrap| wrap.recipient == alice)
+            .find(|wrap| wrap.recipient.is(&alice))
             .unwrap();
         let original_slot = Slot {
             channel: &channel,
@@ -716,7 +716,7 @@ fn pending_key_deliveries_preserve_tagged_positions_on_replay() {
             wraps: vec![
                 Wrap::seal(
                     delivery_slot,
-                    &bob,
+                    Recipient::Key(bob.clone()),
                     &kem("bob").1,
                     &KeyBundle {
                         fresh: None,

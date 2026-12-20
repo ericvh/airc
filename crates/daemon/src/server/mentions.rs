@@ -106,8 +106,12 @@ impl Shared {
         let notice = super::message(notice_token)?;
         let mut core = self.core();
         let node = &mut core.node;
-        let not_found =
-            || api::Error::new("not_found", "no readable group mention with that token");
+        let not_found = || {
+            api::Error::new(
+                api::code::NOT_FOUND,
+                "no readable group mention with that token",
+            )
+        };
         if channel.is_direct() {
             return Err(not_found());
         }

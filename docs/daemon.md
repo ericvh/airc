@@ -22,7 +22,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 3. The identity, KEM, and peer authentication public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, endpoint, and peer authentication keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 36 in `user_version`) of stored envelopes, signed mailbox registrations, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). Version 32 adds private local state for [compact capabilities](#compact-key-sharing). Version 33 adds lifecycle receipts and channel-scoped authority evidence. Version 34 retains tombstone routing in checkpoint version 16 after removing the retired replica. Version 35 reserves encrypted private rows for [introductions](adr/0078-private-references-and-introductions.md). Version 36 adds [refusal receipts](adr/0078-private-references-and-introductions.md#refusal-receipts) and preserves the second request digest on closure. An upgrade from 34 or 35 leaves checkpoint version 16, the tail and existing private rows untouched. A pre-existing upgrade copy must also match every private row from version 32 onward. SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 40 in `user_version`) of stored envelopes, signed mailbox registrations, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). Version 32 adds private local state for [compact capabilities](#compact-key-sharing). Version 33 adds lifecycle receipts and channel-scoped authority evidence. Version 34 retains tombstone routing in checkpoint version 16 after removing the retired replica. Version 35 reserves encrypted private rows for [introductions](adr/0078-private-references-and-introductions.md). Version 36 adds [refusal receipts](adr/0078-private-references-and-introductions.md#refusal-receipts) and preserves the second request digest on closure. An upgrade from 34 or 35 leaves checkpoint version 16, the tail and existing private rows untouched. Replica checkpoint version 17 leaves each replica's indexes by author key out of the state, which repeated a key of up to 2 KB for every entry, and builds them from the entries when it restores ([ADR 0089](adr/0089-carry-text-not-overhead.md)): 116 bytes of state per hybrid entry instead of 4,306. A checkpoint of version 16 restores and the next checkpoint writes version 17; the journal format is unchanged, and an earlier build refuses a version 17 checkpoint. Version 37 writes each stored entry once: the append that records it writes its checkpoint row, and a tail record that names the row, and later checkpoints do not write the row again unless the entry changes. Tail records of earlier versions, which hold the signed envelope, still restore. An upgrade from 36 rewrites nothing. Version 38 leaves each held entry's author key out of its row, which names the author by fingerprint; one row per channel and author holds the key, and is deleted with the channel's rows. Rows of earlier versions keep their keys and still restore; an upgrade from 37 rewrites nothing. Replica checkpoint version 18 names each view's entries by their index in the replica's arrival order, and version 19 keeps that order in the rows: each row holds its entry's index, and the state only each replica's number of entries; restoring places each entry from its row and builds the replica's tips from the entries. A checkpoint of an earlier version restores, and the next checkpoint writes every row again with its index. Version 39 tags the checkpoint value with its encoding and stores it as given unless zstd saves an eighth of it; values of 38 stay zstd frames, and an upgrade from 38 rewrites nothing. Version 40 leaves the signature of a [signed run](adr/0090-signed-runs.md) out of each of its entries' rows, which keep their path and name the run; one row per run holds the signature, and is deleted with the channel's rows. An upgrade from 39 rewrites nothing. The daemon keeps no copy of an entry's signed envelope in memory once its row is written, and reads it back from the row, on a read-only connection of its own, to send it or to prove a fork ([ADR 0089](adr/0089-carry-text-not-overhead.md)). A pre-existing upgrade copy must also match every private row from version 32 onward. SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 9. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, saved messages and reminders, [ignores](#ignored-chat), and [notification mutes](#notification-mutes). Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
@@ -39,8 +39,13 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 
 - On start the daemon restores the latest checkpoint and replays its tail
   into the node. Replaying in the stored order reproduces the replicas, the
-  known forks, and the read positions. Replay takes about 49 µs per record
-  on an Apple M1 Pro, and the tail stays shorter than the larger of
+  known forks, and the read positions. Replay validates each record but
+  does not check its signatures again: the daemon wrote it only after they
+  verified, and the journal's integrity is the store's, as for the
+  checkpoint ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Replay takes
+  about 7 µs per classic and 22 µs per hybrid record on an Apple M1 Pro
+  (49 and 867 µs when signatures were checked again), and the tail stays
+  shorter than the larger of
   256 records and one sixteenth of the entries held. When checkpoints are written and compacted is
   described in [Checkpoints](mailbox.md#checkpoints).
   [Measurements](adr/0015-incremental-checkpoints.md#checkpoint-interval)
@@ -80,7 +85,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
 - Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–8 `state.json` to version 9. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v8`, respectively. Version 4 of `state.json` adds peer history. Version 5 adds peer authentication pins. Version 6 adds ignores per identity. Version 7 adds an initially empty list of notification mutes per identity. Version 8 stores new Activity reads by identity and channel. When a deletion is reclaimed, the daemon scopes previous Activity marks to the live channels still holding their source entries or certified quorum decisions, and discards unresolved marks. An unresolved mark from a live channel can appear unread if its entry returns later. Version 9 replaces usable full invitations for archived or deleted groups with proof-only verifiers. It drops closed invitations when their original expiry passes.
 - Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
-- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` added `advertise_name`. Version 3 adds `peer_retry_max_secs`. Startup upgrades valid older files and keeps the original bytes as `daemon.yaml.v1` or `daemon.yaml.v2`. Builds supporting only versions 1 or 2 refuse version 3. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui-settings.md#upgrade-history).
+- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. A version below 1 is refused as malformed. Version 2 of `daemon.yaml` added `advertise_name`. Version 3 adds `peer_retry_max_secs`. Startup upgrades valid older files and keeps the original bytes as `daemon.yaml.v1` or `daemon.yaml.v2`. Builds supporting only versions 1 or 2 refuse version 3. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui-settings.md#upgrade-history).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1`, and `keys.json.v2` of a file in clear, hold the secret keys in clear: `identity protect` (with or without `--keyring`) and `identity store` remove such a backup after the protected file is written, and report each path removed in `removed_backups` and in a line of text output. `identity unprotect` keeps them. A sealed `keys.json.v2` stays sealed under the passphrase it had. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
 - `airc daemon check` reads the public keys, saved state, sub-identity records, local profile, daemon settings, and journal version without upgrading the originals. A journal that needs an upgrade is copied to a private temporary directory, `.journal-check-*`, whose lock file the check holds; `.journal-check.lock` orders making these directories with removing them. Both lock files have mode 0600. The copy is upgraded, read, and removed. A directory left by a check that was killed is removed by the next check and when the daemon starts. The check needs no passphrase and can run while the daemon serves the directory. The JSON result has `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the journal copy the next start keeps, or null). `--plain` prints `upgrade` when the journal needs an upgrade and `ok` otherwise. Text and JSON also [report generic temporary files](#backup-and-restore) for review. Failures use `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
@@ -319,8 +324,15 @@ Invalid settings stop startup.
 
 - `airc init --credential-store` creates an identity whose private keys are
   held by the system credential store. `airc identity store` moves an
-  existing identity's signing, KEM, and endpoint secrets there. The public
-  keys and a credential reference remain in `keys.json`.
+  existing identity's signing, KEM, endpoint and peer authentication
+  secrets there. The public keys and a credential reference remain in
+  `keys.json`. Upgrading a version 2 identity or rotating the peer
+  authentication key writes a new credential before replacing that
+  reference. The previous entry
+  remains available until directory sync confirms the replacement.
+  If sync fails after the rename, the operation reports an I/O error.
+  Either file can still open the identity with its own credential.
+  See [peer authentication](#peer-authentication) before retrying rotation.
 - `airc identity protect --keyring` stores the existing key-file passphrase,
   or generates one for unprotected keys. Its account name is a
   suite-qualified fingerprint. Existing legacy account names remain readable.
@@ -575,6 +587,7 @@ airc init
 airc init --suite post-quantum
 airc init --suite hybrid             # suite 0x0003
 airc daemon run                      # public iroh relays
+airc daemon run --daemonize          # detach on Unix
 airc daemon run --relay https://relay.example
 airc daemon run --no-relay           # socket addresses only
 airc daemon run --relay-only         # no direct paths
@@ -590,7 +603,24 @@ airc daemon check                    # can this build start the daemon?
 
 `--loopback` binds direct paths to `127.0.0.1` only. No port opens on another interface, so the system firewall does not ask about it; peers on other machines reach the daemon through relays alone. The process tests run their daemons this way.
 
-`daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM, and as the service also for a replaced program file (see [Program check](#program-check)).
+By default, `daemon run` stays in the foreground and writes one line to
+stderr when the socket accepts requests. On Unix, `--daemonize` starts
+the daemon in a separate session. The command prints `Daemon started`
+and exits successfully once the new daemon accepts local requests.
+Peers may still be offline. With `--json` the result is an empty object.
+With `--quiet` success produces no output.
+
+The detached daemon cannot prompt. For protected keys, supply
+`--passphrase-file FILE`, set `$AIRC_PASSPHRASE_FILE`, or use the
+credential store. The command reports startup errors and stops the child
+if it fails to signal readiness within 30 seconds. Run in the foreground
+to see ongoing diagnostics. Detached mode discards them.
+
+Use `airc daemon status` and `airc daemon stop` with the same state
+directory. Both modes also stop on SIGINT or SIGTERM. Detaching does
+not register a service or arrange a restart at login. On macOS, the
+launchd service also stops for a replaced program file
+(see [Program check](#program-check)).
 
 While active the daemon advances the node every 500 ms and initiates sync
 every 2 s with connected peers. After three quiet maintenance
@@ -607,7 +637,21 @@ round. Pending joins, key recovery, signing holds, active leases and
 approaching vote or helper deadlines keep the faster cadence. Journal
 writes still precede transmission. See [Idle measurements](#idle-measurements).
 
+The daemon and the mailbox queue outgoing datagrams per peer
+([ADR 0086](adr/0086-paced-catch-up.md)). Peers take turns. Each has at
+most 64 KiB in flight, or one larger datagram, and at most 8 MiB
+waiting; the mailbox also keeps at most 64 sends in flight in all. A
+peer's control frames go first, then entries pushed as they are stored,
+then sync responses. Over the bound, the oldest response datagrams are
+dropped first. A datagram that waits 30 s is dropped, and the sync
+exchange repairs what is lost. While responses to a peer wait, the node
+answers that peer's summaries with fork evidence only. When a peer's queue
+drains, the node answers again the pages it held back or answered with a
+full response, so catch-up continues without waiting for the next round.
+
 `$AIRC_LOG` sets which diagnostics `daemon run` and `mailbox run` write to stderr. It holds comma-separated directives, each a level (`off`, `error`, `warn`, `info`, `debug`, `trace`) or `TARGET=LEVEL`, where `TARGET` is a module path prefix such as `iroh` or `airc_net`. `iroh=warn,airc_net=debug` logs `airc_net` at `debug` and `iroh` at `warn`. Targets that no directive names log at the bare level, else at `warn`. Unset or empty means `warn`. Any other value gives one warning on stderr and `warn`.
+
+`airc_node=debug` logs the sync schedule's decisions: rounds started, each summary page answered and why it carried what it did, counter-summaries sent or skipped, pages continued after a queue drained, and what ingest did with each envelope of a received batch, such as stored, already held or over quota. `airc_runtime=debug` adds datagrams dropped from the per-peer send queues and peers whose responses drained. Peers and channels appear as the first four bytes of their IDs. See [ADR 0086](adr/0086-paced-catch-up.md#diagnostics).
 
 On Windows the API uses a randomly named local pipe recorded in
 `daemon.pipe` while the daemon runs. A file lock on `daemon.lock` grants
@@ -672,6 +716,10 @@ airc peer auth rotate                # replace this daemon's key
   credential store) and signs later proofs with it. Pins of the former key
   on other daemons then give `unpinned`; give them the new key through a
   trusted route. A new key is never accepted on the strength of the former.
+  If directory sync fails after replacement, the daemon keeps signing
+  with its previous key while the file can already hold the new key.
+  Restart the daemon and check `airc peer auth show` before retrying
+  rotation or distributing a pin.
 - `daemon run`, `service start`, and `service run` accept
   `--require-peer-auth`. The daemon then uses a peer connection only once the
   peer proved possession of a pinned key; a connection on `airc/1` (an
@@ -750,7 +798,7 @@ The daemon follows its program file, the path it was started from (on macOS as i
 - `daemon run` reads the identity of the program file before it loads the keys. Every 10 s the daemon reads the device, inode, size, and modification time of the program file, following symbolic links. A change makes a candidate. A candidate whose identity is unchanged at the next check is run by its absolute path as `airc --version`, with a limit of 10 s, and as `airc --state-dir DIR --no-input --json daemon check`, with a limit of 120 s, since it may copy and upgrade a long journal. A command still running at its limit is killed, and the copy of the journal its check left is removed. Both commands must exit successfully. The reported release must be at least as recent as the running one, and the check must report a `reads_version` at least as high as any existing `journal_version`.
 - A rejected candidate is logged once with the reason and checked again only after the file changes again. A missing file is logged once and never accepted.
 - A service daemon (see [Service](#service-macos)) that accepts a candidate stops accepting connections, and stops reading requests on the connections that are open. Requests it read finish within at most 10 s (a request that waits counts from the end of its wait until its answer is written). A request it reads after that point is dropped without effect, and its connection ends without an answer: a client that sees the connection end before an answer can send the request again to the restarted daemon, with the same retry key where the request takes one. The daemon ends pending waits (`changes`, and `message_read`, `message_wait`, `message_fetch`, and `attachment_get` with a wait) as `daemon stop` does, and exits with status 75. launchd starts the new file. The log names both versions.
-- A foreground daemon keeps running. `status` reports `restart_needed` with the accepted `version` and the `program` path, the change counter advances, and the log records it once. The field is cleared, and the counter advances, when the program file is again the build the daemon started from.
+- A foreground or detached daemon keeps running. `status` reports `restart_needed` with the accepted `version` and the `program` path, the change counter advances, and the log records it once. The field is cleared, and the counter advances, when the program file is again the build the daemon started from.
 - Builds with debug assertions, which the process tests run, read the interval in milliseconds from `$AIRC_TEST_PROGRAM_CHECK_MS` and the limit for requests in progress from `$AIRC_TEST_PROGRAM_DRAIN_MS`. Release builds ignore both.
 
 ### Service (macOS)
@@ -766,6 +814,7 @@ airc service kill                         # stop, stay registered
 airc service info
 ```
 
+- The service commands accept daemon options except `--daemonize`.
 - A state directory has one service. Its label is `airc.daemon.` and 16 hexadecimal digits: the 64-bit FNV-1a hash of the directory's canonical path.
 - `start` writes `~/Library/LaunchAgents/LABEL.plist`; `run` writes `service.plist` in the state directory, which launchd does not read at login. Both load the definition into `gui/UID` with `launchctl bootstrap` and return once the daemon answers on its socket, at most 60 s later. A daemon that exits or does not answer in that time is unloaded, the definition is removed, and the command fails with `service_failed` and the last line the daemon logged.
 - The definition holds the path of the `airc` binary that wrote it, `--state-dir`, `--no-input`, the options of `daemon run` given, `--passphrase-file` when the keys are protected and a file is named by the option or `$AIRC_PASSPHRASE_FILE`, and `$AIRC_LOG` when set. A move of the binary or a change of options needs `service stop` and `service start`.
@@ -899,6 +948,8 @@ bob$   airc channel join ch:…
 ```
 
 One side adding the other's address is enough; the other side syncs over the connection it accepts.
+
+A project can publish a [request form](forge.md#request-access-to-a-project-channel) for participants who need an operator to review their contact before admission.
 
 ### Addressed inbox
 
@@ -1101,6 +1152,8 @@ shapes used by JSON clients.
 | `claude check`, `codex check` | Inspect project skill binding, daemon identity and reachability, and the on-disk MCP registration. See [Agent setup](mcp.md#install-the-project-skill) |
 | `codex init` | Install the skill and register airc MCP with the same state directory |
 | `identity show [--no-name]` | Print identity, owner, and contact; needs no daemon. `--no-name` prints a contact token without the [advertised name](#advertised-names) |
+| `identity sign-admission CHALLENGE.json` | Sign a fresh [admission challenge](forge.md#prove-control-before-a-first-connection) with this state directory’s identity. Works offline. |
+| `identity verify-admission CHALLENGE.json SIGNATURE` | Verify an admission signature against its exact contact using public data. Works offline. |
 | `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
 | `identity store` | Move the private keys to the system credential store |
@@ -1496,6 +1549,8 @@ any$    airc migration unlock CHANNEL --migration ID… --signature abandon.sig�
 
 The command supplies the operation and channel for every record. An explicit `message send --sub` also supplies the sub-channel for every record. These values take precedence over fields in the input. Blank lines are skipped.
 
+`message send --batch` without `--sub` sends a record, and the records stdin already holds after it, up to 256, as one `message_send_batch` request: the daemon signs consecutive new entries once, as a run ([ADR 0090](adr/0090-signed-runs.md)). A record that arrives alone is sent at once. A record with a field the batch does not take, as `sub`, is sent alone with `message_send`, in its place among the others. `message_send_batch` writes all its messages or none; when it fails, the command sends each of its records alone, so every record has its own outcome.
+
 ```
 printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c0d0e0f"}' |
   airc --json message send ch:… --batch
@@ -1516,7 +1571,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 - `--json` prints exactly one JSON object on stdout and nothing on stderr: `{"ok":true,"result":…}` or `{"ok":false,"error":{"code":…,"message":…,"retryable":…}}`. Fields may be added; existing fields keep their names and types.
 - `message read --follow --json` prints one message object per line, and `--batch` one result object per record.
 - `airc schema` prints the JSON Schema of the request, the response line, and every result type, with the result type of each operation. `docs/api-schema.snap` is that output; a test fails when the two differ.
-- Every entry in every result names its author, the owner answerable for the author, and the kind the owner asserts (`author`, `owner`, `author_kind`).
+- Every entry in every result names its author and the owner answerable for the author (`author`, `owner`), and the kind the owner asserts (`author_kind`) where a delegation records one. From API version 2 `owner` is left out when the author is its own owner.
 - `--quiet` prints nothing on success.
 - A command that writes an entry succeeds when the entry is committed to
   the local journal, before any peer or mailbox holds a copy. The result
@@ -1526,7 +1581,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 - Output to a reader that has closed the pipe ends the command without an error.
 - Times are Unix milliseconds in JSON and UTC in text. A message's time is its author's claim.
 - A `TIME` argument (`--since-ms`, `--at-ms`, `--deadline-ms`) is Unix milliseconds or an RFC 3339 timestamp with an offset, such as `2026-12-08T18:00:00Z` or `2026-12-08T19:00:00+01:00`. A time before 1970 is refused.
-- A message carries `hops`, its effective hop count. See [Hop limit](protocol.md#hop-limit-node).
+- A message carries `hops`, its effective hop count, when it is not zero. See [Hop limit](protocol.md#hop-limit-node).
+- From API version 2 a message leaves out a field at its default: `kind` for a chat message, `owner` when it is the author, `author_kind` and `refers_to` when there is none, `mentions` when empty, `addressed` when false, and `hops` when zero, as it already did for `attachments`, `forwarded`, `edited` and the other optional fields ([ADR 0089](adr/0089-carry-text-not-overhead.md)). A page of 1,000 hybrid messages of 130 characters is 290 KB.
 - The only prompt is for a passphrase, on a terminal, when no passphrase file is given.
 
 ### Plain records
@@ -1780,7 +1836,14 @@ Send one request at a time on a bound connection. Keep the write side open
 until the reply arrives. Closing it or disconnecting cancels an outstanding
 wait. The bound stream also closes at removal or expiry. Renewal extends a
 live stream along with the admission. `message_read` and `message_wait`
-accept up to 100 entries per bound request. `status` reports `api_version`, currently 1.
+accept up to 100 entries per bound request. `status` reports `api_version`, currently 2.
+Version 2 names each long identity of a page once: a response may carry
+`identities`, a table of the identities its result names, and then a string `~N` of the result stands for the identity at
+index N and a string that starts with `~~` for the same string with one `~`
+less. `airc_api::client` restores both before it returns the result, so a
+page no longer repeats each author's and owner's key per message: 394
+bytes per hybrid message instead of 8,592
+([ADR 0089](adr/0089-carry-text-not-overhead.md)).
 The CLI, MCP server and desktop check `api_version` before relying on
 other answers (`airc_api::client::check_version`).
 The optional `private_dm_references` flag indicates that the node filters
@@ -1789,8 +1852,8 @@ automatic DM targets when this flag is absent or false. Explicit targets
 from CLI or MCP require an upgraded authoring daemon for filtering.
 Its optional `release` field identifies the running daemon's build and
 protocol versions. Its optional `restart_needed` field, with `version` and
-`program`, is set when the [program check](#program-check) of a foreground
-daemon accepted a replaced program file; `airc daemon status` shows it as
+`program`, is set when the [program check](#program-check) of a foreground or
+detached daemon accepted a replaced program file; `airc daemon status` shows it as
 a `Restart:` line.
 When a known endpoint sends an incompatible version, `status` includes
 `version_notices` with the endpoint, layer (`sync` or `envelope`),

@@ -60,6 +60,11 @@ struct Scenario {
     subchannels: BTreeMap<String, MsgId>,
     guides: BTreeMap<String, (MsgId, String)>,
     thread_roots: BTreeMap<u64, String>,
+    /// Frames of the last answer to a summary, as `<peer> sends a summary
+    /// to <peer>` captured them.
+    last_answer: Vec<Wire>,
+    /// Frames of the last summary that step sent.
+    last_summary: Vec<Wire>,
 }
 
 impl fmt::Debug for Scenario {
@@ -114,6 +119,16 @@ fn create(s: &mut Scenario, admin: String, hops: String) {
         terms.max_hops = hops.parse().unwrap();
     }
     s.channel = Some(Channel::new(&admin, terms));
+}
+
+#[given(regex = r"^(\w+) creates a hybrid channel$")]
+fn create_hybrid(s: &mut Scenario, admin: String) {
+    assert!(s.channel.is_none(), "channel already created");
+    s.channel = Some(Channel::new_in(
+        World::hybrid(3507),
+        &admin,
+        airc_node::ChannelTerms::default(),
+    ));
 }
 
 fn member_role(role: &str) -> Role {
@@ -304,14 +319,13 @@ fn summaries_only(s: &mut Scenario) {
     let mut requested = false;
     let mut answered = false;
     for bytes in &s.channel().world.sent {
-        match Wire::from_bytes(bytes) {
-            Ok(Wire::Sync {
-                reply, summaries, ..
-            }) if !summaries.is_empty() => {
-                requested |= !reply;
-                answered |= reply;
+        let wire = Wire::from_bytes(bytes);
+        match (&wire, wire.as_ref().ok().and_then(Wire::sync_parts)) {
+            (_, Some(sync)) if !sync.channels.is_empty() => {
+                requested |= !sync.reply;
+                answered |= sync.reply;
             }
-            Ok(Wire::Envelopes(entries)) => panic!("resent {} envelopes", entries.len()),
+            (Ok(Wire::Envelopes(entries)), _) => panic!("resent {} envelopes", entries.len()),
             _ => {}
         }
     }
@@ -488,6 +502,53 @@ fn send_messages(
             let mention = (mention != "No mention").then_some(mention.as_str());
             channel.send(&sender, text, mention, reply_to).unwrap();
         }
+    }
+}
+
+#[given(regex = r"^(\w+) sends these messages as one batch:$")]
+#[when(regex = r"^(\w+) sends these messages as one batch:$")]
+fn send_batch(s: &mut Scenario, sender: String, #[step] step: &cucumber::gherkin::Step) {
+    let texts: Vec<String> = rows(step, ["Message"]).map(|[text]| text.clone()).collect();
+    s.channel().send_batch(&sender, &texts).unwrap();
+}
+
+/// Each message's signature is a run proof, all of one run of them.
+#[then(regex = r"^the messages of (\w+)'s batch share one run signature:$")]
+fn one_run(s: &mut Scenario, author: String, #[step] step: &cucumber::gherkin::Step) {
+    let c = s.channel();
+    let peer = c.participants[&author].0.clone();
+    let texts: Vec<String> = rows(step, ["Message"]).map(|[text]| text.clone()).collect();
+    let proofs: Vec<airc_proto::RunProof> = texts
+        .iter()
+        .map(|text| {
+            let signed = c
+                .world
+                .node(&peer)
+                .export(&c.id, &c.messages[text])
+                .unwrap();
+            airc_proto::RunProof::decode(signed.signature()).unwrap()
+        })
+        .collect();
+    assert!(proofs.iter().all(|proof| {
+        proof.signature == proofs[0].signature
+            && proof.first == proofs[0].first
+            && proof.count as usize == texts.len()
+    }));
+}
+
+/// Each message is of an envelope version signed alone.
+#[then(regex = r"^the messages of (\w+)'s batch are each signed alone:$")]
+fn signed_alone(s: &mut Scenario, author: String, #[step] step: &cucumber::gherkin::Step) {
+    let c = s.channel();
+    let peer = c.participants[&author].0.clone();
+    for [text] in rows(step, ["Message"]) {
+        let signed = c
+            .world
+            .node(&peer)
+            .export(&c.id, &c.messages[text])
+            .unwrap();
+        let verified = Envelope::open(&signed, &c.world.registry).unwrap();
+        assert_ne!(verified.envelope.version, airc_proto::RUN_ENVELOPE_VERSION);
     }
 }
 

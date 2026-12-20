@@ -99,7 +99,7 @@ impl Node {
             };
             let wrap = Wrap::seal(
                 slot,
-                recipient,
+                airc_proto::Recipient::Key(recipient.clone()),
                 &seat.kem_key,
                 &bundle,
                 &self.registry,
@@ -210,7 +210,7 @@ impl Node {
                 let Some(entry) = replica.entry(&id) else {
                     continue;
                 };
-                if delivered == source && cutover == migration && wrap.recipient == *local {
+                if delivered == source && cutover == migration && wrap.recipient.is(local) {
                     deliveries.push((id.clone(), local.clone(), entry.envelope.clone(), wrap));
                 }
             }

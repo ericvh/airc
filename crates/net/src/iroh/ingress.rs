@@ -556,7 +556,7 @@ mod tests {
         Datagram {
             from: PeerId(vec![from]),
             to: PeerId(vec![0]),
-            bytes: vec![from; size],
+            bytes: vec![from; size].into(),
         }
     }
 
@@ -604,7 +604,7 @@ mod tests {
         let mut frame = queued(Datagram {
             from: peers[0].clone(),
             to: PeerId(vec![0; 32]),
-            bytes: vec![7; 512],
+            bytes: vec![7; 512].into(),
         });
         let frames = 1_000_000;
         let start = Instant::now();
@@ -767,7 +767,7 @@ mod tests {
                 Datagram {
                     from: peer.clone(),
                     to: PeerId(vec![0]),
-                    bytes: vec![0; 10],
+                    bytes: vec![0; 10].into(),
                 },
             );
             // Half close before their datagram is taken, half after.

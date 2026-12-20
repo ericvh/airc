@@ -22,6 +22,21 @@ Feature: Driver records
       Then the journal tail has 3 records
       And the journal tail matches the driver records in order
 
+  Rule: A driver that gives the IDs of its envelope records writes each entry once
+
+    The append writes the entry's checkpoint row and a record that names
+    it. The next checkpoint writes no row for the entry, and a restart
+    reads the entry from its row.
+
+    Scenario: A chat recorded with its ID is written once, as its row
+      Given a driver recording a new group
+      When the driver records a chat with its ID
+      Then the next checkpoint writes no row for the chat
+      When I open the journal
+      Then the journal tail names the chat's row
+      And the chat's row leaves out its author's key, which a row of the channel holds
+      And the chat survives
+
   Rule: Retention changes checkpoint the replica immediately
 
     Scenario: Change retention before the periodic checkpoint

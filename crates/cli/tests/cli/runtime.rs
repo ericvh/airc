@@ -161,7 +161,7 @@ fn daemon_check_flags_unattributed_temporary_files_without_reading_or_copying_th
 
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 36, "upgrade": false, "backup": null,
+        json!({"journal_version": null, "reads_version": airc_store::VERSION, "upgrade": false, "backup": null,
             "temporary_files": {"state": names}})
     );
     assert_eq!(
@@ -190,7 +190,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // Before a first start there is no journal.
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 36, "upgrade": false, "backup": null})
+        json!({"journal_version": null, "reads_version": airc_store::VERSION, "upgrade": false, "backup": null})
     );
     assert_eq!(
         party.plain(&["daemon", "check"], None),
@@ -204,7 +204,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // While a daemon serves the directory, and after it stopped.
     party.start();
     let current = json!({
-        "journal_version": 36, "reads_version": 36, "upgrade": false, "backup": null
+        "journal_version": airc_store::VERSION, "reads_version": airc_store::VERSION, "upgrade": false, "backup": null
     });
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
@@ -215,7 +215,10 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
         party.plain(&["daemon", "check"], None).0,
-        "Local file formats checked\nJournal: format version 36\n"
+        format!(
+            "Local file formats checked\nJournal: format version {}\n",
+            airc_store::VERSION
+        )
     );
     let files = |party: &Party| {
         let mut names: Vec<_> = std::fs::read_dir(&party.dir)
@@ -464,7 +467,7 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
     let to_text = to.to_str().unwrap().to_owned();
     let made = carol.json(&["daemon", "backup", "--to", &to_text]);
     assert_eq!(made["dir"], to_text.as_str());
-    assert_eq!(made["journal_version"], 36);
+    assert_eq!(made["journal_version"], airc_store::VERSION);
     let files: Vec<String> = made["files"]
         .as_array()
         .unwrap()
@@ -504,9 +507,10 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
         carol.plain(&["daemon", "backup", "--to", &second], None),
         (
             format!(
-                "Backed up {} to {second}\nFiles:   {}\nJournal: format version 36\n",
+                "Backed up {} to {second}\nFiles:   {}\nJournal: format version {}\n",
                 carol.dir.display(),
-                files.len()
+                files.len(),
+                airc_store::VERSION
             ),
             String::new(),
             0
@@ -805,4 +809,86 @@ fn contains_chat(paths: &airc_state::Paths, ciphertext: &[u8]) -> bool {
             .windows(16)
             .any(|part| file.windows(16).any(|window| window == part))
     })
+}
+
+#[cfg(unix)]
+mod daemonize {
+    use crate::common::{Party, WAIT, eventually};
+    use airc_api::api::Request;
+    use serde_json::json;
+
+    const RUN: &[&str] = &[
+        "daemon",
+        "run",
+        "--daemonize",
+        "--no-relay",
+        "--loopback",
+        "--no-input",
+    ];
+
+    struct Detached(Party);
+
+    impl Drop for Detached {
+        fn drop(&mut self) {
+            let _ = self.0.call_result(&Request::Stop);
+        }
+    }
+
+    fn stop(party: &Party) {
+        party.json(&["daemon", "stop"]);
+        let socket = party.dir.join("daemon.sock");
+        eventually(
+            "waiting for detached daemon shutdown",
+            || !socket.exists(),
+            || format!("{} still exists", socket.display()),
+        );
+    }
+
+    #[test]
+    fn releases_pipes_and_is_ready_when_launcher_exits() {
+        let detached = Detached(Party::new("background"));
+        let party = &detached.0;
+        // A surviving child holding either pipe open would hang a caller
+        // that captures the launcher's output, even after a successful exit.
+        let output = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut launch = tokio::process::Command::from(party.command(RUN));
+                launch.kill_on_drop(true).stdin(std::process::Stdio::null());
+                tokio::time::timeout(WAIT, launch.output())
+                    .await
+                    .expect("launcher did not release its pipes")
+                    .unwrap()
+            });
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(output.stdout, b"Daemon started\n");
+        assert!(party.json(&["daemon", "status"])["contact"].is_string());
+        let activity = ["daemon", "activity"];
+        let run = party.json(&activity)["run"].clone();
+        assert!(!run.is_null());
+        assert_eq!(party.error(RUN), ("daemon_already_running".into(), 1));
+        assert_eq!(party.json(&activity)["run"], run);
+        stop(party);
+    }
+
+    #[test]
+    fn reports_startup_errors_and_honors_output_modes() {
+        let missing = Detached(Party::uninitialized("missing"));
+        assert_eq!(missing.0.error(RUN), ("not_initialized".into(), 1));
+        let detached = Detached(Party::new("json"));
+        assert_eq!(detached.0.json(RUN), json!({}));
+        stop(&detached.0);
+        for (flag, expected) in [("--quiet", ""), ("--plain", "Daemon started\n")] {
+            let detached = Detached(Party::new("output"));
+            let args = [&[flag][..], RUN].concat();
+            assert_eq!(
+                detached.0.plain(&args, None),
+                (expected.into(), String::new(), 0)
+            );
+            stop(&detached.0);
+        }
+    }
 }
