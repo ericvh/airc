@@ -81,6 +81,7 @@ fn message_out(
         },
         author_kind: kind_out(item.kind),
         timestamp_ms: item.envelope.timestamp_ms,
+        arrived_ms: item.arrived_ms,
         kind,
         text: body.text,
         refers_to: body.refers_to,

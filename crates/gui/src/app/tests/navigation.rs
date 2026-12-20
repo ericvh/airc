@@ -582,3 +582,129 @@ fn scrolling_the_conversation_prefetches_a_page_over_the_real_daemon() {
     screen.click_control(egui::Id::unique(crate::timeline::LATEST));
     screen.wait_for_label("return to the live history end", |label, _| label == latest);
 }
+
+#[test]
+fn sending_from_retained_history_returns_to_the_live_conversation_and_thread() {
+    use crate::attachment::Destination;
+    use crate::daemon::Page;
+    use crate::timeline::{Edge, Timeline};
+
+    fn retain_older_pair(timeline: &mut Timeline, first: &str, second: &str) {
+        let history = timeline.page.as_ref().unwrap().clone();
+        let message = |text| {
+            history
+                .items
+                .iter()
+                .find(|item| item.text == text)
+                .unwrap()
+                .clone()
+        };
+        let earlier = message(first);
+        let later = message(second);
+        let boundary = later.position;
+        timeline.reset(false);
+        timeline.history.browsing = true;
+        timeline.refresh_history(
+            Page {
+                history: airc_api::api::HistoryPage {
+                    items: vec![later],
+                    ..history.clone()
+                },
+                newer: true,
+                activity: Vec::new(),
+            },
+            false,
+        );
+        timeline.extend_history(
+            Page {
+                history: airc_api::api::HistoryPage {
+                    items: vec![earlier],
+                    ..history
+                },
+                newer: true,
+                activity: Vec::new(),
+            },
+            Edge::Earlier,
+            boundary,
+            false,
+            1,
+        );
+    }
+
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("send-from-history");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("History");
+    let stream = Stream {
+        channel: channel.clone(),
+        sub: None,
+    };
+    daemon.send(&channel, "Earlier chat one", &[]);
+    daemon.send(&channel, "Earlier chat two", &[]);
+    let root = daemon.send(&channel, "Thread topic", &[]);
+    let request = |text: &str, reply_to: Option<String>| {
+        Request::MessageSend(op::MessageSend {
+            channel: channel.clone(),
+            sub: None,
+            reply_to,
+            text: text.to_owned(),
+            mentions: Vec::new(),
+            idem: None,
+        })
+    };
+    for reply in ["Earlier reply one", "Earlier reply two", "Latest reply"] {
+        daemon.call(&request(reply, Some(root.clone()))).unwrap();
+    }
+    daemon.send(&channel, "Latest chat", &[]);
+    let mut screen = Screen::new(&paths);
+    screen.wait_for_label("initial conversation page", |label, _| {
+        label == "Latest chat"
+    });
+    assert_eq!(screen.chat.app.anchor, Anchor::Latest);
+    retain_older_pair(
+        &mut screen.chat.app.timeline,
+        "Earlier chat one",
+        "Earlier chat two",
+    );
+    screen.chat.begin_write(
+        request("New chat", None),
+        super::super::writes::PendingWrite::Send(Destination {
+            stream: stream.clone(),
+            reply_to: None,
+        }),
+    );
+    screen.wait_for_label("send returns to the live conversation", |label, _| {
+        label == "New chat"
+    });
+    assert!(!screen.chat.app.timeline.history.browsing);
+
+    screen.size.x = 820.0;
+    screen.chat.open_thread(root.clone(), false, None);
+    screen.wait_for_label("initial thread page", |label, _| label == "Latest reply");
+    retain_older_pair(
+        &mut screen.chat.app.thread.as_mut().unwrap().timeline,
+        "Earlier reply one",
+        "Earlier reply two",
+    );
+    screen.chat.begin_write(
+        request("New reply", Some(root.clone())),
+        super::super::writes::PendingWrite::Send(Destination {
+            stream,
+            reply_to: Some(root),
+        }),
+    );
+    screen.wait_for_label("send returns to the live thread", |label, _| {
+        label == "New reply"
+    });
+    assert!(
+        !screen
+            .chat
+            .app
+            .thread
+            .as_ref()
+            .unwrap()
+            .timeline
+            .history
+            .browsing
+    );
+}

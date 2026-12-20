@@ -4,7 +4,7 @@
 use airc_api::api::{Operation, Request};
 
 use crate::attachment::Destination;
-use crate::daemon::{Anchor, Query, Stream, WriteResult};
+use crate::daemon::{Query, Stream, WriteResult};
 use crate::dialog::Content;
 use crate::settings_window::{IGNORES_REQUIRE_UPGRADE, SettingsWindow};
 
@@ -416,19 +416,14 @@ impl Chat {
                 && thread.key.stream == destination.stream
                 && thread.root.as_ref() == Some(&root)
             {
-                thread.key.message = root;
-                thread.key.before = None;
-                thread.key.after = None;
                 thread.focus = true;
-                thread.timeline.jump_latest();
+                self.thread_latest();
+            } else {
+                self.thread_poll.invalidate();
             }
-            self.thread_poll.invalidate();
         } else {
             if self.app.stream.as_ref() == Some(&destination.stream) {
-                if self.app.anchor != Anchor::Latest {
-                    self.history(Anchor::Latest);
-                }
-                self.app.timeline.jump_latest();
+                self.show_latest();
                 self.app.focus_composer = true;
             }
             self.workspace_poll.invalidate();

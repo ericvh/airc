@@ -28,6 +28,13 @@ Feature: Waiting for changes through a daemon socket
         | Review    |
         | Other     |
 
+  Rule: A history entry carries the time this replica stored it
+
+    Scenario: A message the primary identity writes records its local arrival
+      Given the group Work exists
+      When the primary identity writes "A timed message" in Work
+      Then the history of Work records the message's arrival during the write
+
   Rule: An inbox wait returns when the acting reader's inbox changes
 
     Scenario: An addressed message for a second reader leaves the first inbox wait open

@@ -39,6 +39,7 @@ fn fixture(count: u64) -> HistoryPage {
                 position, id: format!("message-{position}"), author: "0001:7a3a780b".to_owned(),
                 owner: "0001:4b719c24".to_owned(), sub: None,
                 author_kind: Some(airc_api::api::AssertedKind::Agent), timestamp_ms: 1_785_000_000_000,
+                arrived_ms: None,
                 kind: serde_json::from_value(serde_json::json!(kind)).unwrap(),
                 text: if position % 5 == 0 { format!("{para}\n{}", para.repeat(6)) } else { para.to_owned() },
                 refers_to: (position > 1 && !matches!(kind, "membership" | "card" | "sealed")).then(|| format!("message-{}", position - 1)),

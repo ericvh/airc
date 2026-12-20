@@ -1,0 +1,9 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -939,5 +939,5 @@
+     /// offered once it is twice as long.
+     fn compress(&mut self, bytes: &[u8]) -> Result<bool, Error> {
+-        if bytes.len() < self.compress_from {
++        if bytes.len() <= self.compress_from {
+             return Ok(false);
+         }
