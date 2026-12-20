@@ -115,6 +115,7 @@ pub(crate) fn chat_message(id: &str, author: &str) -> Message {
         owner: author.into(),
         author_kind: None,
         timestamp_ms: 1_785_000_000_000,
+        arrived_ms: None,
         kind: airc_api::api::MessageKind::Chat,
         text: String::new(),
         refers_to: None,

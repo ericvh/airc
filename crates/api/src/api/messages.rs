@@ -648,6 +648,12 @@ pub struct Message {
     pub author_kind: Option<super::AssertedKind>,
     /// The author's clock when it wrote the entry. Not trusted.
     pub timestamp_ms: u64,
+    /// When this replica stored the entry, in Unix milliseconds by its
+    /// daemon's clock: the local arrival. Arrival differs between replicas.
+    /// Absent for entries stored before journal version 20 and from daemons
+    /// that predate this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrived_ms: Option<u64>,
     /// What the entry is. Left out for a chat message.
     #[serde(default, skip_serializing_if = "MessageKind::is_chat")]
     pub kind: MessageKind,

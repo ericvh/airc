@@ -135,16 +135,41 @@ Feature: Verify lifecycle authority when a portable proof arrives
       And Alice checks the portable lifecycle proof
       Then the receipt check succeeds
 
-    Scenario: A held observer rotation retires approval under the original seat
+    Scenario: A replacement observer renews deletion for replicas with different seat histories
       Given Alice creates a channel with Helen as a permanent observer
       And the replicas synchronize
       And the lifecycle statement deletes the group
       When Alice approves the lifecycle statement as the creating owner
       And Helen approves the lifecycle statement as observer Helen
-      And the parties package the portable lifecycle proof
+      And the parties package the portable lifecycle proof as "original"
       And Helen transfers the seat to Inez
       And the replicas synchronize
-      And Alice checks the portable lifecycle proof
+      And Alice checks the portable lifecycle proof "original"
+      Then the receipt check refuses the signer
+
+      When Ben follows the channel without a grant
+      And Ben prepares receipt of "original"
+      Then the receipt check succeeds
+      When the prepared receipt is replayed after commit
+      Then the replica for Ben selects "original"
+      And the replica for Ben holds no channel entries
+
+      Given Helen and Inez endorse matching lifecycle evidence for Helen's seat
+      And the lifecycle statement deletes the group
+      When Alice approves the lifecycle statement as the creating owner
+      And Inez approves the lifecycle statement as observer Helen under the seat transfer to Inez
+      And the parties package the portable lifecycle proof as "renewed"
+      And Alice prepares receipt of "renewed"
+      Then the receipt check succeeds
+      When the prepared receipt is replayed after commit
+      And Ben prepares receipt of "renewed"
+      Then the receipt check succeeds
+      When the prepared receipt is replayed after commit
+      And Alice restarts from the checkpoint
+      And Ben restarts from the checkpoint
+      Then the replica for Alice selects "renewed"
+      And the replica for Ben selects "renewed"
+      When Ben checks the portable lifecycle proof "original"
       Then the receipt check refuses the signer
 
     Scenario: A verified owner path can establish continuity of a held creator rotation

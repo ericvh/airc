@@ -22,7 +22,7 @@ not reasons to retain Rust. This ADR replaces that disposition.
 
 The original baseline had 12 tests, including two ignored benchmarks.
 The [outbox scenarios](#outbox-evidence) now cover the send timeout,
-`Outbox::clear` and a zero limit. Other gaps in the baseline included
+`PeerOutbox::clear` and a zero limit. Other gaps in the baseline included
 branches of `record` through the function itself, the `held / 16` term of
 the checkpoint interval, background compaction and retry, and `rehearse`
 with no journal or a current one. The upgrade tests covered versions
@@ -141,31 +141,48 @@ failed at `rehearsal.feature:10` with the actual `journal.db.v18` name.
 
 ## Outbox evidence
 
-The outbox feature runs five scenarios and 57 steps on a paused Tokio
-clock. The two-slot case observes the first two admissions, then the
-next two and the last one, in exact queue order. Each transport send
-acknowledges actual completion and the driver observes it through
-`Outbox::finished`. The one-slot refill case completes the second
-send first and uses only the same steps as the two-slot case.
+The scenarios exercise `PeerOutbox`, the outbox that the daemon and the
+mailbox use. They exercised `driver::Outbox` until 2026-12-19, when that
+type was found to have no production caller; it was removed and the
+scenarios were moved to `PeerOutbox`
+([#89](https://github.com/hugoferreira/airc/issues/89)). `SendQueues`
+ordering, byte bounds and expiry stay covered by the node's unit tests.
+
+The outbox feature runs eight scenarios and 92 steps on a paused Tokio
+clock. Each datagram goes to a peer of its own unless a step names one
+peer for all of them, so admission order is queue order. The two-slot
+case observes the first two admissions, then the next two and the last
+one. Each transport send acknowledges actual completion, and the driver
+observes it through `PeerOutbox::completions`, once per ended send. The
+one-slot refill case completes the second send first.
 
 The fixture records admission when the driver invokes the transport
-factory. This tests FIFO dispatch independently of Tokio's task polling
+factory. This tests dispatch order independently of Tokio's task polling
 order. The transport separately signals its first poll and actual
 completion. The clear case establishes that the first send is active
 before clearing and verifies that it still completes. The deadline
-case observes the active send one clock tick before the deadline, its
-cancellation at the deadline, and admission of the next datagram.
-The zero-limit case proves that one send is admitted and the other waits.
+cases observe the active send one clock tick before the deadline and its
+cancellation at the deadline. A datagram queued halfway to that deadline
+is then admitted, and one queued with the stalled send expires and
+counts as dropped. Two cases queue two datagrams to one peer, each of the
+bytes a peer may have in flight: the second waits until the first send
+finishes, or until it times out. The zero-limit case proves that one
+send is admitted and the other waits.
 
-The Runtime catalog groups the 11 used registrations by purpose.
-`cargo xtask step-usage runtime-outbox` resolves all 57 authored steps.
+The Runtime catalog groups the 11 registrations by purpose.
+`cargo xtask step-usage runtime-outbox` resolves all 92 authored steps.
 [Outbox feature](../../crates/runtime/tests/features/outbox/admission.feature) ·
 [Runtime step catalog](../../crates/runtime/tests/features/step_catalog.md)
 
-The full Runtime and xtask suites and strict Clippy passed. Each outbox
-mutation failed at the expected feature observation. A zero limit
-without the fallback failed first admission. Aborting the transport
-during a clear failed the in-progress observation. Extending the
-timeout failed the deadline observation. Taking datagrams from the end
-of the queue failed the first admission-order checks.
+Each outbox mutation failed at the expected feature observation:
+
+| Patch | First failing observation |
+|---|---|
+| A zero limit without the fallback | First admission of the zero-limit case |
+| Aborting active sends during a clear | Completion of the send in flight |
+| Doubling the send timeout | Cancellation at the deadline |
+| Expiry at twice the send timeout | Admission after the deadline in the expiry case |
+| Dropping a timed-out send's byte report | Admission of the peer's second datagram |
+| No wake-up when a send ends | Every completion and cancellation observation |
+
 [Outbox mutation patches](../../crates/runtime/tests/mutations)

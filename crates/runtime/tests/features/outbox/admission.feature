@@ -1,7 +1,10 @@
 @runtime_outbox
 Feature: Sending the runtime's queued datagrams
 
-  The driver admits a datagram when it hands a send to the transport.
+  The daemon and the mailbox send what their node queues through the
+  driver's peer outbox. The driver admits a datagram when it hands a send to
+  the transport. Each datagram goes to a peer of its own unless a step names
+  one peer for all of them.
 
   Rule: The driver starts at most the configured number of sends and takes waiting datagrams in queue order
 
@@ -45,21 +48,64 @@ Feature: Sending the runtime's queued datagrams
       And no datagrams are waiting
       When the transport finishes sending datagram 2
 
-  Rule: A send that reaches its deadline frees its place for another datagram
+  Rule: A peer's bytes in flight return when its send ends, also at the deadline
 
-    Scenario: A stalled send times out while another datagram waits
-      Given the driver has a send limit of 1
-      When the driver queues datagrams 1 and 2
+    Scenario: A peer's next datagram waits until its full send finishes
+      Given the driver has a send limit of 2
+      When the driver queues datagrams 1 and 2 to one peer, each of the bytes in flight per peer
       Then the driver has admitted datagram 1
       And datagrams are waiting
-      When the clock reaches just before the deadline for datagram 1
+      When the transport finishes sending datagram 1
+      And the driver checks the queue for sends it can start
+      Then the driver has admitted datagrams 1 and 2 in order
+      And no datagrams are waiting
+      When the transport finishes sending datagram 2
+
+    Scenario: A stalled send returns its peer's bytes at its deadline
+      Given the driver has a send limit of 2
+      When the driver queues datagram 1 to one peer, each of the bytes in flight per peer
+      Then the driver has admitted datagram 1
+      When the clock reaches halfway to the send deadline for datagram 1
+      And the driver queues datagram 2 to one peer, each of the bytes in flight per peer
+      Then the driver has admitted datagram 1
+      And datagrams are waiting
+      When the clock reaches the send deadline for datagram 1
+      Then the send of datagram 1 is cancelled
+      When the driver checks the queue for sends it can start
+      Then the driver has admitted datagrams 1 and 2 in order
+      And no datagram has been dropped
+      When the transport finishes sending datagram 2
+
+  Rule: A send that reaches its deadline frees its place, and a datagram that waited as long is dropped
+
+    Scenario: A stalled send times out while a later datagram waits
+      Given the driver has a send limit of 1
+      When the driver queues datagram 1
+      Then the driver has admitted datagram 1
+      When the clock reaches halfway to the send deadline for datagram 1
+      And the driver queues datagram 2
+      Then the driver has admitted datagram 1
+      And datagrams are waiting
+      When the clock reaches just before the send deadline for datagram 1
       Then the send of datagram 1 is still in progress
-      When the clock reaches the send deadline
+      When the clock reaches the send deadline for datagram 1
       Then the send of datagram 1 is cancelled
       When the driver checks the queue for sends it can start
       Then the driver has admitted datagrams 1 and 2 in order
       And no datagrams are waiting
       When the transport finishes sending datagram 2
+
+    Scenario: A datagram that waits through a stalled send's deadline is dropped
+      Given the driver has a send limit of 1
+      When the driver queues datagrams 1 and 2
+      Then the driver has admitted datagram 1
+      And datagrams are waiting
+      When the clock reaches the send deadline for datagram 1
+      Then the send of datagram 1 is cancelled
+      When the driver checks the queue for sends it can start
+      Then the driver has admitted datagram 1
+      And no datagrams are waiting
+      And one datagram has been dropped
 
   Rule: Clearing the outbox drops waiting datagrams and leaves active sends alone
 

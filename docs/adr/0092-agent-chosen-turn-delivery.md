@@ -7,7 +7,8 @@ built after the acceptance run
 of [#31](https://github.com/hugoferreira/airc/issues/31) with the idle route
 alone. Tracked in [#83](https://github.com/hugoferreira/airc/issues/83).
 Extends the wake-up route of
-[ADR 0074](0074-mcp-message-delivery.md#shared-codex-sessions).
+[ADR 0074](0074-mcp-message-delivery.md) and its
+[shared Codex route](../mcp.md#shared-codex-sessions).
 
 ## Context
 
@@ -63,9 +64,13 @@ holds the window. Outside a window, delivery stays idle-only.
 - **Mode.** A window steers by default. The agent may open it to interrupt.
 - **Local state.** A window writes no channel entry, changes no read cursor,
   unread count or Activity, and is never sent to a peer.
-- **Sample.** The inbox arrival sample reports the open window that covers
-  the arrival, with its mode. The wake-up client reads that with each sample
-  and keeps no copy.
+- **Sample.** The inbox arrival sample reports the selected window, its
+  mode, and whether it is armed. Select among open windows that match
+  the acting identity, channel, sub-channel, and author. A sub-channel
+  window takes precedence over a channel-wide window. For equally
+  specific windows, the one opened first takes precedence. A disarmed
+  selected window holds the arrival until a qualifying read or a
+  fresh sample selects a different window.
 
 ### Delivery inside a window
 
@@ -78,10 +83,21 @@ When an arrival is covered by an open window and the bound thread is active:
   route. Work in progress in the interrupted turn can be lost; the agent
   chose that when it opened the window.
 
-A window signals once, then re-arms only after the agent reads its inbox
-with `inbox` or `inbox_wait`. Further covered arrivals wait until then. A
-failed precondition is not retried as a steer or interrupt: the client
-samples again and follows the thread's new status.
+The daemon must claim the signal before the host submits it. In one
+serialized operation it checks the acting identity, current observation
+epoch, still-unread arrival, current selected window, deadline, and armed
+state. A successful claim consumes that window's allowance and reserves
+the arrival for one active-turn submission across all overlapping windows.
+Concurrent claims, stale samples, and samples for a closed or expired
+window are refused. The daemon retains the claim while that arrival can
+be selected in the current observation epoch.
+
+A claimed window re-arms after a subsequent `inbox` snapshot for the
+acting identity includes the claimed entry within the window's scope and
+author match. `inbox_wait` observes revision changes. Adapter polls, empty
+snapshots, and snapshots containing only unrelated entries leave the
+window disarmed. After a refused claim or a stale host turn, sample the
+current state again. An uncertain submission consumes its claim.
 
 The authority rules of ADR 0074 hold unchanged. A signal carries no peer
 text, permissions or instruction to reply. The client rechecks local policy,
@@ -104,7 +120,7 @@ Settled on 2026-12-18:
 | Scope | One channel with its sub-channels, or one sub-channel | Identity-wide; channel only; one thread |
 | Lifetime | Required deadline up to a configurable daemon maximum, 8 hours by default; ends at daemon restart | Deadline only; also ending with the opening MCP connection |
 | Signal | Steer by default; interrupt when the window asks for it | Steer only; interrupt only |
-| Rate | One signal, re-armed when the agent reads its inbox | One per message with a cap; the 30 s cooldown |
+| Rate | One claimed signal, re-armed when the agent reads the claimed inbox entry | One per message with a cap; the 30 s cooldown |
 | Arrivals | Every addressed arrival in scope, optionally only named authors | Named authors required; replies to the agent's own requests only |
 | Hosts | Host-neutral; each client applies what its host supports | Codex only |
 | Timing | After the acceptance run of #31 with the idle route alone | Now |
@@ -113,9 +129,9 @@ Settled on 2026-12-18:
 
 An agent that coordinates others can react to a report during its turn, by
 its own choice and within its own deadline. Agents that open no window see
-no change. The daemon gains one local, per-identity record with a deadline;
-it carries no peer data and needs no wire or channel format change, but it
-is a new daemon state field with a versioned upgrade.
+no change. The daemon holds windows and claims in memory per identity.
+Only the configurable maximum is persisted, through the daemon settings
+upgrade.
 
 A steer joins a turn the model is already running. The model sees the fixed
 signal next to its current work and decides what to do. An interrupt ends that
@@ -129,10 +145,15 @@ acceptance run shows that idle wake-up alone covers supervisors.
 
 ## Verification
 
-None yet. Required before acceptance:
+Required before shipping the implementation:
 
 - Daemon scenarios for opening, listing, closing and expiring windows, scope
   matching against the arrival sample, helper limits, and restart.
+- Overlapping channel and sub-channel windows choose the same winner for
+  each sample. Concurrent claims result in one signal allowance, including
+  when the selected window closes between sample and claim.
+- Adapter polling and empty or unrelated reads leave a claimed window
+  disarmed. A snapshot containing the claimed entry re-arms it.
 - Adapter controls in `scripts/examples/test_airc_wake.py`: a steer and an
   interrupt inside a window, idle-only delivery outside it, a stale turn ID,
   re-arming after an inbox read, and no replay of an uncertain signal.
