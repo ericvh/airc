@@ -278,7 +278,9 @@ State migration. The proposed [Keys migration](adr/0042-keys-behaviour-tests.md)
 covers upgrades, protection and rotation. The proposed
 [Runtime migration](adr/0045-runtime-behaviour-tests.md) covers the outbox,
 driver recording, journal versions 17–36 and rehearsal. Both sets of
-features run locally. Proposed ADRs 0046 and 0048–0053 cover Desktop,
+features run locally. Proposed ADR 0049 has started:
+`offline-delivery.feature` covers members offline in turn across a
+mailbox restart. Proposed ADRs 0046 and 0048–0053 cover Desktop,
 MCP, Mailbox, the command line, the local API, the network and the
 remaining Protocol and Crypto migrations.
 

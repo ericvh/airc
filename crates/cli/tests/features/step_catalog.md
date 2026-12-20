@@ -12,11 +12,16 @@ scenario. [Thread watching](threads/watching.feature) and
 [Compact invitations](compact/key-sharing.feature) start hybrid daemons.
 [Channel membership](channels/membership.feature) uses the shared process
 steps in [process.rs](../cli/behaviour/gherkin/process.rs).
+[Offline delivery](mailbox/offline-delivery.feature) starts a real mailbox process.
 
 | Example | Phase | Effect |
 |---|---|---|
 | `Bob restarts the daemon` | When | Stop and start the same participant with the same state directory and ordinary loopback options. |
 | `Alice goes offline` | When | Stop Alice's daemon and leave it stopped. |
+| `Bob comes online` | When | Start Bob's daemon. A mailbox scenario also adds the mailbox route. |
+| `Alice authorizes the mailbox` | Given, When | Start the mailbox process, allow it on the channel, and add its route. |
+| `the mailbox holds the header and body of "Alice was here"` | Then | Wait until the mailbox journal holds that entry with its body. |
+| `Bob reads these messages: "Alice was here"` | Then | Wait until Bob's chat history is exactly those texts. |
 | `Alice sends "Review"` | Given, When | Save the returned message ID under a unique body. Add `as a reply to "Root"` to name the parent. |
 | `Bob receives "Review"` | Given, Then | Wait for the saved ID and exact body in Bob's history. |
 
@@ -58,6 +63,7 @@ line and empty standard error.
 | When | `^(Alice\|Bob) restores the backed-up hybrid daemon$` | [CLI](../cli/behaviour/gherkin/compact.rs) |
 | When | `Alice restarts after the failed append` | [CLI](../cli/behaviour/gherkin/compact.rs) |
 | When | `^(\w+) goes offline$` | [CLI](../cli/behaviour/gherkin.rs) |
+| When | `^(\w+) comes online$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | When | `^(\w+) restores the daemon from a backup$` | [CLI](../cli/behaviour/gherkin/ignores.rs) |
 
 ## Create channels and establish access
@@ -172,6 +178,23 @@ line and empty standard error.
 | Then | `^(\w+)'s (mention inbox\|Activity) has no items$` | [CLI](../cli/behaviour/gherkin/ignores.rs) |
 | Then | `^(\w+) has no unread messages in their first channel$` | [CLI](../cli/behaviour/gherkin/ignores.rs) |
 | When | `^(\w+) (ignores\|removes the ignore of) (\w+)'s owner$` | [CLI](../cli/behaviour/gherkin/owner_ignore.rs) |
+
+## Deliver through a mailbox process
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^(\w+) starts a daemon on loopback$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given | `^(\w+) creates a channel$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given | `^(\w+) has an identity$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given | `^(\w+) grants (\w+) membership with full history$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given, When | `^(\w+) authorizes the mailbox$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| When | `^the mailbox restarts$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Then | `the restarted mailbox keeps the endpoint` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Then | `^the mailbox holds the header and body of "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| When | `^(\w+) comes online$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| When | `^(\w+) joins the channel through the mailbox$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Then | `^(\w+) reads these messages: (.+)$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Then | `the mailbox directory has no keys.json` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 
 ## Enroll and rotate owners
 

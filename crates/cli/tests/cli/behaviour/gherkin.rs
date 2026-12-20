@@ -6,6 +6,7 @@ use serde_json::Value;
 mod admission;
 mod compact;
 mod ignores;
+mod mailbox;
 mod owner_ignore;
 mod process;
 
@@ -16,6 +17,7 @@ struct Scenario {
     enrolled_owner: Option<owner_ignore::Enrollment>,
     compact: compact::Exchange,
     admission: Option<admission::Exchange>,
+    mailbox: Option<mailbox::Delivery>,
     process: process::State,
 }
 
@@ -27,25 +29,21 @@ impl std::fmt::Debug for Scenario {
 
 impl Scenario {
     fn party_mut(&mut self, name: &str) -> &mut Party {
-        let in_process = self.process.parties.contains_key(name);
-        let in_channel = self
-            .channel
-            .as_ref()
-            .is_some_and(|channel| channel.parties.contains_key(name));
-        let in_compact = self.compact.parties.contains_key(name);
-        match (in_process, in_channel, in_compact) {
-            (true, false, false) => self.process.parties.get_mut(name).unwrap(),
-            (false, true, false) => self
-                .channel
-                .as_mut()
-                .unwrap()
-                .parties
-                .get_mut(name)
-                .unwrap(),
-            (false, false, true) => self.compact.parties.get_mut(name).unwrap(),
-            (false, false, false) => panic!("unknown participant {name}"),
-            _ => panic!("ambiguous participant {name}"),
-        }
+        let channel = self.channel.as_mut().and_then(|c| c.parties.get_mut(name));
+        let mailbox = self.mailbox.as_mut().and_then(|m| m.parties.get_mut(name));
+        let mut parties = [
+            channel,
+            mailbox,
+            self.compact.parties.get_mut(name),
+            self.process.parties.get_mut(name),
+        ]
+        .into_iter()
+        .flatten();
+        let party = parties
+            .next()
+            .unwrap_or_else(|| panic!("unknown participant {name}"));
+        assert!(parties.next().is_none(), "ambiguous participant {name}");
+        party
     }
 
     fn channel(&mut self) -> &mut Channel {
@@ -74,6 +72,14 @@ fn destination(second: &str) -> Destination {
     regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)")?( in their second channel)?$"#
 )]
 fn send(s: &mut Scenario, sender: String, body: String, parent: String, second: String) {
+    if let Some(delivery) = s.mailbox.as_mut() {
+        assert!(
+            parent.is_empty() && second.is_empty(),
+            "mailbox scenarios send in their channel"
+        );
+        delivery.send(&sender, &body);
+        return;
+    }
     s.channel().send(
         destination(&second),
         &sender,
@@ -162,6 +168,9 @@ fn scenarios() {
         .after(|world, passed| {
             if passed && let Some(channel) = world.channel.take() {
                 channel.stop();
+            }
+            if passed && let Some(delivery) = world.mailbox.take() {
+                delivery.stop();
             }
             if passed {
                 world.process.stop();
