@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "airc-api"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "airc-browser"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-conversation",
  "airc-crypto",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "airc-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-api",
  "airc-crypto",
@@ -291,14 +291,14 @@ dependencies = [
 
 [[package]]
 name = "airc-conversation"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "airc-crypto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "airc-testing",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "airc-daemon"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-api",
  "airc-crypto",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "airc-gui"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-api",
  "airc-conversation",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "airc-keys"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "airc-state",
@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "airc-mailbox"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "airc-mcp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-api",
  "airc-state",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "airc-net"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "airc-proto",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "airc-node"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "airc-proto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "airc-testing",
@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "airc-runtime"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "airc-state"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "airc-store"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-state",
  "airc-testing",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "airc-testing"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "cucumber",
  "futures-lite",
@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "airc-web"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "airc-crypto",
  "base64 0.22.1",
@@ -9173,7 +9173,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "yasna"
