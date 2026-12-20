@@ -192,6 +192,33 @@ twelve wrong retirement decisions and six unreadable prior files.
 
 Each crate adds a subsection here with the records from step 6.
 
+### Command line
+
+[ADR 0050](adr/0050-cli-behaviour-tests.md) starts with the shared process
+steps and channel membership through `airc`. Native membership tests in
+`tests/cli/channels.rs` stay until a later family maps every assertion.
+The MCP tests stay with ADR 0048.
+
+- **First family.** `channels/membership.feature`: Alice creates a group,
+  grants Bob as a writer, and Bob joins. A grant of new history lets Bob
+  read a later message and not an earlier one. A grant of full history
+  lets Bob read the earlier message. A writer cannot revoke the admin.
+- **Second case.** *Bob reads an earlier message after a grant of full
+  history* uses only the first scenario's steps.
+- **Shared steps.** `the command succeeds` checks exit status 0, `ok:
+  true`, one JSON line, and empty standard error. `the command fails with
+  "<code>" and exit status <n>` checks the code, the status, the message,
+  and the `retryable` flag. A step remembers a result field under a name.
+  A wait names its limit in seconds.
+- **Escaping properties.** The generators of
+  `a_field_is_inert_and_reversible` and `printable_text_is_inert` emit
+  every Unicode scalar and always include one character that
+  `airc_proto::text` lists. `listed_acting_characters_are_escaped` checks
+  those characters one by one.
+- **Limits.** The native tests of invitation, demotion, operator roles,
+  channel names, and history archives remain in Rust. Usage-error exit
+  codes are unchanged. The `@login_session` skip is not in this family.
+
 ### Store
 
 [ADR 0041](adr/0041-store-behaviour-tests.md), landed on 2026-12-10.

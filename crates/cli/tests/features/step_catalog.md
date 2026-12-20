@@ -10,6 +10,8 @@ with a link to the Rust binding for each runner.
 scenario. [Thread watching](threads/watching.feature) and
 [private ignores](ignores/private-chat.feature) start a pair.
 [Compact invitations](compact/key-sharing.feature) start hybrid daemons.
+[Channel membership](channels/membership.feature) uses the shared process
+steps in [process.rs](../cli/behaviour/gherkin/process.rs).
 
 | Example | Phase | Effect |
 |---|---|---|
@@ -25,6 +27,25 @@ Message labels are unique across both channels.
 Restart leaves route updates, retries and reads to the following steps.
 Restoring a backup replaces state. Requiring peer authentication changes
 startup options. Both have separate steps.
+
+## Shared command results
+
+A `{name}` in a command or observation is a value remembered earlier.
+The run step passes `--json`. Success and failure both check one JSON
+line and empty standard error.
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^(\w+) starts a daemon$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Given | `^(\w+) and (\w+) start daemons$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| When | `^(\w+) runs (.+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `the command succeeds` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^the command fails with "([^"]+)" and exit status ([0-9]+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^(\w+) remembers the result field "([^"]+)" as "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^within ([0-9]+) seconds (\w+) is a member of (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^within ([0-9]+) seconds (\w+) reads "([^"]+)" in (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^(\w+) does not read "([^"]+)" in (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^within ([0-9]+) seconds (\w+) lists (\S+) as a (\w+) of (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
 
 ## Daemon lifecycle, backups, and restore
 
