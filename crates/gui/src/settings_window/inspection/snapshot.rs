@@ -455,10 +455,9 @@ impl Inspector {
                         egui::Button::new("Save snapshot…"),
                     )
                     .clicked()
+                    && self.snapshot_preview.take().is_none()
                 {
-                    if self.snapshot_preview.take().is_none() {
-                        self.prepare_snapshot();
-                    }
+                    self.prepare_snapshot();
                 }
             }
         });
