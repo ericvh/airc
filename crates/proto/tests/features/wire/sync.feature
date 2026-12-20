@@ -34,38 +34,61 @@ Feature: Sync datagrams
       Then the decoded summary has no bare positions
       And every other field of the summary is unchanged
 
-    Scenario: Sync 9 and sync 10 encode a fork the same after the version byte
-      Given a fork of a group channel
+    Scenario Outline: Sync 9 and sync 10 encode <message> the same after the version byte
+      Given <message> of a group channel
       When a peer encodes the message at sync 10
       And a peer encodes the same message at sync 9
       Then the two datagrams agree after the version byte
 
-    Scenario: A fetch survives encoding at the current sync version
-      Given a fetch of a group channel
-      When a peer encodes the message at sync 11
-      Then the decoded datagram is the original message
+      Examples:
+        | message           |
+        | a fork            |
+        | an envelope batch |
+
+    Scenario Outline: The default encoder writes <message> at sync 11
+      Given <message> of a group channel
+      When a peer encodes the message at the default sync version
+      Then the datagram starts with sync version 11
+      And the decoded datagram is the original message
+
+      Examples:
+        | message           |
+        | an envelope batch |
+        | a fork            |
+        | a summary         |
+        | a fetch           |
 
   Rule: This build refuses a datagram of an unsupported version
 
-    Scenario Outline: Refuse a datagram whose version is <bound>
-      Given an envelope batch of a group channel
-      When a peer encodes the message at sync 11
+    Scenario Outline: Refuse <message> when its version is <bound>
+      Given <message> of a group channel
+      When a peer encodes the message at the default sync version
       And the datagram version byte is <bound>
       Then decoding fails with "unsupported wire version"
 
       Examples:
-        | bound                                      |
-        | one below the oldest supported sync version |
-        | one above the current sync version          |
+        | message           | bound                                       |
+        | an envelope batch | one below the oldest supported sync version |
+        | an envelope batch | one above the current sync version          |
+        | a fork            | one below the oldest supported sync version |
+        | a fork            | one above the current sync version          |
+        | a summary         | one below the oldest supported sync version |
+        | a summary         | one above the current sync version          |
 
     Scenario: Refuse an empty datagram
       When a peer decodes an empty datagram
       Then decoding fails with "empty datagram"
 
-    Scenario: Refuse encoding below the oldest supported version
-      Given an envelope batch of a group channel
+    Scenario Outline: Refuse encoding <message> below the oldest supported version
+      Given <message> of a group channel
       When a peer tries to encode the message below the oldest supported sync version
       Then encoding the datagram fails
+
+      Examples:
+        | message           |
+        | an envelope batch |
+        | a fork            |
+        | a summary         |
 
   Rule: A payload cut of its author joins back to the original bytes
 

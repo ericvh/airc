@@ -182,15 +182,6 @@ fn count_of(text: &str, most: usize) -> usize {
     }
 }
 
-fn version_of(text: &str) -> u8 {
-    match text {
-        "9" => MIN_WIRE_VERSION,
-        "10" => BARE_WIRE_VERSION,
-        "11" => WIRE_VERSION,
-        _ => panic!("unknown sync version"),
-    }
-}
-
 #[given(regex = r"^(an envelope batch|a fork|a summary|a fetch) of a group channel$")]
 fn prepare(w: &mut Protocol, kind: String) {
     let (author, signed) = signed_chat(Classic::ID, "x");
@@ -354,8 +345,7 @@ fn sixteen_authors(w: &mut Protocol) {
 }
 
 #[when(regex = r"^a peer encodes the message at sync (9|10|11)$")]
-fn encode_at(w: &mut Protocol, version: String) {
-    let version = version_of(&version);
+fn encode_at(w: &mut Protocol, version: u8) {
     let slot = case(w);
     let bytes = slot
         .message
@@ -367,22 +357,27 @@ fn encode_at(w: &mut Protocol, version: String) {
     slot.encoded = Some(bytes);
 }
 
+#[when("a peer encodes the message at the default sync version")]
+fn encode_default(w: &mut Protocol) {
+    let slot = case(w);
+    slot.encoded = Some(
+        slot.message
+            .as_ref()
+            .expect("prepare a message first")
+            .to_bytes()
+            .unwrap(),
+    );
+}
+
 #[when("a peer encodes the same message at sync 9")]
 fn encode_again(w: &mut Protocol) {
     let slot = case(w);
     slot.earlier = slot.encoded.clone();
-    let bytes = slot
-        .message
-        .as_ref()
-        .expect("prepare a message first")
-        .to_bytes_as(MIN_WIRE_VERSION)
-        .unwrap();
-    slot.version = Some(MIN_WIRE_VERSION);
-    slot.encoded = Some(bytes);
+    encode_at(w, 9);
 }
 
 #[when(regex = r"^a peer encodes the batch at sync (10|11)$")]
-fn encode_batch_at(w: &mut Protocol, version: String) {
+fn encode_batch_at(w: &mut Protocol, version: u8) {
     encode_at(w, version);
     let slot = case(w);
     let bytes = slot.encoded.clone().unwrap();
@@ -462,6 +457,14 @@ fn same_message(w: &mut Protocol) {
     }
 }
 
+#[then("the datagram starts with sync version 11")]
+fn default_version_byte(w: &mut Protocol) {
+    assert_eq!(
+        case(w).encoded.as_ref().expect("encode the message first")[0],
+        11
+    );
+}
+
 #[then("the datagram starts with that sync version")]
 fn version_byte(w: &mut Protocol) {
     let slot = case(w);
@@ -499,7 +502,8 @@ fn same_body(w: &mut Protocol) {
     let slot = case(w);
     let ten = slot.earlier.as_ref().expect("encode at sync 10 first");
     let nine = slot.encoded.as_ref().expect("encode at sync 9");
-    assert_eq!(nine[0], MIN_WIRE_VERSION);
+    assert_eq!(nine[0], 9);
+    assert_eq!(ten[0], 10);
     assert_eq!(&nine[1..], &ten[1..]);
 }
 

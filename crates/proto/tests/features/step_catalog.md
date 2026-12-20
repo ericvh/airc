@@ -168,6 +168,7 @@ with a link to the Rust binding for each runner.
 | Given | `a run of 1 more than the most batch signatures` | [Protocol](../behaviour/wire.rs) |
 | Given | `a summary of sixteen hybrid authors` | [Protocol](../behaviour/wire.rs) |
 | When | `^a peer encodes the message at sync (9\|10\|11)$` | [Protocol](../behaviour/wire.rs) |
+| When | `a peer encodes the message at the default sync version` | [Wire](../behaviour/wire.rs) |
 | When | `a peer encodes the same message at sync 9` | [Protocol](../behaviour/wire.rs) |
 | When | `^a peer encodes the batch at sync (10\|11)$` | [Protocol](../behaviour/wire.rs) |
 | When | `^the datagram version byte is (one below the oldest supported sync version\|one above the current sync version)$` | [Protocol](../behaviour/wire.rs) |
@@ -177,6 +178,7 @@ with a link to the Rust binding for each runner.
 | When | `a peer encodes the summary at sync 10 and at sync 11` | [Protocol](../behaviour/wire.rs) |
 | Then | `the decoded datagram is the original message` | [Protocol](../behaviour/wire.rs) |
 | Then | `the datagram starts with that sync version` | [Protocol](../behaviour/wire.rs) |
+| Then | `the datagram starts with sync version 11` | [Wire](../behaviour/wire.rs) |
 | Then | `the decoded summary has no bare positions` | [Protocol](../behaviour/wire.rs) |
 | Then | `every other field of the summary is unchanged` | [Protocol](../behaviour/wire.rs) |
 | Then | `the two datagrams agree after the version byte` | [Protocol](../behaviour/wire.rs) |
