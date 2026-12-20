@@ -196,6 +196,19 @@ line and empty standard error.
 | Then | `^(\w+) reads these messages: (.+)$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | Then | `the mailbox directory has no keys.json` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 
+## MCP protocol
+
+[Bindings](../mcp/behaviour.rs) drive one real `airc mcp` process.
+[Protocol](mcp/protocol.feature) names each request, such as `P1`.
+The binding matches the answer by JSON-RPC ID.
+
+| Example | Phase | Effect |
+|---|---|---|
+| `the client sends ping P1` | When | Send `ping` and keep the request ID. |
+| `ping P1 returns an empty result` | Then | Read the answer whose ID is `P1` and require `{}`. |
+| `request R1 fails with JSON-RPC code -32602` | Then | Read the answer whose ID is `R1` and require that code. |
+| `the client has initialized with protocol version "2025-06-18"` | Given | Initialize and send `notifications/initialized`. |
+
 ## Enroll and rotate owners
 
 | Keyword | Step or matcher | Binding |
