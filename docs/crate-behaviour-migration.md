@@ -945,6 +945,52 @@ with offline delivery. The remaining mailbox tests stay in Rust.
 | Alice returns and reads both messages | *Alice reads these messages: "Alice was here", "Bob was here"* |
 | The mailbox directory has no `keys.json` | *the mailbox directory has no keys.json* |
 
+### Local API
+
+[ADR 0051](adr/0051-api-behaviour-tests.md), started on 2026-12-19 with
+invitation tokens. The native tests stay until each assertion is mapped.
+
+- **Native baseline.** At `44855deb`, `cargo test --locked -p airc-api`
+  passed 55 tests and ignored 2, on Linux with Rust 1.100.1. The library
+  target passed 53 tests in 1.21 s.
+- **Classification.** The two invitation tests of `src/text.rs` stay in
+  Rust. Their encoding and parse-back observations of versions 1, 2, and 3
+  are also rows of `text/invitation.feature`. The other library tests and
+  the representation tests stay for later families. The retained process
+  test of ADR 0051 is unchanged.
+- **First family.** `text/invitation.feature`: an invitation of version 1,
+  2, or 3 keeps its encoding and parses back. The Examples rows hold the
+  literal tokens. A second case, using the same parse step, refuses a
+  version 2 token whose peer authentication key is of another suite.
+- **Assertion map.**
+  - Version 1 encoding and parse-back of
+    `an_invitation_keeps_its_encoding_and_parses_back`: the version 1 row.
+  - Version 2 encoding and parse-back of that test: the version 2 row.
+  - Version 3 encoding and parse-back of
+    `an_invitation_of_version_3_carries_the_inviter_s_name`: the version 3
+    row.
+  - A peer authentication key of another suite is refused: the refusal
+    scenario.
+  - Still only in the native tests: `parse_peer_auth_key` of a hybrid key
+    and of the same bytes under another suite; a version 3 layout with
+    version byte 2, or a version 2 layout with version byte 3; a name
+    without a peer authentication key left out of the written token; a
+    rewritten version 3 token without its name equals the version 2 token;
+    a broken name signature; a name signed by another identity.
+- **Failure output.** Changing the last digit of the version 1 token
+  failed at `tests/features/text/invitation.feature:21:7`, matched at
+  `tests/behaviour.rs`, with `left` the written token ending in `bc31`
+  and `right` the expected token ending in `bc30`. An empty tag selection
+  failed with `no scenario matches AIRC_API_SCENARIO=no-such-tag`.
+- **Limits.** The scenarios do not check the invitation secret in
+  isolation: parse-back compares the whole invitation. Compact invitations
+  stay in `src/text/compact.rs`.
+- **Size.** The feature has 37 lines. The bindings and runner have 126
+  lines. The two native invitation tests remain.
+- **Run time.** The behaviour target passed 4 scenarios and 14 steps in
+  0.06 s. After the family, `cargo test --locked -p airc-api` passed 56
+  tests and ignored 3.
+
 ## Native baselines
 
 The baselines below use the existing Rust tests at `2063a5d`, with
