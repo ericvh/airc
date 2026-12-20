@@ -343,11 +343,59 @@ mod tests {
         assert_eq!(utc(u64::MAX), format!("{}ms", u64::MAX));
     }
 
+    /// Characters that `airc_proto::text::acts` lists, plus tab, newline,
+    /// and escape. `any::<String>()` uses `\PC*` and never emits them.
+    const ACTING: &[char] = &[
+        '\t', '\n', '\u{1b}', '\r', '\u{00ad}', '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}',
+        '\u{2028}', '\u{2029}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+        '\u{2060}', '\u{2061}', '\u{2062}', '\u{2063}', '\u{2064}', '\u{2066}', '\u{2067}',
+        '\u{2068}', '\u{2069}', '\u{206a}', '\u{206b}', '\u{206c}', '\u{206d}', '\u{206e}',
+        '\u{206f}', '\u{feff}',
+    ];
+
+    /// Every Unicode scalar, including control and format characters.
+    fn unicode_scalar() -> impl Strategy<Value = char> {
+        prop_oneof![0u32..0xD800, 0xE000u32..=0x10FFFF]
+            .prop_map(|n| char::from_u32(n).expect("scalar value"))
+    }
+
+    /// Text that always holds one listed acting character, with other
+    /// scalars around it.
+    fn participant_text() -> impl Strategy<Value = String> {
+        (
+            prop::collection::vec(unicode_scalar(), 0..8),
+            prop::sample::select(ACTING),
+            prop::collection::vec(unicode_scalar(), 0..8),
+        )
+            .prop_map(|(before, acting, after)| {
+                before
+                    .into_iter()
+                    .chain(std::iter::once(acting))
+                    .chain(after)
+                    .collect()
+            })
+    }
+
+    #[test]
+    fn listed_acting_characters_are_escaped() {
+        for &c in ACTING {
+            let text = format!("a{c}b");
+            let escaped = field(&text);
+            assert!(!escaped.chars().any(acts), "{c:?} -> {escaped:?}");
+            assert_eq!(unfield(&escaped), text);
+            assert!(
+                !printable(&text).chars().any(|ch| ch != '\n' && acts(ch)),
+                "{c:?}"
+            );
+            assert!(!label(&text).chars().any(acts), "{c:?}");
+        }
+    }
+
     proptest! {
         /// A field is one line without a tab or anything a terminal acts
         /// on, and the text can be recovered from it.
         #[test]
-        fn a_field_is_inert_and_reversible(text in any::<String>()) {
+        fn a_field_is_inert_and_reversible(text in participant_text()) {
             let escaped = field(&text);
             prop_assert!(!escaped.chars().any(acts));
             prop_assert_eq!(unfield(&escaped), text);
@@ -356,7 +404,7 @@ mod tests {
         /// Text output holds nothing a terminal acts on but the newlines
         /// it marks.
         #[test]
-        fn printable_text_is_inert(text in any::<String>()) {
+        fn printable_text_is_inert(text in participant_text()) {
             prop_assert!(!printable(&text).chars().any(|c| c != '\n' && acts(c)));
             prop_assert!(!label(&text).chars().any(acts));
         }

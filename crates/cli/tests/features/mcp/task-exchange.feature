@@ -44,7 +44,7 @@ Feature: Task exchange through MCP servers
       And Ben's wait returns no addressed entries
       When Rue waits for addressed entries
       Then Rue's wait returns the result "SHOUT THIS" for the original task
-      And the result names Ben's owner
+      And the result names Ben as author and that agent's owner
       And the wait result carries the provenance notice
       And Rue's succeeded tasks name the task, one progress report, and the result
 

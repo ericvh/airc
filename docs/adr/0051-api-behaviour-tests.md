@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed. Local API feature migration is pending.
+Proposed. The first family, `text/invitation.feature`, is written. The
+other families remain pending. The native tests stay until each
+assertion is mapped.
 
 ## Context
 
@@ -71,3 +73,10 @@ is checked at run time.
 assertion to a scenario observation or the retained test. Change an
 expected token and check that the failure names the feature line and the
 actual text. Review each binding against its step text.
+
+At `44855deb` the native baseline passed 55 tests and ignored 2.
+`text/invitation.feature` passed 4 scenarios. Changing the last digit of
+the version 1 token failed at `invitation.feature:21:7` with the written
+token and the expected token. The native invitation tests stay until the
+remaining assertions of those tests are mapped.
+[Migration record](../crate-behaviour-migration.md#local-api)

@@ -122,12 +122,10 @@ impl SubStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(io_at(&path)(e)),
         };
-        match version_of_json(&path, &bytes, VERSION)? {
-            VERSION => serde_json::from_slice::<File>(&bytes)
-                .map(|file| file.subs)
-                .map_err(|_| Error::Malformed(path)),
-            _ => Err(Error::Malformed(path)),
-        }
+        version_of_json(&path, &bytes, VERSION..=VERSION)?;
+        serde_json::from_slice::<File>(&bytes)
+            .map(|file| file.subs)
+            .map_err(|_| Error::Malformed(path))
     }
 
     fn write(&mut self, paths: &Paths) -> Result<(), Error> {

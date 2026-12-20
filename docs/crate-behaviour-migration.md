@@ -192,6 +192,33 @@ twelve wrong retirement decisions and six unreadable prior files.
 
 Each crate adds a subsection here with the records from step 6.
 
+### Command line
+
+[ADR 0050](adr/0050-cli-behaviour-tests.md) starts with the shared process
+steps and channel membership through `airc`. Native membership tests in
+`tests/cli/channels.rs` stay until a later family maps every assertion.
+The MCP tests stay with ADR 0048.
+
+- **First family.** `channels/membership.feature`: Alice creates a group,
+  grants Bob as a writer, and Bob joins. A grant of new history lets Bob
+  read a later message and not an earlier one. A grant of full history
+  lets Bob read the earlier message. A writer cannot revoke the admin.
+- **Second case.** *Bob reads an earlier message after a grant of full
+  history* uses only the first scenario's steps.
+- **Shared steps.** `the command succeeds` checks exit status 0, `ok:
+  true`, one JSON line, and empty standard error. `the command fails with
+  "<code>" and exit status <n>` checks the code, the status, the message,
+  and the `retryable` flag. A step remembers a result field under a name.
+  A wait names its limit in seconds.
+- **Escaping properties.** The generators of
+  `a_field_is_inert_and_reversible` and `printable_text_is_inert` emit
+  every Unicode scalar and always include one character that
+  `airc_proto::text` lists. `listed_acting_characters_are_escaped` checks
+  those characters one by one.
+- **Limits.** The native tests of invitation, demotion, operator roles,
+  channel names, and history archives remain in Rust. Usage-error exit
+  codes are unchanged. The `@login_session` skip is not in this family.
+
 ### Store
 
 [ADR 0041](adr/0041-store-behaviour-tests.md), landed on 2026-12-10.
@@ -877,6 +904,93 @@ detachment and wrapping. The Protocol runner passed 488 scenarios and
     valid statements of the author. No scenario offers a statement of
     another suite or of another channel.
 
+### Mailbox
+
+[ADR 0049](adr/0049-mailbox-behaviour-tests.md), started on 2026-12-19
+with offline delivery. The remaining mailbox tests stay in Rust.
+
+- **Native baseline.** At `44855deb` on Linux, `cargo test --locked -p airc-mailbox`
+  passed 4 tests in 0.04 s. `cargo test --locked -p airc-cli --test cli mailbox`
+  passed 9 tests and ignored 4 in 21.67 s, including
+  `mailbox_delivers_across_restarts_with_the_members_offline_in_turn`.
+- **First family.** `tests/features/mailbox/offline-delivery.feature`:
+  members who are offline in turn exchange messages across a mailbox
+  restart. The restart keeps the endpoint. The mailbox directory has no
+  `keys.json`. The binding for *the mailbox holds the header and body*
+  opens the exported envelope and requires its body, as the Node step
+  does. The native helper still checks only that the entry exists.
+- **Second case.** *A restarted mailbox keeps a stored message while both
+  members are offline* uses only the first family's steps.
+- **Kept native tests.** The native restart test stays until every
+  assertion of this family is mapped and later families land. Status
+  output modes of the peer-authentication test belong to `status.feature`.
+  The ignored self-hosted-relay test is not part of this slice.
+- **Failure output.** The expected held entry `"Wrong entry"` failed at
+  `tests/features/mailbox/offline-delivery.feature:21:7`, matched at
+  `tests/cli/behaviour/gherkin/mailbox.rs`, with
+  `actual held messages: ["Alice was here"]; expected the header and body of "Wrong entry"`.
+  An empty tag selection failed.
+- **Size.** Feature 47 lines; mailbox bindings 229 lines. The native
+  restart test is 44 lines and stays.
+- **Run time.** The first scenario passed in 5.49 s. The two mailbox
+  scenarios and the other CLI scenarios passed together: 57 scenarios
+  and 450 steps in 65.89 s.
+
+| Native assertion | Now |
+|---|---|
+| Alice sends while Bob is not online; the mailbox stores the entry | `offline-delivery.feature`: *the mailbox holds the header and body of "Alice was here"* |
+| Restart keeps the mailbox endpoint | *the restarted mailbox keeps the endpoint* |
+| Bob joins while Alice is offline and reads Alice's message | *Bob reads these messages: "Alice was here"* |
+| Bob sends; the mailbox stores the entry | *the mailbox holds the header and body of "Bob was here"* |
+| Alice returns and reads both messages | *Alice reads these messages: "Alice was here", "Bob was here"* |
+| The mailbox directory has no `keys.json` | *the mailbox directory has no keys.json* |
+
+### Local API
+
+[ADR 0051](adr/0051-api-behaviour-tests.md), started on 2026-12-19 with
+invitation tokens. The native tests stay until each assertion is mapped.
+
+- **Native baseline.** At `44855deb`, `cargo test --locked -p airc-api`
+  passed 55 tests and ignored 2, on Linux with Rust 1.100.1. The library
+  target passed 53 tests in 1.21 s.
+- **Classification.** The two invitation tests of `src/text.rs` stay in
+  Rust. Their encoding and parse-back observations of versions 1, 2, and 3
+  are also rows of `text/invitation.feature`. The other library tests and
+  the representation tests stay for later families. The retained process
+  test of ADR 0051 is unchanged.
+- **First family.** `text/invitation.feature`: an invitation of version 1,
+  2, or 3 keeps its encoding and parses back. The Examples rows hold the
+  literal tokens. A second case, using the same parse step, refuses a
+  version 2 token whose peer authentication key is of another suite.
+- **Assertion map.**
+  - Version 1 encoding and parse-back of
+    `an_invitation_keeps_its_encoding_and_parses_back`: the version 1 row.
+  - Version 2 encoding and parse-back of that test: the version 2 row.
+  - Version 3 encoding and parse-back of
+    `an_invitation_of_version_3_carries_the_inviter_s_name`: the version 3
+    row.
+  - A peer authentication key of another suite is refused: the refusal
+    scenario.
+  - Still only in the native tests: `parse_peer_auth_key` of a hybrid key
+    and of the same bytes under another suite; a version 3 layout with
+    version byte 2, or a version 2 layout with version byte 3; a name
+    without a peer authentication key left out of the written token; a
+    rewritten version 3 token without its name equals the version 2 token;
+    a broken name signature; a name signed by another identity.
+- **Failure output.** Changing the last digit of the version 1 token
+  failed at `tests/features/text/invitation.feature:21:7`, matched at
+  `tests/behaviour.rs`, with `left` the written token ending in `bc31`
+  and `right` the expected token ending in `bc30`. An empty tag selection
+  failed with `no scenario matches AIRC_API_SCENARIO=no-such-tag`.
+- **Limits.** The scenarios do not check the invitation secret in
+  isolation: parse-back compares the whole invitation. Compact invitations
+  stay in `src/text/compact.rs`.
+- **Size.** The feature has 37 lines. The bindings and runner have 126
+  lines. The two native invitation tests remain.
+- **Run time.** The behaviour target passed 4 scenarios and 14 steps in
+  0.06 s. After the family, `cargo test --locked -p airc-api` passed 56
+  tests and ignored 3.
+
 ## Native baselines
 
 The baselines below use the existing Rust tests at `2063a5d`, with
@@ -902,6 +1016,44 @@ a soft file descriptor limit of 4096 for the daemon fixtures. Whether
 the failure is a flaky test or a resource limit is not established.
 ADR 0046 requires it to be resolved before its migration uses this baseline.
 [Daemon window tests](../crates/gui/src/app/tests/daemon_window.rs)
+
+### MCP
+
+[ADR 0048](adr/0048-mcp-behaviour-tests.md) starts with the protocol
+over stdio. The native baseline at `44855deb` passed
+`the_server_follows_the_protocol` in 0.10 s, the full `mcp` target
+(48 passed, 2 ignored) in 51.41 s, and `airc-mcp` (8 passed) in 0.02 s
+on Linux, excluding compilation.
+
+- **First family.** `protocol.feature` covers initialization, ping,
+  JSON-RPC errors by method and code, a malformed line followed by a
+  ping, version negotiation, excluded tools, argument refusals, the
+  missing daemon, and exit status. Each request is named, and the
+  binding matches the answer by JSON-RPC ID. The `tools/list` snapshot
+  stays in the native test. The tool-name list and schema loop stay
+  there until a later family removes them.
+- **Second case.** *An unanswered notification leaves the stream in
+  step* uses the ping steps of the first family.
+- **Native test.** `the_server_follows_the_protocol` stays until every
+  assertion is mapped. Participants, refusals, provenance, waits,
+  helpers, and coordination stay native.
+- **Failure output.** A wrong expected JSON-RPC code failed at
+  `tests/features/mcp/protocol.feature:57:7` with request `R1` and
+  actual code `-32602`. A tag that no scenario carries failed with
+  `no scenario matches AIRC_MCP_SCENARIO=missing_tag`.
+  The feature has 135 lines and the bindings 380 lines, including the
+  runner. The native protocol test is 212 lines and still holds the
+  snapshot. The protocol scenarios passed 22 scenarios and 131 steps in
+  0.82 s. The full `mcp` target then passed 49 tests with 3 ignored in
+  50.71 s.
+- **Assertion map.** Initialization, ping, JSON-RPC errors, malformed
+  lines, version negotiation, excluded tools, argument refusals, the
+  missing daemon, the path-free error, the empty resource list, the
+  cancelled notification, and exit status map to `protocol.feature`.
+  The snapshot stays native.
+
+[Feature](../crates/cli/tests/features/mcp/protocol.feature) ·
+[Bindings](../crates/cli/tests/mcp/behaviour.rs)
 
 ### Integration
 
