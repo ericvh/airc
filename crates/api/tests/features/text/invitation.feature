@@ -2,7 +2,7 @@
 Feature: Invitation tokens
 
   A client writes an invitation as a token. A reader parses that token.
-  The token is the prefix `invite:`, a colon, and the lowercase hexadecimal
+  The token is the prefix `invite:` followed by the lowercase hexadecimal
   canonical encoding of the invitation. Version 1 holds the channel, the
   inviter, the address of the inviter, the secret, and the expiry.
   Version 2 adds the version byte and the peer authentication key of the
