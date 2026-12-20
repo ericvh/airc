@@ -6,7 +6,7 @@ use airc_api::api::Request;
 use crate::attachment::Destination;
 use crate::composer;
 use crate::countdown::ListAction;
-use crate::daemon::{Anchor, Query, Stream, Target};
+use crate::daemon::{Query, Stream, Target};
 use crate::dialog::{Content, DialogAction};
 use crate::finder::FinderAction;
 use crate::later::LaterAction;
@@ -183,10 +183,10 @@ impl Chat {
             }
             Action::FirstUnread => self.first_unread(),
             Action::Message(message::Action::Earlier(position)) => {
-                self.history(Anchor::Before(position));
+                self.extend_history(crate::timeline::Edge::Earlier, position, false, false);
             }
-            Action::Message(message::Action::Newer(position)) => {
-                self.history(Anchor::After(position));
+            Action::Message(message::Action::Newer(position, follow)) => {
+                self.extend_history(crate::timeline::Edge::Newer, position, follow, false);
             }
             Action::Latest => self.show_latest(),
             Action::Message(message::Action::Patch(diff)) => {
@@ -239,10 +239,13 @@ impl Chat {
             }
             Action::Thread(thread::Action::Close) => self.close_thread(),
             Action::Thread(thread::Action::Watch(watch)) => self.watch_thread(watch),
-            Action::Thread(thread::Action::Message(action)) => self.act(Action::Message(action)),
-            Action::Thread(thread::Action::Page { before, after }) => {
-                self.page_thread(before, after)
+            Action::Thread(thread::Action::Message(message::Action::Earlier(position))) => {
+                self.extend_history(crate::timeline::Edge::Earlier, position, false, true);
             }
+            Action::Thread(thread::Action::Message(message::Action::Newer(position, follow))) => {
+                self.extend_history(crate::timeline::Edge::Newer, position, follow, true);
+            }
+            Action::Thread(thread::Action::Message(action)) => self.act(Action::Message(action)),
             Action::Thread(thread::Action::Latest) => self.thread_latest(),
             Action::Thread(thread::Action::Composer(action)) => self.compose_reply(action),
             Action::Message(message::Action::Reference { id }) => self.open_reference(id),

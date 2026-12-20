@@ -116,6 +116,20 @@ pub(crate) struct ThreadKey {
     pub include_ignored: bool,
 }
 
+/// A one-shot extension of one of the two open timelines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HistoryRequest {
+    Conversation(PageKey),
+    Thread(ThreadKey),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RetainedHistory {
+    pub request: HistoryRequest,
+    pub generation: u64,
+    pub ranges: Vec<std::ops::RangeInclusive<u64>>,
+}
+
 /// What a worker re-reads on its own while the window shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Watch {
@@ -125,6 +139,7 @@ pub(crate) enum Watch {
     References(Arc<References>),
     Page(PageKey),
     Thread(ThreadKey),
+    RetainedHistory(RetainedHistory),
     Detail(String, Detail),
     Activity(Filter),
     /// The unread Activity that notifications are raised from. Read while
@@ -146,6 +161,8 @@ pub(crate) enum Slot {
     References,
     Page,
     Thread,
+    RetainedConversation,
+    RetainedThread,
     Detail,
     Activity,
     Alerts,
@@ -198,6 +215,7 @@ pub(crate) enum Query {
     IgnoreOwners,
     MembershipRevocationPlan(String),
     Jump(u64, Target, bool),
+    History(u64, crate::timeline::Edge, u64, bool, HistoryRequest),
     JumpDate(u64, Stream, Option<u64>),
     JumpUnread(u64, Stream, bool),
     Patch(u64, String, String, api::AttachmentRef),
@@ -239,7 +257,16 @@ pub(crate) enum Event {
     References(Arc<References>, Result<BTreeMap<String, String>, Error>),
     Group(String, Result<Group, Error>),
     Page(PageKey, Result<Page, Error>),
+    History(
+        u64,
+        crate::timeline::Edge,
+        u64,
+        bool,
+        bool,
+        Result<Box<Page>, Error>,
+    ),
     Thread(ThreadKey, Result<Box<api::ThreadPage>, Error>),
+    RetainedHistory(RetainedHistory, Result<Vec<Page>, Error>),
     Detail(String, Detail, Result<Details, Error>),
     Write(Result<WriteResult, Error>),
     AttachmentLoaded(attachment::Destination, Result<attachment::Staged, String>),
@@ -425,6 +452,7 @@ enum Answer {
     References(BTreeMap<String, String>),
     Page(Page),
     Thread(Box<api::ThreadPage>),
+    RetainedHistory(Vec<Page>),
     Detail(Details),
     Activity(api::ActivityPage),
     Alerts(api::ActivityPage),
@@ -444,16 +472,10 @@ impl Watch {
                 Self::References(keys) => Answer::References(keys.names(client)?),
                 Self::Group(channel) => Answer::Group(group(client, channel)?),
                 Self::Page(key) => Answer::Page(page(client, key)?),
-                Self::Thread(key) => Answer::Thread(Box::new(client.call_as(
-                    &Request::MessageThread(api::op::MessageThread {
-                        include_ignored: key.include_ignored,
-                        channel: key.stream.channel.clone(),
-                        message: key.message.clone(),
-                        before: key.before,
-                        after: key.after,
-                        limit: Some(PAGE_SIZE - 1),
-                    }),
-                )?)),
+                Self::Thread(key) => Answer::Thread(Box::new(thread_page(client, key)?)),
+                Self::RetainedHistory(key) => {
+                    Answer::RetainedHistory(retained_history(client, key)?)
+                }
                 Self::Detail(channel, detail) => Answer::Detail(details(client, channel, *detail)?),
                 Self::Activity(filter) => Answer::Activity(client.call_as(&filter.request())?),
                 Self::Alerts(identity) => {
@@ -511,6 +533,9 @@ impl Watch {
             Self::Group(channel) => Event::Group(channel.clone(), take!(Group)),
             Self::Page(key) => Event::Page(key.clone(), take!(Page)),
             Self::Thread(key) => Event::Thread(key.clone(), take!(Thread)),
+            Self::RetainedHistory(key) => {
+                Event::RetainedHistory(key.clone(), take!(RetainedHistory))
+            }
             Self::Detail(channel, detail) => Event::Detail(channel.clone(), *detail, take!(Detail)),
             Self::Activity(filter) => Event::Activity(filter.clone(), take!(Activity)),
             Self::Alerts(identity) => Event::Alerts(identity.clone(), take!(Alerts)),
@@ -530,6 +555,7 @@ struct Watched {
     last: Option<Answer>,
     /// Whether this pass sent an answer.
     delivered: bool,
+    next_slice: usize,
 }
 
 impl Watched {
@@ -545,10 +571,10 @@ impl Watched {
 fn mark_due(watches: &mut BTreeMap<Slot, Watched>) {
     let now = Instant::now();
     for watched in watches.values_mut() {
-        watched.due = if matches!(watched.watch, Watch::References(_)) {
-            watched.due.min(now + Duration::from_secs(5))
-        } else {
-            now
+        watched.due = match watched.watch {
+            Watch::References(_) => watched.due.min(now + Duration::from_secs(5)),
+            Watch::RetainedHistory(_) => watched.due.min(now + Duration::from_secs(1)),
+            _ => now,
         };
     }
 }
@@ -579,7 +605,10 @@ fn read_due(
     if changed {
         for (slot, watched) in watches.iter_mut() {
             if !due.contains(slot)
-                && *slot != Slot::References
+                && !matches!(
+                    slot,
+                    Slot::References | Slot::RetainedConversation | Slot::RetainedThread
+                )
                 && watched.read_while(visible)
                 && read_one(watched, connection, results).is_none()
             {
@@ -598,15 +627,33 @@ fn read_one(
     results: &Sender<Event>,
 ) -> Option<bool> {
     watched.due = Instant::now() + watched.every;
-    let result = watched.watch.read(connection);
-    if let (Ok(answer), Some(last)) = (&result, &watched.last)
+    const SLICES_PER_REFRESH: usize = 6;
+    let selection;
+    let watch = if let Watch::RetainedHistory(key) = &watched.watch
+        && key.ranges.len() > SLICES_PER_REFRESH
+    {
+        let start = watched.next_slice;
+        let end = (start + SLICES_PER_REFRESH).min(key.ranges.len());
+        watched.next_slice = end % key.ranges.len();
+        selection = Watch::RetainedHistory(RetainedHistory {
+            request: key.request.clone(),
+            generation: key.generation,
+            ranges: key.ranges[start..end].to_vec(),
+        });
+        &selection
+    } else {
+        &watched.watch
+    };
+    let result = watch.read(connection);
+    if std::ptr::eq(watch, &watched.watch)
+        && let (Ok(answer), Some(last)) = (&result, &watched.last)
         && answer == last
     {
         return Some(false);
     }
     watched.last = result.as_ref().ok().cloned();
     watched.delivered = true;
-    results.send(watched.watch.event(result)).ok()?;
+    results.send(watch.event(result)).ok()?;
     Some(true)
 }
 
@@ -642,6 +689,7 @@ fn serve(
                         due: Instant::now(),
                         last: None,
                         delivered: false,
+                        next_slice: 0,
                     },
                 );
             }
@@ -958,6 +1006,27 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             let result = connection.call(|client| first_unread(client, &stream, include_ignored));
             Event::TimelineAnchor(serial, stream, result, None)
         }
+        Query::History(serial, edge, position, follow, request) => {
+            let in_thread = matches!(request, HistoryRequest::Thread(_));
+            let result = connection.call(|client| match &request {
+                HistoryRequest::Conversation(key) => page(client, key),
+                HistoryRequest::Thread(key) => {
+                    let thread = thread_page(client, key)?;
+                    if thread.sub != key.stream.sub || thread.root.id != key.message {
+                        return Err(Error::Protocol);
+                    }
+                    Ok(thread_history(thread))
+                }
+            });
+            Event::History(
+                serial,
+                edge,
+                position,
+                follow,
+                in_thread,
+                result.map(Box::new),
+            )
+        }
         Query::Jump(serial, target, include_ignored) => {
             let result = connection.call(|c| jump(c, &target, include_ignored));
             Event::Jump(serial, target, result)
@@ -1096,6 +1165,75 @@ fn jump(
         },
         newer: false,
     })
+}
+
+fn retained_history(client: &mut Client, key: &RetainedHistory) -> Result<Vec<Page>, Error> {
+    key.ranges
+        .iter()
+        .map(|range| {
+            // A slice covers only positions from one result. Paging before filtering
+            // means returning fewer visible rows still covers the original slice.
+            let after = range.start().saturating_sub(1);
+            let mut result = match &key.request {
+                HistoryRequest::Conversation(request) => {
+                    let mut request = request.clone();
+                    request.anchor = Anchor::After(after);
+                    page(client, &request)?
+                }
+                HistoryRequest::Thread(request) => {
+                    let mut request = request.clone();
+                    request.before = None;
+                    request.after = Some(after);
+                    let thread = thread_page(client, &request)?;
+                    if thread.sub != request.stream.sub || thread.root.id != request.message {
+                        return Err(Error::Protocol);
+                    }
+                    thread_history(thread)
+                }
+            };
+            let root = match &key.request {
+                HistoryRequest::Thread(request) => Some(request.message.as_str()),
+                HistoryRequest::Conversation(_) => None,
+            };
+            result
+                .history
+                .items
+                .retain(|item| root != Some(item.id.as_str()) && range.contains(&item.position));
+            Ok(result)
+        })
+        .collect()
+}
+
+fn thread_page(client: &mut Client, key: &ThreadKey) -> Result<api::ThreadPage, Error> {
+    client.call_as(&Request::MessageThread(api::op::MessageThread {
+        include_ignored: key.include_ignored,
+        channel: key.stream.channel.clone(),
+        message: key.message.clone(),
+        before: key.before,
+        after: key.after,
+        limit: Some(PAGE_SIZE - 1),
+    }))
+}
+
+/// A thread uses the same history window as a conversation, with its root kept once.
+pub(crate) fn thread_history(page: api::ThreadPage) -> Page {
+    let mut activity = page.activity;
+    for item in &mut activity {
+        if item.message == page.root.id {
+            item.replies = 0;
+            item.participants.clear();
+        }
+    }
+    Page {
+        history: api::HistoryPage {
+            items: std::iter::once(page.root).chain(page.replies).collect(),
+            omitted: page.omitted,
+            cursor: 0,
+            older: page.older,
+        },
+        newer: page.newer,
+        activity,
+    }
 }
 
 fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {

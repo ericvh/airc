@@ -839,7 +839,7 @@ impl Chat {
             } else if self.app.anchor != Anchor::Latest {
                 (
                     "No messages on this page",
-                    "Choose Latest in the title bar to return to the conversation.",
+                    "Jump to latest to return to the conversation.",
                 )
             } else {
                 (
@@ -847,7 +847,13 @@ impl Chat {
                     "Messages in this conversation appear here.",
                 )
             };
+            let pane = ui.available_rect_before_wrap();
             panels::empty(ui, title, description);
+            if (self.app.anchor != Anchor::Latest || self.app.timeline.history.browsing)
+                && crate::timeline::latest_button(ui, pane, false).clicked()
+            {
+                actions.push(Action::Latest);
+            }
             return;
         }
         let can = message::Permissions {
@@ -878,17 +884,19 @@ impl Chat {
         ) {
             actions.push(Action::Message(action));
         }
-        if self.app.anchor == Anchor::Latest
-            && self.app.timeline.below
-            && crate::timeline::latest_button(ui, pane).clicked()
+        if (self.app.timeline.history.browsing
+            || self.app.timeline.below
+            || self.app.timeline.newer)
+            && crate::timeline::latest_button(ui, pane, false).clicked()
         {
             actions.push(Action::Latest);
         }
         self.app.timeline.watched = self.app.online
             && self.app.anchor == Anchor::Latest
+            && self.app.timeline.live_end_known()
             && self.app.held_unread.is_none()
             && self.app.pending_jump.is_none()
-            && self.app.timeline.at_end
+            && self.app.timeline.painted_end
             && self.app.modal.is_none()
             && !self.app.finder.open
             && ui.input(|input| input.focused);
@@ -972,7 +980,6 @@ impl Chat {
         let showing = self.app.include_ignored;
         let header = ConversationHeader {
             title: heading,
-            history: self.app.anchor != Anchor::Latest,
             icon,
             details_open: is_group.then_some(self.app.details_open),
             online: self.app.online,
@@ -983,7 +990,6 @@ impl Chat {
                 .map(|(icon, label)| (icon, label, showing)),
         };
         match header.show(ui, |ui| self.conversation_menu(ui, stream, role, actions)) {
-            Some(HeaderAction::Latest) => actions.push(Action::Latest),
             Some(HeaderAction::Details) => actions.push(Action::Details),
             Some(HeaderAction::ShowIgnored) => actions.push(Action::ShowIgnored),
             None => {}

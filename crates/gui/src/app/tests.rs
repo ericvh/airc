@@ -500,7 +500,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         screen.chat.app.anchor,
         Anchor::Around(nested.items[0].id.clone())
     );
-    screen.click_control(egui::Id::unique("conversation-latest"));
+    screen.click_control(egui::Id::unique(crate::timeline::LATEST));
 
     owner_api
         .call(&Request::MessageSend(api::op::MessageSend {
