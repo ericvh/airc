@@ -147,8 +147,8 @@ behaviour fails the scenario.
 | High | [0053 Protocol and crypto](adr/0053-proto-and-crypto-behaviour-tests.md#verification) | 488 Protocol and 45 Crypto scenarios passed, including revisions, sealing and five independently checked fingerprints. Continue with wire compatibility, canonical encoding, migration and the remaining native Protocol cases. |
 | High | [0045 Runtime](adr/0045-runtime-behaviour-tests.md#journal-evidence) | 108 journal and five outbox scenarios passed. A failed second insert left the previous event intact. A retention change between chats checkpointed both. Power loss remains unverified. Keep the concurrent rehearsal and benchmarks in Rust. |
 | High | [0054 Mutation testing](adr/0054-mutation-testing.md#verification) | All five patch jobs passed on [master](https://github.com/hugoferreira/airc/actions/runs/48970328582) and a [pull request](https://github.com/hugoferreira/airc/actions/runs/48971084031). All 169 patches applied. Ten new patches each failed their intended scenarios locally. [Fingerprint mutants](crate-behaviour-migration.md#crypto) exposed a limit on observing cleanup after drop. Verify the scheduled generator and classify its misses. |
-| Medium | [0040 Integration](adr/0040-integration-behaviour-tests.md) · [0048 MCP](adr/0048-mcp-behaviour-tests.md) · [0046 Desktop](adr/0046-gui-behaviour-tests.md) | Native integration baselines passed. Start MCP task exchange independently. For the desktop pilot, first migrate notification tests or record why they stay in Rust. |
-| Medium | [0050 CLI](adr/0050-cli-behaviour-tests.md) · [0049 Mailbox](adr/0049-mailbox-behaviour-tests.md) · [0051 Local API](adr/0051-api-behaviour-tests.md) · [0052 Network](adr/0052-net-behaviour-tests.md) | The CLI already runs watch, ignore and compact-sharing scenarios. Start the migration with membership. Migrate the other suites as their paths change. |
+| Medium | [0040 Integration](adr/0040-integration-behaviour-tests.md) · [0048 MCP](adr/0048-mcp-behaviour-tests.md) · [0046 Desktop](adr/0046-gui-behaviour-tests.md) | Native integration baselines passed. The MCP protocol feature is the first ADR 0048 family. MCP task exchange can start independently. For the desktop pilot, first migrate notification tests or record why they stay in Rust. |
+| Medium | [0050 CLI](adr/0050-cli-behaviour-tests.md) · [0049 Mailbox](adr/0049-mailbox-behaviour-tests.md) · [0051 Local API](adr/0051-api-behaviour-tests.md) · [0052 Network](adr/0052-net-behaviour-tests.md) | The CLI membership, mailbox offline-delivery, and local API invitation features are written. Their native cases stay until all assertions are mapped. |
 | Medium | [0077 Journal fixtures](adr/0077-canonical-journal-fixtures.md) | Pilot [first-unread navigation](#reusable-journal-fixtures) in a test and a window alongside the migrations. Existing suites can continue using their own fixtures. |
 
 #### Deferred desktop enhancements
@@ -217,7 +217,7 @@ order.
 | **Tier 4** | **Decisions and implementation** | | | |
 | 18 | ADR 0032 does not state that whoever can replace the executable or redirect its path is trusted with the daemon account | ADR extension | [ADR 0032](adr/0032-daemon-follows-installed-program.md#decision) | Resolved: ADR 0032 Consequences state the trust for each installation path |
 | 19 | Name freshness: the signed-name rule keeps the highest revision per identity, the cache holds names per endpoint, so one identity at two endpoints can show two names | ADR extension | [ADR 0036](adr/0036-advertised-peer-names.md#signed-name) | Resolved: freshness is per identity across endpoints; `peer_name` returns the latest revision (test `a_rename_at_one_endpoint_relabels_another_endpoint_of_the_identity`), ADR 0036 amended |
-| 20 | A voided retraction: no test covers the returned body through checkpoint and restart, or an envelope before version 21, which is discarded whole | Fix | [ADR 0035](adr/0035-edit-and-retract-messages.md#verification) | Resolved for envelope 21: test `a_body_discarded_before_a_restart_comes_back_when_its_retraction_is_voided`. Envelopes before version 21 are untested; this build cannot write them (ADR 0035 Verification) |
+| 20 | A voided retraction: no test covers the returned body through checkpoint and restart, or an envelope before version 21, which is discarded whole | Fix | [ADR 0035](adr/0035-edit-and-retract-messages.md#verification) | Resolved: envelope 21 by `a_body_discarded_before_a_restart_comes_back_when_its_retraction_is_voided`; an envelope before version 21 by `a_version_17_entry_discarded_before_a_restart_comes_back_when_its_retraction_is_voided`, which restores a stored version 17 chat entry because this build cannot write one (ADR 0035 Verification) |
 | 21 | ADR 0035 promises withdrawal of notifications that ADR 0034 cannot withdraw on Windows or from an earlier client run | Fix | [ADR 0035](adr/0035-edit-and-retract-messages.md#retractions) | Resolved: ADR 0035 states the platform and session limits of withdrawal |
 | 22 | ADR 0008 says mailboxes retain everything; ADR 0035 makes them discard retracted bodies, so a mailbox as the only source delivers a header without its body | Fix | [ADR 0008](adr/0008-per-peer-retention.md#decision), [ADR 0007](adr/0007-keyless-mailbox.md) | Resolved: ADR 0008 qualifies retention with retracted bodies, the withheld version 21 bodies, and the late-member outcome |
 | 23 | ADR 0018's operator table and consequences omit operator retraction under channel policy | Fix | [ADR 0018](adr/0018-channel-operators.md#decision) | Resolved: ADR 0018 operator table and consequences include policy-gated retraction |
@@ -278,7 +278,9 @@ State migration. The proposed [Keys migration](adr/0042-keys-behaviour-tests.md)
 covers upgrades, protection and rotation. The proposed
 [Runtime migration](adr/0045-runtime-behaviour-tests.md) covers the outbox,
 driver recording, journal versions 17–36 and rehearsal. Both sets of
-features run locally. Proposed ADRs 0046 and 0048–0053 cover Desktop,
+features run locally. Proposed ADR 0049 has started:
+`offline-delivery.feature` covers members offline in turn across a
+mailbox restart. Proposed ADRs 0046 and 0048–0053 cover Desktop,
 MCP, Mailbox, the command line, the local API, the network and the
 remaining Protocol and Crypto migrations.
 
@@ -475,10 +477,11 @@ journal 27, and replica checkpoint 10.
 [Edits and retraction](adr/0035-edit-and-retract-messages.md)
 
 The sync 8 peer received the version notice and kept its channels through
-the loopback upgrade in [row 30](#architecture-decision-review). Check the
-desktop on screen beyond the display-free tests. The restart case for a
-voided retraction on an envelope before version 21 also remains open in
-[row 20](#architecture-decision-review).
+the loopback upgrade in [row 30](#architecture-decision-review). A voided
+retraction of a version 17 chat entry, discarded whole, returns the body
+through checkpoint and restart
+(`a_version_17_entry_discarded_before_a_restart_comes_back_when_its_retraction_is_voided`).
+Check the desktop on screen beyond the display-free tests.
 
 ### Advertised names
 
