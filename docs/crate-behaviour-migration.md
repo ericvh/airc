@@ -376,6 +376,16 @@ Each crate adds a subsection here with the records from step 6.
     the check for it and its creation, which needs a second process.
     With more than one job and a shared target directory the tool
     reported five mutants as missed that one job catches.
+  - The hosted run at `44855deb` (2026-12-19, cargo-mutants 27.1.0,
+    `-j 1`) generated 139 mutants: 105 caught, 20 that do not build, and
+    14 missed: the six above and eight new ones
+    ([#54](https://github.com/hugoferreira/airc/issues/54#issuecomment-7873195850)).
+    - Seven of the new ones became scenarios. Compression is tested at the
+      threshold and one byte below it, and with data that compression
+      shortens by less than an eighth. `read_private` reads the committed
+      private values of a closed journal, and none for an absent key.
+    - One stays as a limit: the sign of the startup `cache_size`, which
+      only changes how much memory SQLite uses while opening the log.
   - Open questions. The contract does not state what `open` does with a
     database of version 0 that has tables. It does not state whether a
     reader with no content in the write-ahead log prevents compaction;

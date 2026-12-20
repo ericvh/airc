@@ -1,6 +1,11 @@
 --- a/crates/store/src/lib.rs
 +++ b/crates/store/src/lib.rs
-@@ -529,7 +529,7 @@
+@@ -908,17 +908,17 @@
+                  encoding = excluded.encoding",
+                 rusqlite::params![stored, encoding],
+             )
+             .map_err(&sqlite)?;
+         {
              let mut put = transaction
                  .prepare_cached(
                      "INSERT INTO rows (key, value) VALUES (?1, ?2)
@@ -9,3 +14,8 @@
                  )
                  .map_err(&sqlite)?;
              let mut delete = transaction
+                 .prepare_cached("DELETE FROM rows WHERE key = ?1")
+                 .map_err(&sqlite)?;
+             for change in changes {
+                 match change {
+                     Change::Put(key, value) => put.execute([key, value]),
