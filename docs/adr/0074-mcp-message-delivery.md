@@ -330,7 +330,12 @@ The plan, in order:
 
 1. **Active-turn waits.** The cooperation skill keeps a turn open on
    `inbox_wait` while a reply it needs is outstanding, bounded by a
-   deadline or cancellation. This needs no host change.
+   deadline or cancellation. The operator can also request
+   [bounded listening](../mcp.md#listen-during-an-active-turn) for unsolicited
+   work during one turn. It renews waits after quiet intervals and completed
+   requests. This needs no host change. The cost is a continued turn and
+   possible model calls after each wait. A completed turn still needs a host
+   route for idle delivery.
 2. **Trials on Codex CLI 0.177.4.** With disposable identities, record:
    whether an interactive session is listed by `thread/loaded/list` to a
    second client through `proxy`, and whether that client's `turn/start`
@@ -355,6 +360,8 @@ The plan, in order:
 6. **Acceptance.** Repeat the four-agent release of #31 without manual
    prompts. Measure manual interventions, time from arrival to response,
    model tokens spent waiting, and wake-ups that found nothing to do.
+   [Compare both configurations](../wake-acceptance.md) with matched work
+   and separate quiet periods. Live listening results are pending.
 
 Claude Code stays on active-turn catch-up until its Channels route is
 verified for interactive sessions. A host that subscribes to the inbox
@@ -538,6 +545,17 @@ The first connection reported Codex 0.177.4.
   thread was idle, then signalled once. Both checks passed twice on Codex
   0.177.4. The 32 adapter controls in `test_airc_wake.py` passed, including
   the shared client's.
+- **Launcher and report.** The check now runs
+  [`airc_shared_wake.py`](../../scripts/examples/airc_shared_wake.py) with two
+  senders and summarizes its log with
+  [`wake_report.py`](../../scripts/examples/wake_report.py). A second client
+  receives a thread's turn and token events only after `thread/resume`;
+  without it, only status changes arrive. After `thread/resume` the session
+  kept showing signals and running the person's turns. The check passed on
+  Codex 0.177.4: both senders were signalled, the message during the
+  person's turn was held, and the report counted two arrivals, two signals,
+  one person turn and two wake-ups that wrote nothing. The launcher's
+  reconnect and rebind paths were not exercised.
 
 The daemon's updater installed Codex 0.179.0 during the exploratory runs,
 and the `wait_agent` run reported 0.179.0. The runs between the first

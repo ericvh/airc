@@ -12,10 +12,17 @@ import json
 import time
 from dataclasses import dataclass
 
+#: The fixed text of every signal. It carries no message content.
+SIGNAL = "Addressed AiRC messages are ready."
+
 
 @dataclass(frozen=True)
 class Binding:
-    """One operator-selected thread, MCP registration, reader and sender."""
+    """One operator-selected thread, MCP registration, reader and senders.
+
+    `channel` and `author` name the first sender; `also` holds further
+    (channel, author) pairs that the same receiver watches.
+    """
 
     thread: str
     server: str
@@ -23,12 +30,25 @@ class Binding:
     owner: str
     channel: str
     author: str
+    also: tuple = ()
 
     def __post_init__(self):
-        if not all(isinstance(v, str) and v.strip() for v in vars(self).values()):
+        fields = (self.thread, self.server, self.identity, self.owner)
+        if not all(isinstance(v, str) and v.strip() for v in fields):
             raise ValueError("incomplete AiRC binding")
-        if self.identity == self.author:
+        sources = self.sources
+        if not all(isinstance(pair, tuple) and len(pair) == 2
+                   and all(isinstance(v, str) and v.strip() for v in pair) for pair in sources):
+            raise ValueError("incomplete AiRC binding")
+        if len(set(sources)) != len(sources):
+            raise ValueError("repeated AiRC source")
+        if any(author == self.identity for _, author in sources):
             raise ValueError("self wake")
+
+    @property
+    def sources(self):
+        """Every watched (channel, author) pair, the first sender first."""
+        return ((self.channel, self.author),) + tuple(self.also)
 
 
 class Codex:
@@ -60,8 +80,7 @@ class Codex:
     async def signal(self, binding):
         return await self.rpc("turn/start", {
             "threadId": binding.thread, "input": [],
-            "toolOutput": {"name": "airc_inbox",
-                           "output": "Addressed AiRC messages are ready."},
+            "toolOutput": {"name": "airc_inbox", "output": SIGNAL},
         })
 
 
@@ -74,8 +93,6 @@ class SharedCodex(Codex):
     The signal is a visible fixed user message.
     """
 
-    SIGNAL = "Addressed AiRC messages are ready."
-
     def __init__(self, rpc, authorized):
         super().__init__(rpc, asyncio.Lock(), authorized)
 
@@ -85,7 +102,7 @@ class SharedCodex(Codex):
             return False
         return await self.rpc("turn/start", {
             "threadId": binding.thread,
-            "input": [{"type": "text", "text": self.SIGNAL}],
+            "input": [{"type": "text", "text": SIGNAL}],
         })
 
 
@@ -146,18 +163,23 @@ class ClaudeStream:
     async def signal(self, binding):
         if not await self.idle(binding):
             raise RuntimeError("Claude session busy")
-        await self._write("Addressed AiRC messages are ready.")
+        await self._write(SIGNAL)
 
 
 class Wake:
     """One receiver per session. Keep this object across reconnects."""
 
-    def __init__(self, binding):
+    def __init__(self, binding, log=None):
+        """`log(event, **fields)` receives arrival, held and signal events."""
         self.binding = binding
+        self.log = log
         self._running = False
         self._closed = None
         self._next_signal = 0.0
-        self._last_message = None
+        self._last = {}
+        # What was last logged, so that retries do not repeat log events.
+        self._noted_arrivals = {}
+        self._noted_held = None
 
     def _check(self, host, binding):
         if self._closed is not None and self._closed.is_set():
@@ -195,9 +217,12 @@ class Wake:
             self._running = False
 
     @staticmethod
-    def _verify(binding, sample):
-        for key in ("identity", "owner", "channel", "author"):
-            if sample[key] != getattr(binding, key):
+    def _verify(binding, source, sample):
+        channel, author = source
+        expected = {"identity": binding.identity, "owner": binding.owner,
+                    "channel": channel, "author": author}
+        for key, value in expected.items():
+            if sample[key] != value:
                 raise PermissionError("AiRC binding changed")
 
         sequence = sample["sequence"]
@@ -206,55 +231,89 @@ class Wake:
                 or not isinstance(sample["revision"], str) or not sample["revision"]):
             raise ValueError("invalid AiRC observation")
         entry = sample.get("entry")
-        if entry is not None and (entry["channel"] != binding.channel
+        if entry is not None and (entry["channel"] != channel
                                   or not isinstance(entry["message"], str)
                                   or not entry["message"]):
             raise ValueError("invalid AiRC reference")
 
+    def _note(self, event, **fields):
+        if self.log is not None:
+            self.log(event, **fields)
+
+    def _held(self, pending):
+        """Note a held set of arrivals once, not on every retry."""
+        messages = [m for _, _, m in pending]
+        if messages != self._noted_held:
+            self._noted_held = messages
+            self._note("held", messages=messages)
+
     async def _receive(self, host, binding, subscription):
-        epoch, consumed = None, 0
+        sources = binding.sources
+        # Per source: observation epoch and consumed sequence. The last
+        # signalled message per source survives reconnects in self._last.
+        state = {source: (None, 0) for source in sources}
         if subscription is not None:
             async with asyncio.timeout(20):
                 await subscription.subscribe()
                 self._check(host, binding)
-                baseline = await subscription.tool("inbox_arrival", {
-                    "channel": binding.channel, "author": binding.author,
-                })
-                self._verify(binding, baseline)
-                # A callback can arrive while the host is waiting for its
-                # submissions lock. Only the observer's first sample is old.
-                epoch, consumed = baseline["epoch"], baseline["sequence"]
+                for source in sources:
+                    baseline = await subscription.tool("inbox_arrival", {
+                        "channel": source[0], "author": source[1],
+                    })
+                    self._verify(binding, source, baseline)
+                    # A callback can arrive while the host is waiting for its
+                    # submissions lock. Only the observer's first sample is old.
+                    state[source] = (baseline["epoch"], baseline["sequence"])
         while True:
             async with host.submissions, asyncio.timeout(20):
                 self._check(host, binding)
                 idle = await host.idle(binding)
-                self._check(host, binding)
-                sample = await host.tool(binding, "inbox_arrival",
-                                         channel=binding.channel, author=binding.author)
-                self._check(host, binding)
-                self._verify(binding, sample)
-                sequence, entry = sample["sequence"], sample.get("entry")
-                if epoch != sample["epoch"] or entry is None:
-                    # Backlog belongs to the next active turn, including after
-                    # reconnect or observation expiry. Never replay a lost RPC.
-                    epoch, consumed = sample["epoch"], sequence
-                elif sequence > consumed and entry["message"] == self._last_message:
-                    consumed = sequence
-                elif sequence > consumed and idle and time.monotonic() >= self._next_signal:
-                    state = consumed, self._last_message, self._next_signal
-                    consumed = sequence
-                    self._last_message = entry["message"]
+                pending = []
+                for source in sources:
+                    self._check(host, binding)
+                    sample = await host.tool(binding, "inbox_arrival",
+                                             channel=source[0], author=source[1])
+                    self._check(host, binding)
+                    self._verify(binding, source, sample)
+                    revision = sample["revision"]
+                    epoch, consumed = state[source]
+                    sequence, entry = sample["sequence"], sample.get("entry")
+                    if epoch != sample["epoch"] or entry is None:
+                        # Backlog belongs to the next active turn, including after
+                        # reconnect or observation expiry. Never replay a lost RPC.
+                        state[source] = (sample["epoch"], sequence)
+                    elif sequence > consumed and entry["message"] == self._last.get(source):
+                        state[source] = (epoch, sequence)
+                    elif sequence > consumed:
+                        pending.append((source, sequence, entry["message"]))
+                        if self._noted_arrivals.get(source) != entry["message"]:
+                            self._noted_arrivals[source] = entry["message"]
+                            self._note("arrival", channel=source[0], author=source[1],
+                                       sequence=sequence, message=entry["message"])
+                if pending and idle and time.monotonic() >= self._next_signal:
+                    before = dict(state), dict(self._last), self._next_signal
+                    for source, sequence, message in pending:
+                        state[source] = (state[source][0], sequence)
+                        self._last[source] = message
                     self._next_signal = time.monotonic() + 30
-                    if await host.signal(binding) is False:
-                        # Nothing was submitted: keep the arrival pending.
-                        consumed, self._last_message, self._next_signal = state
+                    result = await host.signal(binding)
+                    if result is False:
+                        # Nothing was submitted: keep the arrivals pending.
+                        state, self._last, self._next_signal = before
+                        self._held(pending)
+                    else:
+                        turn = result.get("turn", {}).get("id") if isinstance(result, dict) else None
+                        self._note("signal", turn=turn, messages=[m for _, _, m in pending])
+                        pending = []
+                elif pending:
+                    self._held(pending)
 
             # Wait outside the submission lock. Busy turns can finish without
             # another inbox change, so retry pending work on a shorter timeout.
             self._check(host, binding)
             if subscription is not None:
-                await subscription.wait(sequence > consumed)
+                await subscription.wait(bool(pending))
             else:
                 async with asyncio.timeout(20):
-                    await host.tool(binding, "inbox_wait", revision=sample["revision"],
-                                    wait_ms=1000 if sequence > consumed else 10000)
+                    await host.tool(binding, "inbox_wait", revision=revision,
+                                    wait_ms=1000 if pending else 10000)
