@@ -75,13 +75,11 @@ impl Profile {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Self::new(),
             Err(e) => return Err(io_at(&path)(e)),
         };
-        match version_of_json(&path, &bytes, PROFILE_VERSION)? {
-            PROFILE_VERSION => serde_json::from_slice::<Self>(&bytes)
-                .ok()
-                .filter(|profile| unhex(&profile.nonce).is_some_and(|nonce| nonce.len() == 7))
-                .ok_or(Error::Malformed(path)),
-            _ => Err(Error::Malformed(path)),
-        }
+        version_of_json(&path, &bytes, PROFILE_VERSION..=PROFILE_VERSION)?;
+        serde_json::from_slice::<Self>(&bytes)
+            .ok()
+            .filter(|profile| unhex(&profile.nonce).is_some_and(|nonce| nonce.len() == 7))
+            .ok_or(Error::Malformed(path))
     }
 
     /// Replaces `profile.json` atomically.
