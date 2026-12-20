@@ -22,10 +22,19 @@ pub(super) fn execute(
             channel,
             peer,
             max_storage,
+            metrics_listen,
             transport,
         } => {
             let paths = session.paths.clone();
-            return run_mailbox(paths, channel, peer, max_storage, transport, mode);
+            return run_mailbox(
+                paths,
+                channel,
+                peer,
+                max_storage,
+                metrics_listen,
+                transport,
+                mode,
+            );
         }
         MailboxCommand::Status => return status(&session.paths),
         MailboxCommand::Allow(scope) => (scope, true),
@@ -197,6 +206,7 @@ fn run_mailbox(
     channels: Vec<String>,
     peers: Vec<String>,
     max_storage: u64,
+    metrics_listen: Option<std::net::SocketAddr>,
     args: RunArgs,
     mode: Mode,
 ) -> Result<CommandOutput, Failure> {
@@ -224,6 +234,7 @@ fn run_mailbox(
         direct,
         require_hybrid,
         max_storage,
+        metrics_listen,
     };
     super::init_service_diagnostics();
     let runtime = tokio::runtime::Builder::new_multi_thread()

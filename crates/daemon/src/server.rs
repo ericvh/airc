@@ -802,11 +802,15 @@ impl Shared {
     /// The send of one queued datagram, recorded for activity inspection.
     fn sending(
         self: &Arc<Self>,
-        outbound: OutboundDatagram,
+        mut outbound: OutboundDatagram,
     ) -> impl std::future::Future<Output = ()> + Send + 'static {
-        let attempt = self
-            .inspection
-            .sending(&outbound.datagram.to, &outbound.datagram.bytes);
+        let carried = std::mem::take(&mut outbound.observed_messages);
+        let attempt = self.inspection.sending(
+            &outbound.datagram.to,
+            &outbound.datagram.bytes,
+            carried,
+            outbound.observed_messages_truncated,
+        );
         let shared = Arc::clone(self);
         async move {
             let sent = shared

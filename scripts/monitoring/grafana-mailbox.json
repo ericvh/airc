@@ -1,0 +1,144 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "uid": "airc-mailbox",
+  "title": "AiRC mailbox",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Scrape availability",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "up{job=\"airc-mailbox\"}",
+          "legendFormat": "{{instance}} \u00b7 up",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Journal and write-ahead log",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "airc_mailbox_storage_bytes{job=\"airc-mailbox\"}",
+          "legendFormat": "{{instance}} \u00b7 used",
+          "refId": "A"
+        },
+        {
+          "expr": "airc_mailbox_storage_limit_bytes{job=\"airc-mailbox\"}",
+          "legendFormat": "{{instance}} \u00b7 ceiling",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "At storage ceiling",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "airc_mailbox_storage_stalled{job=\"airc-mailbox\"}",
+          "legendFormat": "{{instance}} \u00b7 stalled",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Time since storage stall began or last journal entry commit",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "time() - airc_mailbox_storage_stalled_since_timestamp_seconds{job=\"airc-mailbox\"}",
+          "legendFormat": "{{instance}} \u00b7 stall age",
+          "refId": "A"
+        },
+        {
+          "expr": "time() - airc_mailbox_last_commit_timestamp_seconds{job=\"airc-mailbox\"}",
+          "legendFormat": "{{instance}} \u00b7 last commit age",
+          "refId": "B"
+        }
+      ]
+    }
+  ]
+}
