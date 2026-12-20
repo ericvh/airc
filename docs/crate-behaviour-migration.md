@@ -192,6 +192,33 @@ twelve wrong retirement decisions and six unreadable prior files.
 
 Each crate adds a subsection here with the records from step 6.
 
+### Command line
+
+[ADR 0050](adr/0050-cli-behaviour-tests.md) starts with the shared process
+steps and channel membership through `airc`. Native membership tests in
+`tests/cli/channels.rs` stay until a later family maps every assertion.
+The MCP tests stay with ADR 0048.
+
+- **First family.** `channels/membership.feature`: Alice creates a group,
+  grants Bob as a writer, and Bob joins. A grant of new history lets Bob
+  read a later message and not an earlier one. A grant of full history
+  lets Bob read the earlier message. A writer cannot revoke the admin.
+- **Second case.** *Bob reads an earlier message after a grant of full
+  history* uses only the first scenario's steps.
+- **Shared steps.** `the command succeeds` checks exit status 0, `ok:
+  true`, one JSON line, and empty standard error. `the command fails with
+  "<code>" and exit status <n>` checks the code, the status, the message,
+  and the `retryable` flag. A step remembers a result field under a name.
+  A wait names its limit in seconds.
+- **Escaping properties.** The generators of
+  `a_field_is_inert_and_reversible` and `printable_text_is_inert` emit
+  every Unicode scalar and always include one character that
+  `airc_proto::text` lists. `listed_acting_characters_are_escaped` checks
+  those characters one by one.
+- **Limits.** The native tests of invitation, demotion, operator roles,
+  channel names, and history archives remain in Rust. Usage-error exit
+  codes are unchanged. The `@login_session` skip is not in this family.
+
 ### Store
 
 [ADR 0041](adr/0041-store-behaviour-tests.md), landed on 2026-12-10.
@@ -876,6 +903,47 @@ detachment and wrapping. The Protocol runner passed 488 scenarios and
   - The statements of quorum evidence and of a certificate piece are
     valid statements of the author. No scenario offers a statement of
     another suite or of another channel.
+
+### Mailbox
+
+[ADR 0049](adr/0049-mailbox-behaviour-tests.md), started on 2026-12-19
+with offline delivery. The remaining mailbox tests stay in Rust.
+
+- **Native baseline.** At `44855deb` on Linux, `cargo test --locked -p airc-mailbox`
+  passed 4 tests in 0.04 s. `cargo test --locked -p airc-cli --test cli mailbox`
+  passed 9 tests and ignored 4 in 21.67 s, including
+  `mailbox_delivers_across_restarts_with_the_members_offline_in_turn`.
+- **First family.** `tests/features/mailbox/offline-delivery.feature`:
+  members who are offline in turn exchange messages across a mailbox
+  restart. The restart keeps the endpoint. The mailbox directory has no
+  `keys.json`. The binding for *the mailbox holds the header and body*
+  opens the exported envelope and requires its body, as the Node step
+  does. The native helper still checks only that the entry exists.
+- **Second case.** *A restarted mailbox keeps a stored message while both
+  members are offline* uses only the first family's steps.
+- **Kept native tests.** The native restart test stays until every
+  assertion of this family is mapped and later families land. Status
+  output modes of the peer-authentication test belong to `status.feature`.
+  The ignored self-hosted-relay test is not part of this slice.
+- **Failure output.** The expected held entry `"Wrong entry"` failed at
+  `tests/features/mailbox/offline-delivery.feature:21:7`, matched at
+  `tests/cli/behaviour/gherkin/mailbox.rs`, with
+  `actual held messages: ["Alice was here"]; expected the header and body of "Wrong entry"`.
+  An empty tag selection failed.
+- **Size.** Feature 47 lines; mailbox bindings 229 lines. The native
+  restart test is 44 lines and stays.
+- **Run time.** The first scenario passed in 5.49 s. The two mailbox
+  scenarios and the other CLI scenarios passed together: 57 scenarios
+  and 450 steps in 65.89 s.
+
+| Native assertion | Now |
+|---|---|
+| Alice sends while Bob is not online; the mailbox stores the entry | `offline-delivery.feature`: *the mailbox holds the header and body of "Alice was here"* |
+| Restart keeps the mailbox endpoint | *the restarted mailbox keeps the endpoint* |
+| Bob joins while Alice is offline and reads Alice's message | *Bob reads these messages: "Alice was here"* |
+| Bob sends; the mailbox stores the entry | *the mailbox holds the header and body of "Bob was here"* |
+| Alice returns and reads both messages | *Alice reads these messages: "Alice was here", "Bob was here"* |
+| The mailbox directory has no `keys.json` | *the mailbox directory has no keys.json* |
 
 ## Native baselines
 

@@ -6,7 +6,9 @@ use serde_json::Value;
 mod admission;
 mod compact;
 mod ignores;
+mod mailbox;
 mod owner_ignore;
+mod process;
 
 #[derive(cucumber::World, Default)]
 struct Scenario {
@@ -15,6 +17,8 @@ struct Scenario {
     enrolled_owner: Option<owner_ignore::Enrollment>,
     compact: compact::Exchange,
     admission: Option<admission::Exchange>,
+    mailbox: Option<mailbox::Delivery>,
+    process: process::State,
 }
 
 impl std::fmt::Debug for Scenario {
@@ -26,11 +30,20 @@ impl std::fmt::Debug for Scenario {
 impl Scenario {
     fn party_mut(&mut self, name: &str) -> &mut Party {
         let channel = self.channel.as_mut().and_then(|c| c.parties.get_mut(name));
-        match (channel, self.compact.parties.get_mut(name)) {
-            (Some(party), None) | (None, Some(party)) => party,
-            (None, None) => panic!("unknown participant {name}"),
-            (Some(_), Some(_)) => panic!("ambiguous participant {name}"),
-        }
+        let mailbox = self.mailbox.as_mut().and_then(|m| m.parties.get_mut(name));
+        let mut parties = [
+            channel,
+            mailbox,
+            self.compact.parties.get_mut(name),
+            self.process.parties.get_mut(name),
+        ]
+        .into_iter()
+        .flatten();
+        let party = parties
+            .next()
+            .unwrap_or_else(|| panic!("unknown participant {name}"));
+        assert!(parties.next().is_none(), "ambiguous participant {name}");
+        party
     }
 
     fn channel(&mut self) -> &mut Channel {
@@ -59,6 +72,14 @@ fn destination(second: &str) -> Destination {
     regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)")?( in their second channel)?$"#
 )]
 fn send(s: &mut Scenario, sender: String, body: String, parent: String, second: String) {
+    if let Some(delivery) = s.mailbox.as_mut() {
+        assert!(
+            parent.is_empty() && second.is_empty(),
+            "mailbox scenarios send in their channel"
+        );
+        delivery.send(&sender, &body);
+        return;
+    }
     s.channel().send(
         destination(&second),
         &sender,
@@ -141,13 +162,22 @@ fn offline(s: &mut Scenario, participant: String) {
     s.party_mut(&participant).stop();
 }
 
+fn features() -> cucumber::Features<Scenario> {
+    cucumber::Features::new("AIRC_CLI_SCENARIO", FEATURES).skip_directory("mcp")
+}
+
 #[test]
 fn scenarios() {
-    cucumber::Features::<Scenario>::new("AIRC_CLI_SCENARIO", FEATURES)
-        .skip_directory("mcp")
+    features()
         .after(|world, passed| {
             if passed && let Some(channel) = world.channel.take() {
                 channel.stop();
+            }
+            if passed && let Some(delivery) = world.mailbox.take() {
+                delivery.stop();
+            }
+            if passed {
+                world.process.stop();
             }
             Box::pin(async {})
         })
@@ -159,8 +189,5 @@ const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features");
 #[test]
 #[ignore = "invoked by cargo xtask step-usage"]
 fn step_usage() {
-    let root = std::path::Path::new(FEATURES);
-    for name in ["compact", "identities", "ignores", "threads"] {
-        cucumber::report_step_usage::<Scenario>(root.join(name).as_path());
-    }
+    features().report_step_usage();
 }

@@ -4,7 +4,7 @@ Feature: MCP protocol over stdio
   An agent host drives one `airc mcp` process as a JSON-RPC server on stdio.
   The server completes initialization, answers ping, and keeps each answer
   on the request identity.
-  A JSON-RPC error names the method and the code.
+  A JSON-RPC error carries the request ID and an error code.
   A line that is no JSON-RPC message does not end the server.
   The server lists tools and omits operations that stop the daemon, change
   keys, or add peers.
@@ -41,7 +41,7 @@ Feature: MCP protocol over stdio
       Then initialize I1 answers with protocol version "2025-11-25"
       And initialize I1 names the server airc
 
-  Rule: A JSON-RPC error names the method and the code
+  Rule: A JSON-RPC error carries the request ID and an error code
 
     Background:
       Given a participant whose daemon is not running
@@ -60,7 +60,7 @@ Feature: MCP protocol over stdio
       When the client calls tool "send" whose arguments are a list as R1
       Then request R1 fails with a JSON-RPC error
 
-    Scenario: The server lists its resources
+    Scenario: The resource list is empty while the daemon is stopped
       When the client lists resources as R1
       Then request R1 returns an empty resource list
 
@@ -111,7 +111,7 @@ Feature: MCP protocol over stdio
     Scenario: A tool call with no running daemon returns no_daemon
       When the client calls tool "status" with no arguments as R1
       Then request R1 fails with tool error "no_daemon"
-      And the tool error names no path
+      And the error for R1 names no path
 
     Scenario Outline: The server refuses <case>
       When the client calls tool "<tool>" with <case> as R1

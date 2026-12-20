@@ -17,7 +17,6 @@ struct Scenario {
     requests: BTreeMap<String, u64>,
     answers: BTreeMap<String, Value>,
     tools: Option<Vec<String>>,
-    tool_error: Option<Value>,
     exit: Option<i32>,
 }
 
@@ -204,7 +203,6 @@ fn call_tool(s: &mut Scenario, tool: String, case: String, label: String) {
         serde_json::from_str::<Value>(text).unwrap(),
         result["structuredContent"]
     );
-    s.tool_error = Some(result);
     s.remember(&label, id, answer);
 }
 
@@ -344,7 +342,7 @@ fn tool_omitted(s: &mut Scenario, tool: String) {
 fn tool_error(s: &mut Scenario, label: String, code: String) {
     let answer = s.answer(&label);
     assert_eq!(answer["id"], s.request_id(&label), "request {label} id");
-    let result = s.tool_error.as_ref().expect("call the tool first");
+    let result = &answer["result"];
     assert_eq!(result["isError"], true, "request {label}: {result}");
     assert!(result["structuredContent"]["retryable"].is_boolean());
     assert_eq!(
@@ -353,9 +351,9 @@ fn tool_error(s: &mut Scenario, label: String, code: String) {
     );
 }
 
-#[then(regex = r"^the tool error names no path$")]
-fn error_names_no_path(s: &mut Scenario) {
-    let result = s.tool_error.as_ref().expect("call the tool first");
+#[then(regex = r"^the error for (\w+) names no path$")]
+fn error_names_no_path(s: &mut Scenario, label: String) {
+    let result = &s.answer(&label)["result"];
     let message = result["structuredContent"]["message"]
         .as_str()
         .expect("tool error message");
