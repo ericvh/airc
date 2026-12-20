@@ -1,9 +1,11 @@
 """Controls for the wake-up report and the launcher's session lookup."""
 
 import asyncio
+from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import AsyncMock, patch
 
-from airc_shared_wake import candidates
+from airc_shared_wake import candidates, run
 from wake_report import combine, session
 
 ME, PEER = "0001:me", "0001:peer"
@@ -119,6 +121,67 @@ class ReportTests(TestCase):
     def test_a_started_turn_without_updates_is_missing(self):
         row = self.tokens(("s1", 100), {"t": 0, "event": "turn/started", "turn": "person"})
         self.assertEqual((row["other_tokens"], row["other_tokens_missing"]), (0, 1))
+
+    def test_missing_person_turn_invalidates_the_next_signal_delta(self):
+        row = self.tokens(("a", 100), {"event": "turn/started", "turn": "person", "t": 0},
+                          {"event": "turn/completed", "thread": "th", "turn": "person", "t": 1},
+                          ("b", 700), ("c", 750))
+        self.assertEqual((row["signalled_tokens"], row["signalled_tokens_missing"]), (50, 2))
+        self.assertEqual((row["tokens"], row["tokens_missing"]), (50, 3))
+        self.assertEqual(row["mode"], "wake")
+
+    def test_newer_log_is_rejected_before_reading_history(self):
+        with self.assertRaisesRegex(ValueError, "newer"):
+            session([dict(self.events[0], version=999)], self.fail)
+
+    def test_mixed_modes_need_separate_logs(self):
+        with self.assertRaises(ValueError):
+            session([self.events[0], dict(self.events[0], mode="observe")], self.fail)
+
+
+class ObserverTests(IsolatedAsyncioTestCase):
+    async def test_passive_capture_and_report_need_only_codex(self):
+        events = []
+        socket = SimpleNamespace(version="fixture", closed=asyncio.Event(), close=AsyncMock())
+
+        def log(event, **fields):
+            events.append(dict(event=event, t=len(events), **fields))
+
+        async def connect(path, notify):
+            async def rpc(method, params):
+                self.assertEqual(params["threadId"], "th")
+                if method == "thread/read":
+                    return {"thread": {"status": {"type": "idle"}}}
+                self.assertEqual(method, "thread/resume")
+                asyncio.get_running_loop().call_soon(publish)
+
+            def publish():
+                for turn, total in [("warmup", 100), ("listen", 125)]:
+                    params = {"threadId": "th", "turn": {"id": turn}}
+                    notify("turn/started", params)
+                    notify("thread/tokenUsage/updated", {
+                        "threadId": "th", "turnId": turn,
+                        "tokenUsage": {"total": {"totalTokens": total, "outputTokens": 5}}})
+                    notify("turn/completed", params)
+                notify("thread/closed", {"threadId": "th"})
+
+            socket.rpc = rpc
+            return socket
+
+        args = SimpleNamespace(log=None, observe_only=True, socket="fixture", thread="th")
+        with (patch("airc_shared_wake.Socket.connect", connect),
+              patch("airc_shared_wake.Log", return_value=log),
+              patch("airc_shared_wake.resolve", side_effect=self.fail),
+              patch("airc_shared_wake.Wake", side_effect=self.fail),
+              patch("airc_shared_wake.asyncio.sleep", side_effect=asyncio.CancelledError)):
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(run(args), 1)
+        socket.close.assert_awaited_once()
+        row = session(events, self.fail)
+        self.assertEqual(row["mode"], "observe")
+        self.assertEqual((row["turns"], row["tokens"], row["tokens_missing"]), (2, 25, 1))
+        self.assertNotIn("signals", row)
+        self.assertNotIn("person_turns", row)
 
 
 class LookupTests(IsolatedAsyncioTestCase):

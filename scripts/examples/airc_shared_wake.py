@@ -5,9 +5,13 @@ session and its AiRC daemon:
 
     python3 airc_shared_wake.py --members CHANNEL --log wake.jsonl
 
+For passive Codex turn and token measurements without AiRC calls or signals:
+
+    python3 airc_shared_wake.py --observe-only --log listening.jsonl
+
 Start it after the session's first prompt, or pass --thread.
 
-It reads the acting identity from the local AiRC daemon, watches the chosen
+In wake mode it reads the acting identity from the local AiRC daemon, watches the chosen
 senders, attaches to the session's thread through the Codex app-server daemon,
 and signals the thread only while it is idle (see docs/mcp.md, "Shared Codex
 sessions"). It reconnects when the app-server daemon restarts and binds a new
@@ -26,6 +30,9 @@ from pathlib import Path
 
 from airc_wake import Binding, SharedCodex, Wake
 from codex_socket import Socket, daemon_socket
+
+
+LOG_VERSION = 1
 
 
 class Log:
@@ -101,14 +108,15 @@ async def candidates(socket, cwd):
 
 async def run(args):
     log = Log(args.log)
-    identity, owner, sources = resolve(args)
+    if not args.observe_only:
+        identity, owner, sources = resolve(args)
     wakes = {}
     while True:
         bound = None
 
         def notify(method, params):
             thread = params.get("threadId")
-            if thread != bound:
+            if bound is None or thread != bound:
                 return
             if method in ("turn/started", "turn/completed"):
                 log(method, thread=thread, turn=params["turn"]["id"],
@@ -121,6 +129,8 @@ async def run(args):
                     total=total["totalTokens"], output=total["outputTokens"])
             elif method == "thread/closed":
                 log("closed", thread=thread)
+                if args.observe_only:
+                    socket.closed.set()
 
         try:
             socket = await Socket.connect(args.socket or daemon_socket(), notify)
@@ -139,17 +149,27 @@ async def run(args):
                     raise SystemExit(f"several sessions in {args.cwd}; choose one with --thread:\n{listing}")
                 else:
                     await asyncio.sleep(2)
-            (channel, author), *also = sources
-            binding = Binding(thread, args.server, identity, owner, channel, author, tuple(also))
+            if not args.observe_only:
+                (channel, author), *also = sources
+                binding = Binding(thread, args.server, identity, owner, channel, author, tuple(also))
+            elif args.thread:
+                # Resuming an unloaded thread could change the session under test.
+                current = (await socket.rpc("thread/read", {"threadId": thread}))["thread"]
+                if current["status"]["type"] not in ("idle", "active"):
+                    raise PermissionError("bound thread unavailable")
             bound = thread
             # Subscribe this connection to the thread's turn and token events.
             # Without overrides, resuming a loaded thread changes none of its settings.
             await socket.rpc("thread/resume", {"threadId": thread, "excludeTurns": True})
-            log("bind", thread=thread, identity=identity, codex=socket.version,
-                sources=[list(s) for s in sources])
-            wake = wakes.setdefault(binding, Wake(binding, log))
-            host = SharedCodex(socket.rpc, lambda candidate: candidate == binding)
-            await wake.run(host, closed=socket.closed)
+            if args.observe_only:
+                log("bind", version=LOG_VERSION, mode="observe", thread=thread, codex=socket.version)
+                await socket.closed.wait()
+            else:
+                log("bind", version=LOG_VERSION, mode="wake", thread=thread, identity=identity,
+                    codex=socket.version, sources=[list(s) for s in sources])
+                wake = wakes.setdefault(binding, Wake(binding, log))
+                host = SharedCodex(socket.rpc, lambda candidate: candidate == binding)
+                await wake.run(host, closed=socket.closed)
             log("disconnected", thread=thread)
         except PermissionError as error:
             if str(error) != "bound thread unavailable":
@@ -165,6 +185,8 @@ async def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--observe-only", action="store_true",
+                        help="log Codex events without AiRC calls or turn submissions")
     parser.add_argument("--watch", nargs=2, action="append", default=[],
                         metavar=("CHANNEL", "AUTHOR"), help="watch one sender in one channel")
     parser.add_argument("--members", action="append", default=[], metavar="CHANNEL",
@@ -178,8 +200,11 @@ def main():
     parser.add_argument("--socket", help="app-server control socket; default: start or find the daemon")
     parser.add_argument("--airc", default="airc", help="path to the airc executable")
     parser.add_argument("--log", help="append JSON lines for wake_report.py")
+    args = parser.parse_args()
+    if args.observe_only and (args.watch or args.members or args.act_as):
+        parser.error("--observe-only cannot watch senders or act as an identity")
     try:
-        asyncio.run(run(parser.parse_args()))
+        asyncio.run(run(args))
     except KeyboardInterrupt:
         pass
 

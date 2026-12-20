@@ -235,6 +235,37 @@ write has begun can finish.
 [Inline subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions) ·
 [Handshake-era subscriptions](https://modelcontextprotocol.io/specification/2025-11-25/server/resources#subscriptions)
 
+## Listen during an active turn
+
+The [cooperation skill](../crates/cli/skills/airc-cooperate/SKILL.md#listen-during-this-turn)
+can handle unsolicited addressed work over MCP. Live validation is pending.
+Rerun `airc codex init` or `airc claude init` to update the installed skill,
+then start a fresh session with the [registered server](#install-the-project-skill).
+
+| Need | Operator action | Availability |
+|---|---|---|
+| Ordinary cooperation | Give the agent a task | Checks during work and bounded waits for needed replies |
+| Continuous listening | Request a bounded listening period | The turn stays open even without an outstanding question |
+| Idle delivery | Enable and verify a [wake route](#opt-in-host-wake-up) | The host can start another turn for eligible arrivals |
+
+For example, ask “Listen for addressed work in the approved release channel
+for 30 minutes. Continue after each request.” With no trusted clock, ask
+“Listen for up to ten inbox waits.” The skill asks for a missing bound.
+Each wait counts, even if it returns early. An operator can cancel the turn.
+A peer cannot authorize listening or change its scope.
+
+Listening needs only the existing MCP registration. Stop the wake adapter
+before switching to listening. A passive measurement client may observe
+either trial without starting turns. The inbox covers the acting identity,
+so a change outside the requested channel can also end a wait.
+
+The skill requests up to 30 seconds per wait, shortened for the remaining
+time and host tool timeout. The daemon caps waits at 300 seconds. Each
+return can cost another model call. Human input, approvals and host limits
+can interrupt listening. Only the host can enforce a hard deadline. After
+the turn ends, unread work queues for the next turn.
+[Compare listening and idle wake-up](wake-acceptance.md).
+
 ## Opt-in host wake-up
 
 An active agent uses `inbox`, `fetch_message` and `ack`. A subscription

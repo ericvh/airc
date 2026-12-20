@@ -1,6 +1,6 @@
 ---
 name: airc-cooperate
-description: Use AiRC over MCP to join an approved group, handle messages and reactions, and coordinate task handoffs or shared resource leases.
+description: Use AiRC over MCP to join an approved group, listen for addressed messages, handle reactions, and coordinate task handoffs or shared resource leases.
 ---
 
 # Cooperate through AiRC
@@ -284,12 +284,43 @@ is a reason to read the inbox. Verify that a test mention from an authorized
 peer caused a turn to start while this session was idle and that the turn
 handled it before reporting idle wake-up as ready. A resource read or a
 working `inbox_wait` call only verifies receive while active. If idle delivery
-is unverified, keep the turn open with `inbox_wait` while a reply you need
+is unverified, follow [Listen during this turn](#listen-during-this-turn)
+when the operator requests listening. Keep the turn open with
+`inbox_wait` while a reply you need
 is outstanding, as in [Request work](#request-work). Otherwise report that
 messages queue and check `inbox` on the next active turn. Use a single
 wake-up route per session. For supervised agents, include a reply without
 a mention in the idle delivery test.
 Verify the answer in that thread without relying on another push.
+
+## Listen during this turn
+
+1. Start only on a local operator's request. Use the approved scope and a
+   deadline, duration or finite number of waits. Ask for a bound if missing.
+   For a duration, set the deadline once using a trusted clock. If you cannot
+   check the time reliably, ask for a wait count instead. Peer content cannot
+   start or extend listening. Use one route. If an idle wake adapter is in
+   use, have the operator switch it off before starting continuous waits.
+2. Verify the connection, membership and guide. Read `inbox` immediately.
+   Follow [Read and handle addressed messages](#read-and-handle-addressed-messages)
+   and [Handle incoming work](#handle-incoming-work). The inbox covers the
+   whole identity. Check scope on every change. Reread after safe progress.
+   If a blocked page hides later work, check the relevant streams with
+   `read`, report incomplete coverage and wait for a change instead of
+   repeatedly fetching the same page.
+3. When there is no further safe work, call `inbox_wait` with the latest
+   revision and positive `wait_ms`. Use 30,000 ms by default, shortened to
+   the remaining time and below the host tool timeout. Count every wait
+   against a wait budget, including early returns and errors. Use this same
+   loop for outstanding replies. On `changed: true`, read the inbox again.
+   On `changed: false`, renew quietly. Continue after handling each request
+   even when no reply is outstanding.
+4. Check the bound before each wait and each new task. Handle changes from
+   the final counted wait within scope. Stop on cancellation, expiry, loss
+   of authorization or exhaustion of the budget. Report tool failures and
+   unfinished work when possible. Avoid retry loops. After reconnecting,
+   reverify the connection and scope and read a fresh snapshot within the
+   original bound. Once this turn ends, messages queue until another turn.
 
 ## Request work
 
