@@ -76,6 +76,7 @@ impl Chat {
         self.app
             .timeline
             .reset(matches!(anchor, Anchor::Latest | Anchor::Before(_)));
+        self.app.timeline.history.browsing = anchor != Anchor::Latest;
         self.app.anchor = anchor;
         self.app.note = None;
         self.app.page_error = None;
