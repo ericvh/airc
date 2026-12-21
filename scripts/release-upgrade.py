@@ -97,6 +97,10 @@ class Peer:
         # A chat message leaves its kind out in API version 2.
         return [item["text"] for item in page["items"] if item.get("kind", "chat") == "chat"]
 
+    def holds(self, channel, texts):
+        # Positions follow this replica's arrival order, and catch-up sends recent entries first.
+        return sorted(self.history(channel)) == sorted(texts)
+
     def noticed(self, remote):
         return any(item["peer"] == remote["endpoint"] and item["layer"] == "sync"
                    and item["version"] == remote["release"]["sync"]
@@ -112,7 +116,7 @@ def rehearse_restore(alice, bob, channel, expected, before):
     alice.call("peer", "add", bob.call("daemon", "status")["addr"])
     alice.call("message", "send", channel, "signed after the copy")
     latest = [*expected, "signed after the copy"]
-    wait_for(lambda: bob.history(channel) == latest, "the entry missing from the copy")
+    wait_for(lambda: bob.holds(channel, latest), "the entry missing from the copy")
     alice.stop()
     bob.stop()
 
@@ -124,7 +128,7 @@ def rehearse_restore(alice, bob, channel, expected, before):
     held = [{"identity": before["identity"], "channel": channel}]
     require(status["signing_hold"]["reason"] == "moved" and status["signing_hold"]["held"] == held,
             "The copied journal did not place the expected signing hold.")
-    require(alice.history(channel) == expected, "The copied history changed before reconnect.")
+    require(alice.holds(channel, expected), "The copied history changed before reconnect.")
 
     def check_refusal():
         refusal = subprocess.run(alice.command("message", "send", channel, "must not be signed"),
@@ -137,7 +141,7 @@ def rehearse_restore(alice, bob, channel, expected, before):
     require(alice.start()["signing_hold"]["held"] == held, "Restart lost the hold.")
     check_refusal()
     alice.call("peer", "add", bob.start()["addr"])
-    wait_for(lambda: alice.history(channel) == latest, "the restored author's missing entry")
+    wait_for(lambda: alice.holds(channel, latest), "the restored author's missing entry")
     # This group has just one other endpoint. Only the fixture knows the entire log.
     require(alice.call("daemon", "status")["signing_hold"]["held"] == held,
             "One group peer released a moved journal.")
@@ -145,7 +149,7 @@ def rehearse_restore(alice, bob, channel, expected, before):
     release = alice.call("daemon", "release-signing", "--channel", channel)
     require(release == {"released": held, "ended": False}, "Unexpected channel release.")
     alice.call("message", "send", channel, "after restore")
-    wait_for(lambda: bob.history(channel) == [*latest, "after restore"], "delivery after restore")
+    wait_for(lambda: bob.holds(channel, [*latest, "after restore"]), "delivery after restore")
     print("Verified stale rsync restore, signing refusal, restart, catch-up and channel release.")
 
 
@@ -157,35 +161,35 @@ def rehearse(alice, bob, candidate, mixed, restore_rsync):
     alice.call("message", "send", channel, "before upgrade")
     bob.call("channel", "join", invite)
     expected = ["before upgrade"]
-    wait_for(lambda: bob.history(channel) == expected, "the initial message")
+    wait_for(lambda: bob.holds(channel, expected), "the initial message")
     bob.call("message", "send", channel, "reply before upgrade")
     expected.append("reply before upgrade")
-    wait_for(lambda: alice.history(channel) == expected, "the reply")
+    wait_for(lambda: alice.holds(channel, expected), "the reply")
     # Cross the checkpoint interval and leave a journal tail.
     batch = [f"history message {index}" for index in range(260)]
     replies = alice.call("message", "send", channel, "--batch",
                          data="".join(json.dumps({"text": message}) + "\n" for message in batch))
     require(len(replies) == len(batch), "Some batch messages were not written.")
     expected.extend(batch)
-    wait_for(lambda: bob.history(channel) == expected, "checkpoint and tail replication")
+    wait_for(lambda: bob.holds(channel, expected), "checkpoint and tail replication")
 
     new_bob = bob.upgrade(candidate, old_bob)
     alice.call("peer", "add", new_bob["addr"])
-    require(bob.history(channel) == expected, "Upgraded daemon lost history.")
+    require(bob.holds(channel, expected), "Upgraded daemon lost history.")
     alice.call("message", "send", channel, "during mixed versions")
     if mixed == "incompatible":
         wait_for(lambda: alice.noticed(new_bob) and bob.noticed(old_alice), "both sync version notices")
-        require(bob.history(channel) == expected, "Incompatible versions unexpectedly replicated.")
+        require(bob.holds(channel, expected), "Incompatible versions unexpectedly replicated.")
     expected.append("during mixed versions")
     if mixed == "compatible":
-        wait_for(lambda: bob.history(channel) == expected, "mixed-version delivery")
+        wait_for(lambda: bob.holds(channel, expected), "mixed-version delivery")
 
     alice.upgrade(candidate, old_alice)
     alice.call("peer", "add", new_bob["addr"])
-    wait_for(lambda: bob.history(channel) == expected, "post-upgrade catch-up")
+    wait_for(lambda: bob.holds(channel, expected), "post-upgrade catch-up")
     alice.call("message", "send", channel, "after both upgrades")
     expected.append("after both upgrades")
-    wait_for(lambda: bob.history(channel) == expected, "post-upgrade live delivery")
+    wait_for(lambda: bob.holds(channel, expected), "post-upgrade live delivery")
     if restore_rsync:
         rehearse_restore(alice, bob, channel, expected, old_alice)
     alice.stop()
