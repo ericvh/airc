@@ -462,6 +462,39 @@ source: crates/cli/tests/cli/output.rs
         ],
         "type": "object"
       },
+      "ParticipantActivityScope": {
+        "description": "A selected interval and optional last event within that interval.",
+        "properties": {
+          "since_ms": {
+            "description": "Earliest included daemon clock time in Unix milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "through": {
+            "description": "Stop after this event, including within an equal timestamp.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "until_ms": {
+            "description": "Latest included daemon clock time in Unix milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PrivateIntroduction": {
         "description": "Separate key reservation, consent and installation.",
         "oneOf": [
@@ -746,6 +779,17 @@ source: crates/cli/tests/cli/output.rs
           "op": {
             "const": "daemon_activity",
             "type": "string"
+          },
+          "participants": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ParticipantActivityScope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Read a bounded sample of visible participant activity in this interval."
           }
         },
         "required": [
@@ -6336,6 +6380,15 @@ source: crates/cli/tests/cli/output.rs
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
               "items": {
@@ -7990,6 +8043,21 @@ source: crates/cli/tests/cli/output.rs
     },
     "DaemonActivity": {
       "$defs": {
+        "AssertedKind": {
+          "description": "`human` or `agent`, as an owner asserts for an identity in a result. A\nclient reads a kind a newer daemon adds as [`AssertedKind::Unknown`];\na request names a [`Kind`].",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
         "DaemonEvent": {
           "description": "One observation. Sequence numbers start at one.",
           "properties": {
@@ -8231,6 +8299,17 @@ source: crates/cli/tests/cli/output.rs
               "minimum": 0,
               "type": "integer"
             },
+            "carried": {
+              "description": "Up to eight envelope IDs observed when assembling this live send.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "carried_truncated": {
+              "description": "This observation names only the first part of the batch.",
+              "type": "boolean"
+            },
             "frame": {
               "description": "Frame tag inferred from the header, or other.",
               "type": "string"
@@ -8254,6 +8333,113 @@ source: crates/cli/tests/cli/output.rs
             "peer",
             "frame",
             "bytes"
+          ],
+          "type": "object"
+        },
+        "ParticipantActivity": {
+          "description": "A bounded sample from the primary identity's current readable history.",
+          "properties": {
+            "observations": {
+              "description": "Recorded observations, in sequence order.",
+              "items": {
+                "$ref": "#/$defs/ParticipantObservation"
+              },
+              "type": "array"
+            },
+            "partial": {
+              "description": "Earlier eligible observations were outside the sample or capture.",
+              "type": "boolean"
+            },
+            "unavailable": {
+              "description": "Sampled entries whose attribution is no longer readable.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "observations",
+            "partial",
+            "unavailable"
+          ],
+          "type": "object"
+        },
+        "ParticipantObservation": {
+          "description": "Attribution and task or status metadata for a currently readable observation.",
+          "properties": {
+            "at_ms": {
+              "description": "Local observation time, in Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "author": {
+              "description": "Participant who wrote it.",
+              "type": "string"
+            },
+            "category": {
+              "$ref": "#/$defs/MessageKind",
+              "description": "Message category classified from the readable entry."
+            },
+            "channel": {
+              "description": "Channel that held this entry.",
+              "type": "string"
+            },
+            "cleared": {
+              "description": "Whether this status clears an earlier publication.",
+              "type": "boolean"
+            },
+            "expires_ms": {
+              "description": "Author's stated expiry time for a status.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssertedKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Participant kind as asserted by the owner."
+            },
+            "owner": {
+              "description": "Owner accountable for the participant.",
+              "type": "string"
+            },
+            "repeated": {
+              "description": "Whether this repeats the previous visible status in the sample.",
+              "type": "boolean"
+            },
+            "sequence": {
+              "description": "Event sequence in this daemon run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "task": {
+              "description": "Task request token for requests, progress, results or cancellations.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "sequence",
+            "at_ms",
+            "channel",
+            "author",
+            "owner",
+            "category",
+            "cleared",
+            "repeated"
           ],
           "type": "object"
         }
@@ -8285,6 +8471,17 @@ source: crates/cli/tests/cli/output.rs
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "participants": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ParticipantActivity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Visible participant observations when explicitly requested."
         },
         "run": {
           "description": "Changes on restart. Sequence numbers belong to this run only.",
@@ -8608,6 +8805,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -9830,6 +10036,15 @@ source: crates/cli/tests/cli/output.rs
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
               "items": {
@@ -10452,6 +10667,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -11964,6 +12188,15 @@ source: crates/cli/tests/cli/output.rs
           "description": "Whether the entry addresses this identity; absent when it does not.",
           "type": "boolean"
         },
+        "arrived_ms": {
+          "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "attachments": {
           "description": "Verified metadata references signed in the entry.",
           "items": {
@@ -12392,6 +12625,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -13006,6 +13248,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -16555,6 +16806,15 @@ source: crates/cli/tests/cli/output.rs
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
               "items": {
@@ -17200,6 +17460,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",
@@ -17932,6 +18201,15 @@ source: crates/cli/tests/cli/output.rs
             "addressed": {
               "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
+            },
+            "arrived_ms": {
+              "description": "When this replica stored the entry, in Unix milliseconds by its\ndaemon's clock: the local arrival. Arrival differs between replicas.\nAbsent for entries stored before journal version 20 and from daemons\nthat predate this field.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "attachments": {
               "description": "Verified metadata references signed in the entry.",

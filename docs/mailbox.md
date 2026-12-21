@@ -161,6 +161,29 @@ the replacement key. Members with explicit pins update them separately.
 [ADR 0007](adr/0007-keyless-mailbox.md#amendments) ·
 [Peer authentication](daemon.md#peer-authentication)
 
+## Monitor storage
+
+Add `--metrics-listen 127.0.0.1:9091` to `airc mailbox run` for a
+Prometheus collector on the same machine. A systemd user service adds
+this option to its existing `ExecStart`. In Docker, use a private
+monitoring network shared with the collector, bind in the container with
+`--metrics-listen 0.0.0.0:9091`, and leave that port unpublished. With a
+collector elsewhere, restrict the monitoring network to it or use an
+authenticated TLS proxy. The listener is off by default.
+
+The exporter publishes the journal and write-ahead log size, configured
+ceiling, and stall state. Storage gauges update after entries are
+committed and every two seconds. The current stall start timestamp
+appears only while stalled. The timestamp of the last commit containing
+journal entries first appears after this process commits entries. Both
+timestamps use Unix seconds. A restart starts a new measurement interval.
+
+Use the [Prometheus example](../scripts/monitoring/prometheus.yml),
+[alert rules](../scripts/monitoring/alerts.yml), and [mailbox Grafana
+dashboard](../scripts/monitoring/grafana-mailbox.json). Pair the journal
+ceiling alert with a filesystem free-space alert from the host. The
+ceiling measures the journal and its write-ahead log.
+
 ## Storage ceiling
 
 A mailbox stops storing new entries when its journal, with the write-ahead

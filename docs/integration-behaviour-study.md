@@ -1,8 +1,8 @@
 # Integration behaviour test study
 
 Study for [proposed ADR 0040](adr/0040-integration-behaviour-tests.md).
-The existing native tests provide the baseline. The Gherkin scenarios
-are not yet built.
+The MCP task-exchange case is an executable feature. The desktop
+notification scenarios are not yet built.
 
 ## Prerequisites
 
@@ -51,6 +51,40 @@ its assertions to the task-exchange scenario, to another family's
 scenario, or to a retained test with its reason.
 [MCP source case: `two_agents_exchange_a_task_through_their_servers`](../crates/cli/tests/mcp.rs)
 
+The first MCP case landed on Linux at `44855deb`.
+[Feature](../crates/cli/tests/features/mcp/task-exchange.feature) ·
+[Bindings](../crates/cli/tests/mcp/behaviour.rs)
+
+| Native observation | Current observation |
+|---|---|
+| Delegation, channel creation, invitation, and join | Binding setup through the command line. The MCP `join` refusal of an invitation token stays in the native test. |
+| Worker `status` reports the owner and `agent` | Binding check in the shared-channel setup. |
+| Empty wait before the exchange | `Ben's wait returns no addressed entries` |
+| Wait request stays unanswered while ping succeeds | `Ben starts wait W1`, `wait W1 is still pending`, `Ben's MCP server answers a ping` |
+| Request retry returns the same task ID; one task is listed | `Rue retries the same task request`, `the retry returns the same task`, `Rue's task list holds one open task` |
+| Completed wait keeps the request ID and returns the task, channel, author, owner, author kind, and provenance notice | `wait W1 completes`, `wait W1 returns the task "shout this" in the shared channel`, `the returned task names Rue as author and Rue's owner`, `the wait result carries the provenance notice` |
+| Worker read includes the task; progress is written | `Ben's read includes the task`, `Ben reports the progress "working" on the task` |
+| Result retry returns the same result ID; ack cursor is the task position; later wait is empty | `the retry returns the same result`, `Ben's read cursor is the task position`, `Ben's wait returns no addressed entries` |
+| Requester wait returns the result, original task, worker owner; succeeded list names progress and result | `Rue's wait returns the result "SHOUT THIS" for the original task`, `the result names Ben's owner`, `Rue's succeeded tasks name the task, one progress report, and the result` |
+| Cards, statuses, members, channels, refusals, observer read, provenance table, cancellation, wait limit, close with a pending wait | Remain in the native test. ADR 0048 owns those families. |
+
+The native mixed test stays until ADR 0048 maps the remaining families.
+The second scenario uses only the first family's steps.
+
+A wrong expected task text failed at
+`tests/features/mcp/task-exchange.feature:33:7` with
+`left: String("shout this")` and `right: String("whisper this")`.
+A tag that no scenario carries failed with
+`no scenario matches AIRC_MCP_SCENARIO=missing_tag`.
+
+The feature has 59 lines and the bindings 486 lines, including the
+runner. The native mixed test is 306 lines and still holds the other
+families. The ratio is below the extreme-size threshold.
+
+On this Linux host the native case took 8.10 s at the starting revision
+and 6.90 s after the scenarios landed, excluding compilation. The
+feature runner passed 2 scenarios and 39 steps in 2.35 s to 3.77 s.
+
 ### Desktop assertion map
 
 Use the existing isolated loopback daemons, headless screen, and recording
@@ -98,3 +132,7 @@ Both native cases passed on macOS at `2063a5d`. The full MCP case took
 8.13 s and the full desktop case took 1.05 s in one run each, excluding
 compilation. These are the pre-migration baselines. Later run times
 are recorded at the revision each migration starts from.
+
+The MCP native case passed on Linux at `44855deb` in 8.10 s, excluding
+compilation. The desktop baseline was not rerun: that migration has not
+started.

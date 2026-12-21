@@ -55,6 +55,9 @@ pub struct WebWithdraw {
 pub struct DaemonActivity {
     /// Return observations after this sequence, starting at zero by default.
     pub after: Option<u64>,
+    /// Read a bounded sample of visible participant activity in this interval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub participants: Option<crate::api::ParticipantActivityScope>,
 }
 
 /// The arguments of [`Request::Changes`].

@@ -96,3 +96,17 @@ Feature: Private state alongside journal records
       When the caller saves private keys of different widths out of order
       And the caller opens the log again
       Then two private keys fit the first page and one remains on the next
+
+  Rule: A journal's committed private values can be read without opening its log
+
+    Scenario: A read of the closed journal gives the committed private values
+      Given the caller opens a new log
+      When the caller appends "grant" with join progress and private state "redeemed"
+      Then the append succeeds
+      And a read of the closed journal gives the private state "redeemed"
+      And a read of the closed journal gives join progress "awaiting grant"
+
+    Scenario: A read of the closed journal gives nothing for an absent value
+      Given the caller opens a new log
+      And the private state holds "unused"
+      Then a read of the closed journal gives no join progress

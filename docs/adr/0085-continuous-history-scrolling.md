@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed on 2026-12-12. Automatic paging is not implemented.
-The desktop currently requires an explicit action to change pages.
+Proposed on 2026-12-12. The desktop implements automatic paging in
+conversation and thread timelines. Verification remains open for native
+trackpad momentum and the release scroll workload.
 
 ## Context
 
@@ -93,7 +94,11 @@ the two paging boundaries and the read cursor.
 
 ## Verification
 
-The following checks are pending.
+The viewport regression covers an exclusive page merge across out-of-order
+timestamps with one logical pixel of tolerance. The bounded-window test
+covers eviction and reversal, and the input test scrolls against a live
+local daemon. These checks run with the display-free desktop harness.
+Remaining field and workload checks follow.
 
 1. Extend the [timeline tests](../../crates/gui/src/timeline/tests.rs).
    Scroll several pages in both directions with overlapping results,

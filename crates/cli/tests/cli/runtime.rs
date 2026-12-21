@@ -49,6 +49,38 @@ fn daemon_activity_links_commits_to_loopback_receipts_without_copying_chat() {
             .iter()
             .all(|e| e["sequence"].as_u64().unwrap() > after)
     );
+    let observed = alice.json(&["daemon", "activity", "--participants"]);
+    let participant = observed["participants"]["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["sequence"] == after)
+        .unwrap();
+    assert_eq!(participant["category"], "chat");
+    assert_eq!(participant["channel"], channel);
+    assert!(!observed.to_string().contains("only the reader"));
+    let sender = bob.json(&activity);
+    assert!(sender["events"].as_array().unwrap().iter().any(|entry| {
+        entry["event"]["type"] == "sending"
+            && entry["event"]["carried"]
+                .as_array()
+                .is_some_and(|ids| ids.contains(&sent["id"]))
+    }));
+    alice.json(&[
+        "ignore",
+        "add",
+        sent["id"].as_str().unwrap(),
+        "--channel",
+        &channel,
+    ]);
+    let filtered = alice.json(&["daemon", "activity", "--participants"]);
+    assert!(
+        !filtered["participants"]["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["sequence"] == after)
+    );
     let (out, err, code) = alice.plain(&["--plain", "daemon", "activity"], None);
     assert_eq!((err, code), (String::new(), 0));
     assert!(out.contains(&format!(

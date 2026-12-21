@@ -10,6 +10,8 @@ with a link to the Rust binding for each runner.
 scenario. [Thread watching](threads/watching.feature) and
 [private ignores](ignores/private-chat.feature) start a pair.
 [Compact invitations](compact/key-sharing.feature) start hybrid daemons.
+[Channel membership](channels/membership.feature) uses the shared process
+steps in [process.rs](../cli/behaviour/gherkin/process.rs).
 [Offline delivery](mailbox/offline-delivery.feature) starts a real mailbox process.
 
 | Example | Phase | Effect |
@@ -30,6 +32,25 @@ Message labels are unique across both channels.
 Restart leaves route updates, retries and reads to the following steps.
 Restoring a backup replaces state. Requiring peer authentication changes
 startup options. Both have separate steps.
+
+## Shared command results
+
+A `{name}` in a command or observation is a value remembered earlier.
+The run step passes `--json`. Success and failure both check one JSON
+line and empty standard error.
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^(\w+) starts a daemon$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Given | `^(\w+) and (\w+) start daemons$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| When | `^(\w+) runs (.+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `the command succeeds` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^the command fails with "([^"]+)" and exit status ([0-9]+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^(\w+) remembers the result field "([^"]+)" as "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^within ([0-9]+) seconds (\w+) is a member of (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^within ([0-9]+) seconds (\w+) reads "([^"]+)" in (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^(\w+) does not read "([^"]+)" in (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^within ([0-9]+) seconds (\w+) lists (\S+) as a (\w+) of (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
 
 ## Daemon lifecycle, backups, and restore
 
@@ -174,6 +195,32 @@ startup options. Both have separate steps.
 | When | `^(\w+) joins the channel through the mailbox$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | Then | `^(\w+) reads these messages: (.+)$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | Then | `the mailbox directory has no keys.json` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+
+## MCP protocol
+
+[Bindings](../mcp/behaviour.rs) drive one real `airc mcp` process.
+[Protocol](mcp/protocol.feature) names each request, such as `P1`.
+The binding matches the answer by JSON-RPC ID.
+
+| Example | Phase | Effect |
+|---|---|---|
+| `the client sends ping P1` | When | Send `ping` and keep the request ID. |
+| `ping P1 returns an empty result` | Then | Read the answer whose ID is `P1` and require `{}`. |
+| `request R1 fails with JSON-RPC code -32602` | Then | Read the answer whose ID is `R1` and require that code. |
+| `the client has initialized with protocol version "2025-06-18"` | Given | Initialize and send `notifications/initialized`. |
+
+## MCP task exchange
+
+[Bindings](../mcp/behaviour/task_exchange.rs) drive real `airc mcp` processes.
+[Task exchange](mcp/task-exchange.feature) names each wait, such as `W1`.
+The binding matches the answer by JSON-RPC ID.
+
+| Example | Phase | Effect |
+|---|---|---|
+| `Ben starts wait W1` | When | Send `wait` and keep the request ID. |
+| `wait W1 is still pending` | Then | Probe that the named wait has no answer yet. |
+| `wait W1 completes` | When | Read the answer whose ID is the named wait. |
+| `Ben's wait returns no addressed entries` | Given, Then | Call `wait` with no `wait_ms` and require an empty item list. |
 
 ## Enroll and rotate owners
 

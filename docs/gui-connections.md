@@ -137,7 +137,7 @@ while the pane is open. Closing it leaves the journal and read positions unchang
 | Messages | An envelope in the primary identity’s open message view when recorded. Uncached attachment pieces appear only in Journal. Select it to request current local context, subject to ignores, retention and retraction. Some kinds, including reactions, have no timeline text. |
 | Journal | One committed node record. Links connect envelopes to messages and the datagram that triggered processing when still available. |
 | Queue | An outbound packet awaiting local completion, including connection setup and writes. The oldest attempts appear first per endpoint. Select a surplus count to expand the lane. |
-| Peer exchange | One received datagram or completed send attempt for the selected endpoint. Select the count to expand a long lane. Failures appear in the details. |
+| Peer exchange | **All peers** shows traffic and pending sends by endpoint. Select a peer for its receive and send lanes, then select a count to expand a long lane. |
 
 The legend counts each category across all pages of the current view at
 the selected time. In **Messages**, **Chat**, **Status** and **Forward**
@@ -158,17 +158,41 @@ Selecting a message or journal block holds its page while new entries arrive. Ch
 count or **Latest** to follow again. The daemon and desktop each keep a
 bounded capture. When a selected event expires it can no longer be inspected.
 
-The strip shows the last 30 seconds of activity, counting submissions for
-Queue. Select an earlier time or use the pause icon on the right to
-inspect that moment. Use the play icon to replay activity until it catches
-up. To return to live activity immediately, select the rightmost bar or
-press Tab until the strip has focus, then press Enter.
+Choose **Colour by** to see age, size, outcome or another observation
+available in the current view. Hover or focus a square for its value.
+Queue pressure shows pending sends at the cursor, the oldest send and
+local completion times for the selected interval. The sample excludes
+unfinished or failed sends and durations across clock reversals. A
+capture that has rolled over can omit old pending sends. **Problems
+only** includes failed or cancelled sends and pending attempts above the
+selected age threshold.
+
+The strip offers the last 30 seconds, five minutes, or the available
+capture. Queue shows submissions. Select an earlier time or pause to
+inspect that moment. Step between observations with **Previous event**
+and **Next event**. Play advances towards the live cursor. Select the
+rightmost bar or focus the strip and press Enter to go straight there.
+
+**Save snapshot…** previews the selected interval and saves a private,
+versioned file. It replaces identifiers with file-local aliases and omits
+message content and free-form metadata. Timing, sizes and relationships
+can still identify a session. **Open snapshot…** plays it locally without
+asking a daemon for messages or metadata.
 
 A short send can finish between refreshes. Select it in **Peer exchange** and choose
 **Before send** to see it in the queue. Selecting a packet pauses the
 display while capture continues. Once its completion arrives, **Follow send**
 shows the outcome in **Peer exchange**. A send older than the capture window
 is no longer visible, even if still pending.
+
+An inbound datagram can link to several journal records. A journal
+record can also link to observed local attempts to send that envelope.
+**Traffic by frame category** shows receive and submit rates and, for a
+covered interval, how many received datagrams have an observed local
+commit. **Participant activity** shows a bounded sample of visible
+chat, status and task observations by channel and participant. It shows
+status repeats, clears and expiry at the cursor and labels incomplete
+task pairs. Participant summaries are omitted from saved snapshots.
 
 ### Back up state
 

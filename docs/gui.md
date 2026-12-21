@@ -185,15 +185,18 @@ highlight. It clears within two seconds of appearing in the focused window.
 | Open a search result, reference or Activity item | Keeps the cursor in place. Replies open in their thread. |
 | Click a date divider | Opens nearby messages without moving the cursor. Pick today, yesterday, a week or month ago, the beginning or a local calendar date. |
 | **Jump to first unread** in **Channel actions** or the Conversation menu | Goes to the first unread timeline entry without moving the cursor. |
-| Reach the bottom of the latest page with the window focused | Advances the cursor through the highest read position on the page. If the open thread is also at the bottom of its latest page, consecutive replies count too. A gap in reply positions stops the advance. |
+| Reach the live end with the window focused | Advances the cursor through the highest read position in the timeline. If the open thread is also at its live end, consecutive replies count too. A gap in reply positions stops the advance. |
 | **Conversation → Mark as Read** | On the latest page, marks the stream read through its newest entry, including replies in closed threads. In history, advances only through the loaded conversation and thread pages. |
 | **More actions → Mark unread** (`message unread`) on a connected timeline row | Moves the cursor just before that entry and holds it there until you open another conversation or mark the latest page as read. |
 
-At the top or bottom of a page, choose **Earlier messages** or **Newer
-messages** to move one page at a time. In history, choose **Latest** in
-the title bar to resume following the conversation. On narrow panes
-only its down arrow appears. On the live page a floating down arrow
-returns you to the newest message once it is entirely out of view.
+Scroll towards either edge to load adjacent history. The client keeps a
+bounded window of messages and preserves the message you are reading as
+rows load. Choose **Jump to latest** over the bottom of the conversation
+or thread to go straight to its live end. Scrolling down at the confirmed
+end of history also resumes live updates. Loading history leaves your
+read position unchanged. If a page is completely hidden by ignore rules,
+the client shows the gap. **Retry** appears at the edge when a request
+fails.
 
 ### Unread divider and message order
 
@@ -202,11 +205,11 @@ mark a row unread or receive messages while scrolled up or unfocused.
 It stays put as you read. It moves when new unread messages arrive
 after you have read the earlier ones. Switching
 conversations clears it. If the whole page is unread and older messages
-exist, look on the preceding page. Threads have no line.
+exist, scroll towards earlier messages. Threads have no line.
 
 Older history is paged by read position independently of the cursor.
 
-Within each displayed page, the timeline orders entries by their timestamps
+Within the retained window, the timeline orders entries by their timestamps
 and uses read position to break ties. A thread keeps its first message above
 the replies. Local date separators and five-minute groups follow the displayed
 order. A change of day, sender, or attributed owner starts a new group. Hover

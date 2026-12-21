@@ -105,8 +105,21 @@ impl Inspector {
     /// send outcomes so that following an event can reveal its target.
     pub(super) fn filter_index(&mut self) {
         self.legend.counts.fill(0);
+        let problem = self.problems && matches!(self.view, View::Queue | View::Exchange);
+        let at = self.at();
+        let slow_after = self.slow_after_ms;
+        let is_problem = |seq, event: &airc_api::api::DaemonEvent| {
+            matches!(event.event, Event::Sending(_))
+                && self.index.finished.get(&seq).map_or_else(
+                    || at.saturating_sub(event.at_ms) >= slow_after,
+                    |&(_, success)| !success,
+                )
+        };
         let mut keep = |&seq: &u64| {
             let event = self.data.get(seq).expect("indexed event");
+            if problem && !is_problem(seq, event) {
+                return false;
+            }
             let i = self.view.category(&event.event);
             self.legend.counts[i] += 1;
             !self.legend.hidden[i]
@@ -122,12 +135,15 @@ impl Inspector {
                 }
             }
             View::Exchange => {
-                if let Some(peer) = self.index.peers.get_mut(&self.peer) {
+                for (id, peer) in &mut self.index.peers {
+                    if !self.peer.is_empty() && id != &self.peer {
+                        continue;
+                    }
                     if self.lane != Some(true) {
                         peer.outgoing.retain(&mut keep);
                     }
                     if self.lane != Some(false) {
-                        peer.incoming.retain(keep);
+                        peer.incoming.retain(&mut keep);
                     }
                 }
             }

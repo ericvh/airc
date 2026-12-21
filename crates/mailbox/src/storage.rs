@@ -93,7 +93,7 @@ impl Ceiling {
 
     /// Measures the journal at `now_ms` and changes state at the ceiling or
     /// below nine tenths of it, logging and recording each change.
-    pub(crate) fn check(&mut self, paths: &Paths, now_ms: u64) -> Result<(), Error> {
+    pub(crate) fn check(&mut self, paths: &Paths, now_ms: u64) -> Result<u64, Error> {
         let used = used(paths);
         let stalled = if self.stalled() {
             used.saturating_mul(10) >= self.max.saturating_mul(9)
@@ -101,7 +101,7 @@ impl Ceiling {
             used >= self.max
         };
         if stalled == self.stalled() {
-            return Ok(());
+            return Ok(used);
         }
         if stalled {
             tracing::warn!(
@@ -119,7 +119,21 @@ impl Ceiling {
             );
             self.stalled_since_ms = None;
         }
-        self.record(paths)
+        self.record(paths)?;
+        Ok(used)
+    }
+
+    pub(crate) fn snapshot(
+        &self,
+        bytes: u64,
+        last_commit: Option<u64>,
+    ) -> crate::metrics::Snapshot {
+        crate::metrics::Snapshot {
+            bytes,
+            limit: self.max,
+            stalled_since: self.stalled_since_ms,
+            last_commit,
+        }
     }
 
     fn record(&self, paths: &Paths) -> Result<(), Error> {

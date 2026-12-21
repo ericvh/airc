@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use airc_api::{
-    api::{Inbox, InboxChange, Messages, Request, Status, Written, op},
-    client,
+    api::{HistoryPage, Inbox, InboxChange, Messages, Request, Status, Written, op},
+    client, text,
 };
 use cucumber::{World, given, then, when};
 use serde_json::{Value, json};
@@ -35,6 +35,8 @@ struct Waiting {
     readers: BTreeMap<String, String>,
     cursor: Option<Cursor>,
     written: Option<Written>,
+    /// The wall-clock interval, in Unix milliseconds, of the last write.
+    written_during: Option<(u64, u64)>,
     pending: Option<Socket>,
     initial_revision: Option<String>,
     waiting_reader: Option<(String, time::Instant)>,
@@ -164,7 +166,9 @@ async fn pending(s: &mut Waiting) {
 
 #[when(regex = r#"^the primary identity writes "([^"]+)" in (\w+)$"#)]
 async fn write(s: &mut Waiting, text: String, stream: String) {
+    let before = text::now_ms();
     s.send_message(&stream, &text, &[]).await;
+    s.written_during = Some((before, text::now_ms()));
     let id = &s.written.as_ref().unwrap().id;
     let after = s.read(&stream).await;
     assert!(
@@ -172,6 +176,27 @@ async fn write(s: &mut Waiting, text: String, stream: String) {
             .items
             .iter()
             .any(|item| &item.id == id && item.text == text)
+    );
+}
+
+#[then(regex = r"^the history of (\w+) records the message's arrival during the write$")]
+async fn history_arrival(s: &mut Waiting, name: String) {
+    let stream = &s.streams[&name];
+    let page: HistoryPage = s
+        .local
+        .primary(json!({
+            "op": "message_history",
+            "channel": stream.channel,
+            "sub": stream.sub,
+        }))
+        .await;
+    let id = &s.written.as_ref().unwrap().id;
+    let item = page.items.iter().find(|item| &item.id == id).unwrap();
+    let (before, after) = s.written_during.unwrap();
+    let arrived = item.arrived_ms.expect("a recorded local arrival");
+    assert!(
+        (before..=after).contains(&arrived),
+        "{before} <= {arrived} <= {after}"
     );
 }
 

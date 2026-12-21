@@ -128,6 +128,18 @@ impl Chat {
                 .map(|thread| Watch::Thread(thread.key.clone())),
             PAGE_REFRESH,
         );
+        self.retained_conversation.watch(
+            &worker.lookups,
+            Slot::RetainedConversation,
+            self.app.retained_key(false).map(Watch::RetainedHistory),
+            Duration::from_secs(3),
+        );
+        self.retained_thread.watch(
+            &worker.lookups,
+            Slot::RetainedThread,
+            self.app.retained_key(true).map(Watch::RetainedHistory),
+            Duration::from_secs(3),
+        );
         let generation = local::generation(&self.ctx);
         let (wanted, load) = local::poll(&self.ctx);
         if let Some(key) = load
@@ -252,6 +264,17 @@ impl Chat {
             Event::Workspace(result) => self.receive_workspace(result),
             Event::Page(key, result) => self.receive_page(key, result),
             Event::Thread(key, result) => self.receive_thread(key, result),
+            Event::RetainedHistory(key, result) => self.receive_retained(key, result),
+            Event::History(serial, edge, position, follow, thread, result) => {
+                self.receive_history(
+                    serial,
+                    edge,
+                    position,
+                    follow,
+                    thread,
+                    result.map(|page| *page),
+                );
+            }
             Event::Group(channel, result) => self.receive_group(channel, result),
             Event::Detail(channel, tab, result) => self.receive_detail(channel, tab, result),
             Event::Participant(identity, result) => self.receive_participant(identity, result),
@@ -313,6 +336,29 @@ impl Chat {
 }
 
 impl App {
+    pub(super) fn retained_key(&self, in_thread: bool) -> Option<crate::daemon::RetainedHistory> {
+        use crate::daemon::{HistoryRequest, RetainedHistory};
+        if !self.online {
+            return None;
+        }
+        let (timeline, request) = if in_thread {
+            let thread = self.thread.as_ref()?;
+            let mut key = thread.key.clone();
+            key.message.clone_from(thread.root.as_ref()?);
+            (&thread.timeline, HistoryRequest::Thread(key))
+        } else {
+            let mut key = self.page_key()?;
+            key.anchor = Anchor::Latest;
+            (&self.timeline, HistoryRequest::Conversation(key))
+        };
+        let (generation, ranges) = timeline.history.retained()?;
+        Some(RetainedHistory {
+            request,
+            generation,
+            ranges,
+        })
+    }
+
     pub(super) fn page_key(&self) -> Option<PageKey> {
         Some(PageKey {
             archive_proof: self.channel().and_then(|held| held.archive_proof.clone()),

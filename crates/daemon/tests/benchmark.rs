@@ -459,7 +459,10 @@ async fn benchmark_idle() {
     time::sleep(Duration::from_secs(14)).await;
     assert_eq!(hub.status().await.connected, 1);
     let start: DaemonActivity = hub
-        .request(Request::DaemonActivity(op::DaemonActivity { after: None }))
+        .request(Request::DaemonActivity(op::DaemonActivity {
+            after: None,
+            participants: None,
+        }))
         .await;
     println!("idle_start pid={} seconds={seconds}", std::process::id());
     time::sleep(Duration::from_secs(seconds)).await;
@@ -467,6 +470,7 @@ async fn benchmark_idle() {
     let end: DaemonActivity = hub
         .request(Request::DaemonActivity(op::DaemonActivity {
             after: Some(start.latest),
+            participants: None,
         }))
         .await;
     assert_eq!(start.run, end.run);
