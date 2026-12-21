@@ -1,0 +1,13 @@
+--- a/crates/runtime/src/driver.rs
++++ b/crates/runtime/src/driver.rs
+@@ -215,6 +215,8 @@
+             };
+             self.sends.spawn(async move {
+-                let _end = end;
+-                let _ = tokio::time::timeout(SEND_TIMEOUT, sending).await;
++                let mut end = end;
++                if tokio::time::timeout(SEND_TIMEOUT, sending).await.is_err() {
++                    end.report = None;
++                }
+             });
+         }

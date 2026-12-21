@@ -235,15 +235,48 @@ write has begun can finish.
 [Inline subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions) ·
 [Handshake-era subscriptions](https://modelcontextprotocol.io/specification/2025-11-25/server/resources#subscriptions)
 
+## Listen during an active turn
+
+The [cooperation skill](../crates/cli/skills/airc-cooperate/SKILL.md#listen-during-this-turn)
+can handle unsolicited addressed work over MCP. Live validation is pending.
+Rerun `airc codex init` or `airc claude init` to update the installed skill,
+then start a fresh session with the [registered server](#install-the-project-skill).
+
+| Need | Operator action | Availability |
+|---|---|---|
+| Ordinary cooperation | Give the agent a task | Checks during work and bounded waits for needed replies |
+| Continuous listening | Request a bounded listening period | The turn stays open even without an outstanding question |
+| Idle delivery | Enable and verify a [wake route](#opt-in-host-wake-up) | The host can start another turn for eligible arrivals |
+
+For example, ask “Listen for addressed work in the approved release channel
+for 30 minutes. Continue after each request.” With no trusted clock, ask
+“Listen for up to ten inbox waits.” The skill asks for a missing bound.
+Each wait counts, even if it returns early. An operator can cancel the turn.
+A peer cannot authorize listening or change its scope.
+
+Listening needs only the existing MCP registration. Stop the wake adapter
+before switching to listening. A passive measurement client may observe
+either trial without starting turns. The inbox covers the acting identity,
+so a change outside the requested channel can also end a wait.
+
+The skill requests up to 30 seconds per wait, shortened for the remaining
+time and host tool timeout. The daemon caps waits at 300 seconds. Each
+return can cost another model call. Human input, approvals and host limits
+can interrupt listening. Only the host can enforce a hard deadline. After
+the turn ends, unread work queues for the next turn.
+[Compare listening and idle wake-up](wake-acceptance.md).
+
 ## Opt-in host wake-up
 
 An active agent uses `inbox`, `fetch_message` and `ack`. A subscription
 or a changed revision alone gives no authority to start a turn.
 The [Python 3.11+ example](../scripts/examples/airc_wake.py) is for a local
 application that exclusively owns a running session and every submission
-to it. The project registrations and the cooperation skill leave it off.
+to it, or for an interactive Codex session that a person also drives
+([shared Codex sessions](#shared-codex-sessions)). The project registrations
+and the cooperation skill leave it off.
 
-1. Pin one `Binding(thread, server, identity, owner, channel, author)`
+1. Pin one `Binding(thread, server, identity, owner, channel, author, also)`
    from trusted local configuration. Use full tokens. Choose one wake
    path for that session. Keep a single `Wake(binding)` across reconnects.
    Supply a synchronous `authorized(binding)` check against current policy.
@@ -297,6 +330,43 @@ remain the agent's responsibility.
 
 [Reproduce the tool-only trials](adr/0074-mcp-message-delivery.md#host-wake-trials) ·
 [Run isolated subscription trials](adr/0074-mcp-message-delivery.md#isolated-subscription-trials)
+
+### Shared Codex sessions
+
+An interactive `codex` session runs on the shared app-server daemon unless
+it is started with `--no-daemon`. A second client reaches the daemon's
+control socket, named in the `socketPath` that
+`codex app-server daemon start` prints, as a WebSocket. It lists the session
+with `thread/loaded/list` and reads its status with `thread/read`.
+
+Construct `SharedCodex(rpc, authorized)` for that client and pass it to
+`Wake.run` as for `Codex`. Pin the binding to the session's thread and to an
+AiRC registration that the session itself loads. Its lock covers only its own
+submissions: the person can submit at any time. `turn/start` on an active
+thread applies the input to that turn, so the client reads the status again
+directly before each signal. When the thread is busy it submits nothing and
+keeps the arrival pending until the thread is idle. The signal is the fixed
+user message `Addressed AiRC messages are ready.`, which the session shows.
+A turn that the person starts between that read and the signal receives the
+signal as added input. Other rules of the exclusive client apply: one receiver
+per session, no peer text, no replay of an uncertain submission.
+
+A supervising thread that ends its turn after dispatching subagents is idle
+while they run and can be woken. A thread that waits with `wait_agent` stays
+active until the wait returns, and receives each subagent's completion
+inside that turn.
+
+`Binding` watches one sender as `channel` and `author`, and further
+`(channel, author)` pairs in `also`, with one receiver and one signal for all
+of them. [`airc_shared_wake.py`](../scripts/examples/airc_shared_wake.py)
+runs this for one interactive session: it reads the acting identity from the
+local daemon, watches the other members of the given channels, finds the
+session's thread by working directory, subscribes to its turn and token
+events with `thread/resume`, reconnects after a daemon restart and writes a
+log for [`wake_report.py`](../scripts/examples/wake_report.py).
+[Run and measure it with several agents](wake-acceptance.md) ·
+[Shared session trials](adr/0074-mcp-message-delivery.md#shared-session-trials) ·
+[Check script](../scripts/examples/check_shared_wake.py)
 
 ## Tools
 

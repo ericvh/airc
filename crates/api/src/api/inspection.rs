@@ -16,6 +16,9 @@ pub struct DaemonActivity {
     pub latest: u64,
     /// Observations strictly after the requested cursor.
     pub events: Vec<DaemonEvent>,
+    /// Visible participant observations when explicitly requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub participants: Option<ParticipantActivity>,
 }
 
 /// One observation. Sequence numbers start at one.
@@ -70,4 +73,59 @@ pub struct PacketInfo {
     pub version: Option<u8>,
     /// Datagram size in bytes.
     pub bytes: usize,
+    /// Up to eight envelope IDs observed when assembling this live send.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<String>,
+    /// This observation names only the first part of the batch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub carried_truncated: bool,
+}
+
+/// A selected interval and optional last event within that interval.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+pub struct ParticipantActivityScope {
+    /// Earliest included daemon clock time in Unix milliseconds.
+    pub since_ms: Option<u64>,
+    /// Latest included daemon clock time in Unix milliseconds.
+    pub until_ms: Option<u64>,
+    /// Stop after this event, including within an equal timestamp.
+    pub through: Option<u64>,
+}
+
+/// A bounded sample from the primary identity's current readable history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ParticipantActivity {
+    /// Recorded observations, in sequence order.
+    pub observations: Vec<ParticipantObservation>,
+    /// Earlier eligible observations were outside the sample or capture.
+    pub partial: bool,
+    /// Sampled entries whose attribution is no longer readable.
+    pub unavailable: usize,
+}
+
+/// Attribution and task or status metadata for a currently readable observation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ParticipantObservation {
+    /// Event sequence in this daemon run.
+    pub sequence: u64,
+    /// Local observation time, in Unix milliseconds.
+    pub at_ms: u64,
+    /// Channel that held this entry.
+    pub channel: String,
+    /// Participant who wrote it.
+    pub author: String,
+    /// Owner accountable for the participant.
+    pub owner: String,
+    /// Participant kind as asserted by the owner.
+    pub kind: Option<super::AssertedKind>,
+    /// Message category classified from the readable entry.
+    pub category: MessageKind,
+    /// Task request token for requests, progress, results or cancellations.
+    pub task: Option<String>,
+    /// Whether this status clears an earlier publication.
+    pub cleared: bool,
+    /// Whether this repeats the previous visible status in the sample.
+    pub repeated: bool,
+    /// Author's stated expiry time for a status.
+    pub expires_ms: Option<u64>,
 }

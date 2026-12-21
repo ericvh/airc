@@ -41,12 +41,12 @@ Feature: Datagram paths
       Then Ben receives those datagrams from Alice until the deadline
       And the connection of Alice and of Ben uses X25519MLKEM768
 
+  @datagram_size
   Rule: The transport admits the largest datagram and refuses one byte more
 
     The sender refuses a datagram larger than the largest datagram before
     it leaves the endpoint.
 
-    @datagram_size
     Scenario: A datagram of the largest size travels through the relay
       Given Alice and Ben use the relay
       And Alice knows Ben's relay address

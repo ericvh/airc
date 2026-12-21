@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,7 @@ use airc_runtime::driver::{self, PeerOutbox, now_ms as now};
 use airc_state::{self as state, Paths};
 
 mod credentials;
+mod metrics;
 mod storage;
 
 pub use storage::DEFAULT_MAX_STORAGE;
@@ -43,6 +45,8 @@ pub struct Options {
     /// Journal bytes, write-ahead log included, at which new entries are
     /// refused: the storage ceiling. [`DEFAULT_MAX_STORAGE`] by default.
     pub max_storage: u64,
+    /// Optional Prometheus listener for process-wide storage gauges.
+    pub metrics_listen: Option<SocketAddr>,
 }
 
 /// What [`run`] reports once the mailbox is ready.
@@ -253,7 +257,22 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         node.set_mailbox_scope(options.channels.into_iter().collect())?;
     }
     let mut ceiling = storage::Ceiling::new(&paths, options.max_storage)?;
-    ceiling.check(&paths, now())?;
+    let mut last_commit = None;
+    let bytes = ceiling.check(&paths, now())?;
+    let exporter = if let Some(address) = options.metrics_listen {
+        Some(
+            metrics::Exporter::bind(address, ceiling.snapshot(bytes, last_commit))
+                .await
+                .map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("could not listen for mailbox metrics on {address}: {error}"),
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
     let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
     ready(Ready {
         addr: transport.addr(),
@@ -288,7 +307,10 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
             _ = ticks.tick() => {
                 let now = now();
                 tick = tick.wrapping_add(1);
-                ceiling.check(&paths, now)?;
+                let bytes = ceiling.check(&paths, now)?;
+                if let Some(exporter) = &exporter {
+                    exporter.update(ceiling.snapshot(bytes, last_commit));
+                }
                 node.expire_version_observations(now);
                 node.set_mailbox_peer_keys(transport.proven_peer_keys());
                 if !ceiling.stalled() || tick.is_multiple_of(STALLED_SYNC_EVERY) {
@@ -330,7 +352,12 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         let (stored, ids) = node.take_stored_with_ids();
         driver::record_with_ids(&mut journal, &mut node, &stored, &ids)?;
         if !stored.is_empty() {
-            ceiling.check(&paths, now())?;
+            let committed = now();
+            last_commit = Some(committed);
+            let bytes = ceiling.check(&paths, committed)?;
+            if let Some(exporter) = &exporter {
+                exporter.update(ceiling.snapshot(bytes, last_commit));
+            }
         }
         outbox.send(node.take_outbound(), send);
         let drained = outbox.take_drained();

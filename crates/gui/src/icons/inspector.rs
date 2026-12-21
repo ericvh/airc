@@ -478,7 +478,6 @@ fn in_context(ui: &mut Ui, context: Rect) {
     place(ui, main, Layout::top_down(Align::Min), |ui| {
         ConversationHeader {
             title: "general",
-            history: false,
             icon: Icon::Channel,
             details_open: Some(true),
             online: true,

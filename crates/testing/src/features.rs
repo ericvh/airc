@@ -21,9 +21,11 @@ type After<W> = Box<dyn for<'a> Fn(&'a mut W, bool) -> Pin<Box<dyn Future<Output
 /// A scenario whose feature, rule, scenario, or examples carry a platform
 /// tag (`linux`, `macos`, `unix`, or `windows`) runs only on a host of each
 /// platform it names. On other hosts it is left out, as if unselected.
+/// [`Features::skip_directory`] leaves out features under a named directory.
 pub struct Features<W> {
     selector: &'static str,
     features: PathBuf,
+    skip_directory: Option<&'static str>,
     after: Option<After<W>>,
 }
 
@@ -36,8 +38,29 @@ where
         Self {
             selector,
             features: features.into(),
+            skip_directory: None,
             after: None,
         }
+    }
+
+    /// Leaves out features under the immediate child directory `name`.
+    ///
+    /// Two runners can share one features tree when each owns a different
+    /// subdirectory.
+    #[must_use]
+    pub fn skip_directory(mut self, name: &'static str) -> Self {
+        self.skip_directory = Some(name);
+        self
+    }
+
+    /// Reports the step inventory for the same feature files this runner owns.
+    pub fn report_step_usage(&self) {
+        crate::step_usage::report_excluding::<W>(
+            &self.features,
+            self.skip_directory
+                .map(|name| self.features.join(name))
+                .as_deref(),
+        );
     }
 
     /// Runs `after` once each scenario ends, with its state and whether every
@@ -61,11 +84,18 @@ where
         let Self {
             selector,
             features,
+            skip_directory,
             after,
         } = self;
         let tag = selected_tag(selector);
         let filter_tag = tag.clone();
         let place = features.display().to_string();
+        let excluded = skip_directory.map(|name| {
+            features
+                .canonicalize()
+                .unwrap_or_else(|_| features.clone())
+                .join(name)
+        });
         // On the heap: a scenario's state and steps, kept inline, fill the
         // 2 MiB stack of a test thread in debug builds.
         let result = Box::pin(
@@ -82,6 +112,12 @@ where
                 })
                 .filter_run(features, move |feature, rule, scenario| {
                     runs_here(feature, rule, scenario)
+                        && excluded.as_ref().is_none_or(|path| {
+                            feature
+                                .path
+                                .as_ref()
+                                .is_none_or(|file| !file.starts_with(path))
+                        })
                         && filter_tag
                             .as_deref()
                             .is_none_or(|tag| tagged(feature, rule, scenario, tag))

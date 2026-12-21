@@ -69,7 +69,10 @@ pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,
     QuorumOptions, QuorumProof, ReleaseReason, Threshold,
 };
-pub use inspection::{DaemonActivity, DaemonEvent, DaemonEventKind, PacketInfo};
+pub use inspection::{
+    DaemonActivity, DaemonEvent, DaemonEventKind, PacketInfo, ParticipantActivity,
+    ParticipantActivityScope, ParticipantObservation,
+};
 pub use lifecycle::{
     ArchiveHead, ArchiveRange, ChannelArchivePreview, ChannelLifecycle, ChannelLifecycleState,
     LifecycleDisposition, LifecyclePurge, LifecycleStatement, LifecycleSubmission,

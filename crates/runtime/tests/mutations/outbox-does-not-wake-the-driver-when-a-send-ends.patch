@@ -1,0 +1,8 @@
+--- a/crates/runtime/src/driver.rs
++++ b/crates/runtime/src/driver.rs
+@@ -134,5 +134,4 @@
+             let _ = self.ending.send(report);
+         }
+-        self.done.notify_one();
+     }
+ }

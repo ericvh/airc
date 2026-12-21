@@ -1,0 +1,11 @@
+--- a/crates/proto/src/sync.rs
++++ b/crates/proto/src/sync.rs
+@@ -586,7 +586,7 @@ impl Wire {
+                 }
+                 _ => decode_whole(rest)?,
+             },
+-            Some(_) => return Err(Error::Invalid("unsupported wire version")),
++            Some((_, rest)) => decode_whole(rest)?,
+             None => return Err(Error::Invalid("empty datagram")),
+         };
+         if let Self::Envelopes(batch) = &wire

@@ -2,13 +2,12 @@
 //! it records what the node stored, and how it sends what the node queued.
 //! The daemon and the mailbox both use it.
 
-use std::collections::VecDeque;
 use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use std::sync::{Arc, mpsc};
 
-use airc_net::{Datagram, PeerId};
+use airc_net::PeerId;
 use airc_node::{Node, OutboundDatagram, SendQueues, Stored};
 use airc_proto::{ChannelId, MsgId};
 use tokio::sync::Notify;
@@ -101,73 +100,6 @@ fn record_entries(
     journal.maintain_history_purge(node);
     journal.compact_if_due();
     Ok(())
-}
-
-/// Datagrams on their way to the transport: at most `limit` sends in
-/// flight, each bounded by [`SEND_TIMEOUT`]. The rest wait in order. Delivery
-/// stays at most once; the sync exchange repairs what is lost.
-pub struct Outbox<Packet = Datagram> {
-    sends: JoinSet<()>,
-    pending: VecDeque<Packet>,
-    limit: usize,
-}
-
-impl<Packet> Outbox<Packet> {
-    /// An outbox with at most `limit` sends in flight. A zero limit permits one.
-    pub fn new(limit: usize) -> Self {
-        Self {
-            sends: JoinSet::new(),
-            pending: VecDeque::new(),
-            limit: limit.max(1),
-        }
-    }
-
-    /// Queues `datagrams` and starts as many sends as the limit allows.
-    /// `send` makes the future that sends one datagram.
-    pub fn send<F, S>(&mut self, datagrams: impl IntoIterator<Item = Packet>, send: S)
-    where
-        S: FnMut(Packet) -> F,
-        F: Future<Output = ()> + Send + 'static,
-    {
-        self.pending.extend(datagrams);
-        self.pump(send);
-    }
-
-    /// Reaps finished sends and starts waiting datagrams up to the limit.
-    pub fn pump<F, S>(&mut self, mut send: S)
-    where
-        S: FnMut(Packet) -> F,
-        F: Future<Output = ()> + Send + 'static,
-    {
-        while self.sends.try_join_next().is_some() {}
-        while self.sends.len() < self.limit {
-            let Some(datagram) = self.pending.pop_front() else {
-                break;
-            };
-            let sending = send(datagram);
-            self.sends.spawn(async move {
-                let _ = tokio::time::timeout(SEND_TIMEOUT, sending).await;
-            });
-        }
-    }
-
-    /// Whether datagrams wait for a free place.
-    pub fn is_waiting(&self) -> bool {
-        !self.pending.is_empty()
-    }
-
-    /// Completes when a send in flight finishes. Waits forever when none is
-    /// in flight.
-    pub async fn finished(&mut self) {
-        if self.sends.join_next().await.is_none() {
-            std::future::pending::<()>().await;
-        }
-    }
-
-    /// Drops the datagrams that wait.
-    pub fn clear(&mut self) {
-        self.pending.clear();
-    }
 }
 
 /// Datagrams on their way to the transport, queued per peer and class

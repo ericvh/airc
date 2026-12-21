@@ -66,6 +66,28 @@ iroh-relay --dev    # plain HTTP on port 3340
 
 A public relay takes a configuration file with a certificate. Pass the relay's URL to the daemon with `--relay`.
 
+### Monitor a self-hosted relay
+
+In the pinned iroh-relay 1.6.0 configuration, add these settings for a
+collector on the same machine. Keep the existing relay settings and
+certificate configuration.
+
+```toml
+enable_metrics = true
+metrics_bind_addr = "127.0.0.1:9090"
+```
+
+Use the [Prometheus scrape example](../scripts/monitoring/prometheus.yml)
+with Prometheus 3. The pinned relay responds with `text/plain` without a
+protocol version. The relay job sets `fallback_scrape_protocol` to
+`OpenMetricsText1.0.0`. Verify `up{job="airc-relay"}` before importing the
+[relay dashboard](../scripts/monitoring/grafana-relay.json). The drop
+counter covers an absent recipient or a failed write to its stream. It
+omits drops from a full or closed recipient queue. Check the [upstream
+relay metrics](https://github.com/n0-computer/iroh/blob/v1.6.0/iroh-relay/src/server/metrics.rs)
+and [Prometheus migration guide](https://prometheus.io/docs/prometheus/latest/migration/#scrape-protocols)
+when changing relay versions.
+
 ### LAN relay on Linux
 
 Run the relay as a service on an address reachable by the members and the

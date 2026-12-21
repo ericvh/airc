@@ -70,6 +70,7 @@ database's backup path. See [upgrade backups](upgrade/backups.feature).
 | When | `^the caller appends the record "([^"]+)" with these row changes:$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the append (succeeds\|is refused by the second private update)$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the log gives (?:(the private state\|join progress) "([^"]+)"\|no join progress)$` | [Store](../../src/tests/gherkin/journal.rs) |
+| Then | `^a read of the closed journal gives (?:(the private state\|join progress) "([^"]+)"\|no join progress)$` | [Store](../../src/tests/gherkin/journal.rs) |
 | When | `^the process stops before the end of an append that wrote (the records? .+)$` | [Store](../../src/tests/gherkin/journal.rs) |
 
 ## Write and read checkpoints, rows, and records
@@ -77,7 +78,7 @@ database's backup path. See [upgrade backups](upgrade/backups.feature).
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | Given | `^a (record\|row) of the log holds a body$` | [Store](../../src/tests/gherkin/journal.rs) |
-| Given, When | `^the caller writes the checkpoint ("[^"]*"\|with (?:incompressible\|repeating) data)( with these row changes:)?$` | [Store](../../src/tests/gherkin/journal.rs) |
+| Given, When | `^the caller writes the checkpoint ("[^"]*"\|with (?:incompressible\|repeating\|slightly repeating) data)(?: of the compression threshold( - 1)? bytes)?( with these row changes:)?$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given | `the caller has a row reader of the log` | [Store](../../src/tests/gherkin/journal.rs) |
 | When | `^the row reader reads the row "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the row reader gives (no row\|"[^"]*")$` | [Store](../../src/tests/gherkin/journal.rs) |

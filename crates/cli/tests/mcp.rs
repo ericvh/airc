@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "mcp/behaviour.rs"]
+mod behaviour;
 #[path = "mcp/channel_guides.rs"]
 mod channel_guides;
 mod common;
@@ -124,6 +126,32 @@ impl Mcp {
                 return message;
             }
             self.aside.push(message);
+        }
+    }
+
+    /// Whether request `id` still has no answer after a short probe.
+    ///
+    /// A completed answer is set aside so a later [`Self::answer`] still
+    /// finds it. Unrelated frames stay aside as [`Self::answer`] does.
+    fn pending(&mut self, id: u64) -> bool {
+        if self.aside.iter().any(|frame| frame["id"] == id) {
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_millis(200);
+        loop {
+            match self.process.read_before(deadline) {
+                Ok(line) => {
+                    let message: Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(message["jsonrpc"], "2.0");
+                    let matched = message["id"] == id;
+                    self.aside.push(message);
+                    if matched {
+                        return false;
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::TimedOut => return true,
+                Err(error) => panic!("probing MCP request {id}: {error}"),
+            }
         }
     }
 
