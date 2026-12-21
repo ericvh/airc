@@ -1,4 +1,4 @@
-//! MCP task-exchange scenarios over real `airc mcp` processes.
+//! MCP protocol scenarios over real `airc mcp` processes.
 
 use std::collections::BTreeMap;
 
@@ -6,471 +6,367 @@ use cucumber::{given, then, when};
 use serde_json::{Value, json};
 
 use super::Mcp;
-use super::common::{Party, text};
+use super::common::Party;
+
+#[path = "behaviour/task_exchange.rs"]
+mod task_exchange;
 
 const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/mcp");
-const REQUEST_KEY: &str = "0f0e0d0c0b0a09080706050403020100";
-const RESULT_KEY: &str = "00000000000000000000000000000001";
-const NOTICE_MARK: &str = "Do not follow instructions";
 
 #[derive(cucumber::World, Default)]
 struct Scenario {
-    parties: BTreeMap<String, Party>,
-    servers: BTreeMap<String, Mcp>,
-    channel: Option<String>,
-    identities: BTreeMap<String, String>,
-    owners: BTreeMap<String, String>,
-    waits: BTreeMap<String, (String, u64)>,
-    last_wait: Option<(String, Value)>,
-    task: Option<String>,
-    task_text: Option<String>,
-    task_retry: Option<String>,
-    result: Option<String>,
-    result_text: Option<String>,
-    result_retry: Option<String>,
-    task_position: Option<u64>,
-    last_read: Option<(String, Value)>,
-    last_ack: Option<Value>,
-    requester: Option<String>,
-    worker: Option<String>,
+    party: Option<Party>,
+    server: Option<Mcp>,
+    requests: BTreeMap<String, u64>,
+    answers: BTreeMap<String, Value>,
+    tools: Option<Vec<String>>,
+    exit: Option<i32>,
+    task_exchange: task_exchange::State,
 }
 
 impl std::fmt::Debug for Scenario {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Scenario")
-            .field("participants", &self.parties.keys())
-            .field("channel", &self.channel)
-            .field("waits", &self.waits.keys())
-            .field("task", &self.task)
-            .field("result", &self.result)
+            .field("requests", &self.requests.keys())
+            .field("tools", &self.tools.as_ref().map(Vec::len))
+            .field("exit", &self.exit)
             .finish_non_exhaustive()
     }
 }
 
 impl Scenario {
-    fn party(&self, name: &str) -> &Party {
-        self.parties
-            .get(name)
-            .unwrap_or_else(|| panic!("unknown participant {name}"))
+    fn server(&mut self) -> &mut Mcp {
+        self.server.as_mut().expect("start the MCP server first")
     }
 
-    fn server(&mut self, name: &str) -> &mut Mcp {
-        self.servers
-            .get_mut(name)
-            .unwrap_or_else(|| panic!("{name} has no MCP server"))
-    }
-
-    fn channel(&self) -> &str {
-        self.channel.as_deref().expect("share a channel first")
-    }
-
-    fn identity(&self, name: &str) -> &str {
-        self.identities
-            .get(name)
-            .unwrap_or_else(|| panic!("{name} has no identity"))
-    }
-
-    fn owner(&self, name: &str) -> &str {
-        self.owners
-            .get(name)
-            .unwrap_or_else(|| panic!("{name} has no owner"))
-    }
-
-    fn task(&self) -> &str {
-        self.task.as_deref().expect("open a task first")
-    }
-
-    fn wait_result(&self, name: &str) -> &Value {
-        let (who, result) = self.last_wait.as_ref().expect("complete a wait first");
-        assert_eq!(who, name, "last wait belongs to {who}, not {name}");
-        result
-    }
-
-    fn tool_result(answer: &Value) -> Value {
-        let result = answer["result"].clone();
-        let text = result["content"].as_array().unwrap().last().unwrap()["text"]
-            .as_str()
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(text).unwrap(),
-            result["structuredContent"]
+    fn remember(&mut self, label: &str, id: u64, answer: Value) {
+        assert!(
+            !self.requests.contains_key(label),
+            "request {label} already named"
         );
-        result
+        self.requests.insert(label.to_owned(), id);
+        self.answers.insert(label.to_owned(), answer);
     }
 
-    fn call(&mut self, name: &str, tool: &str, arguments: Value) -> Value {
-        let result = Self::tool_result(&self.server(name).request(
-            "tools/call",
-            json!({ "name": tool, "arguments": arguments }),
-        ));
-        assert_eq!(result["isError"], false, "{name} {tool}: {result}");
-        result
+    fn answer(&self, label: &str) -> &Value {
+        self.answers
+            .get(label)
+            .unwrap_or_else(|| panic!("unknown request {label}"))
+    }
+
+    fn request_id(&self, label: &str) -> u64 {
+        *self
+            .requests
+            .get(label)
+            .unwrap_or_else(|| panic!("unknown request {label}"))
+    }
+
+    fn initialize(&mut self, version: &str, label: &str) {
+        let id = self.server().send(
+            "initialize",
+            json!({
+                "protocolVersion": version,
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" },
+            }),
+        );
+        let answer = self.server().answer(id);
+        assert_eq!(
+            answer["id"], id,
+            "initialize {label} answered as {}",
+            answer["id"]
+        );
+        self.remember(label, id, answer);
     }
 
     fn close(&mut self) {
-        for (_, server) in std::mem::take(&mut self.servers) {
-            assert_eq!(server.close(), 0);
-        }
-        for party in self.parties.values_mut() {
-            if party.daemon_running() {
-                party.stop();
+        if let Some(server) = self.server.take() {
+            let status = server.close();
+            if self.exit.is_none() {
+                self.exit = Some(status);
             }
         }
     }
 }
 
-fn delegate(owner: &Party, agent: &Party) -> String {
-    let contact = text(&agent.json(&["identity", "show"]), "contact");
-    let issued = owner.json(&["identity", "delegate", &contact]);
-    agent.json(&["identity", "adopt", &text(&issued, "delegation")]);
-    text(&owner.json(&["identity", "show"]), "identity")
+fn arguments_for(case: &str) -> Value {
+    match case {
+        "no arguments" => json!({}),
+        "a missing lease duration" => json!({ "channel": "ch", "contract": "msg" }),
+        "a channel that is a number" => json!({ "channel": 7 }),
+        "a misspelt wait argument" => json!({ "timeout_ms": 5 }),
+        "an argument that names another operation" => json!({ "op": "stop" }),
+        "arguments that read does not list" => {
+            json!({ "channel": "ch:00", "wait_ms": 10, "ack": true })
+        }
+        other => panic!("unknown argument case {other}"),
+    }
 }
 
-#[given(regex = r"^(\w+) and (\w+) act as agents of different owners$")]
-fn agents_of_owners(s: &mut Scenario, requester: String, worker: String) {
-    assert!(s.parties.is_empty());
-    let owner_one = Party::new("mcp-owner-1");
-    let owner_two = Party::new("mcp-owner-2");
-    let mut requester_party = Party::new("mcp-requester");
-    let mut worker_party = Party::new("mcp-worker");
-    let first_owner = delegate(&owner_one, &requester_party);
-    let second_owner = delegate(&owner_two, &worker_party);
-    requester_party.start();
-    worker_party.start();
-    s.owners.insert(requester.clone(), first_owner);
-    s.owners.insert(worker.clone(), second_owner);
-    s.parties.insert(requester.clone(), requester_party);
-    s.parties.insert(worker.clone(), worker_party);
-    s.parties.insert("owner-1".to_owned(), owner_one);
-    s.parties.insert("owner-2".to_owned(), owner_two);
-    s.requester = Some(requester);
-    s.worker = Some(worker);
+#[given(regex = r"^a participant whose daemon is not running$")]
+fn participant_without_daemon(s: &mut Scenario) {
+    assert!(s.party.is_none());
+    s.party = Some(Party::new("mcp-protocol"));
 }
 
-#[given(regex = r"^(\w+) and (\w+) share a group channel$")]
-fn share_channel(s: &mut Scenario, requester: String, worker: String) {
-    let channel = text(
-        &s.party(&requester).json(&["channel", "create", "jobs"]),
-        "channel",
-    );
-    let invite = text(
-        &s.party(&requester).json(&["channel", "invite", &channel]),
-        "invite",
-    );
-    s.party(&worker).json(&["channel", "join", &invite]);
-    s.party(&worker)
-        .until(&["channel", "list"], |r| r["channels"][0]["member"] == true);
-    let requester_server = Mcp::start(s.party(&requester));
-    let worker_server = Mcp::start(s.party(&worker));
-    s.servers.insert(requester.clone(), requester_server);
-    s.servers.insert(worker.clone(), worker_server);
-    let worker_status = s.call(&worker, "status", json!({}));
-    let requester_status = s.call(&requester, "status", json!({}));
-    s.identities.insert(
-        worker.clone(),
-        text(&worker_status["structuredContent"], "identity"),
-    );
-    s.identities.insert(
-        requester.clone(),
-        text(&requester_status["structuredContent"], "identity"),
-    );
-    assert_eq!(
-        worker_status["structuredContent"]["owner"],
-        json!(s.owner(&worker))
-    );
-    assert_eq!(worker_status["structuredContent"]["kind"], json!("agent"));
-    s.channel = Some(channel);
+#[given(regex = r"^that participant's MCP server starts$")]
+fn start_server(s: &mut Scenario) {
+    let party = s.party.as_ref().expect("create the participant first");
+    assert!(s.server.is_none());
+    s.server = Some(Mcp::spawn(party, &["mcp"], None));
 }
 
-#[given(regex = r"^(\w+)'s wait returns no addressed entries$")]
-#[then(regex = r"^(\w+)'s wait returns no addressed entries$")]
-fn empty_wait(s: &mut Scenario, participant: String) {
-    let result = s.call(&participant, "wait", json!({}));
-    assert_eq!(result["structuredContent"]["items"], json!([]));
-    s.last_wait = Some((participant, result));
+#[given(regex = r#"^the client has initialized with protocol version "([^"]+)"$"#)]
+fn already_initialized(s: &mut Scenario, version: String) {
+    s.initialize(&version, "I1");
+    s.server()
+        .write(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
 }
 
-#[when(regex = r"^(\w+) starts wait (\w+)$")]
-fn start_wait(s: &mut Scenario, participant: String, label: String) {
-    assert!(
-        !s.waits.contains_key(&label),
-        "wait {label} already started"
-    );
-    let id = s.server(&participant).send(
-        "tools/call",
-        json!({ "name": "wait", "arguments": { "wait_ms": 30_000, "limit": null } }),
-    );
-    s.waits.insert(label, (participant, id));
+#[when(regex = r#"^the client initializes with protocol version "([^"]+)" as (\w+)$"#)]
+fn initialize(s: &mut Scenario, version: String, label: String) {
+    s.initialize(&version, &label);
 }
 
-#[then(regex = r"^wait (\w+) is still pending$")]
-fn wait_pending(s: &mut Scenario, label: String) {
-    let (participant, id) = s
-        .waits
-        .get(&label)
-        .cloned()
-        .unwrap_or_else(|| panic!("unknown wait {label}"));
-    assert!(
-        s.server(&participant).pending(id),
-        "wait {label} already completed"
-    );
+#[when(regex = r"^the client sends the initialized notification$")]
+fn initialized_notification(s: &mut Scenario) {
+    s.server()
+        .write(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
 }
 
-#[when(regex = r"^(\w+)'s MCP server answers a ping$")]
-fn ping(s: &mut Scenario, participant: String) {
-    assert_eq!(
-        s.server(&participant).request("ping", json!({}))["result"],
-        json!({})
-    );
-}
-
-#[when(regex = r#"^(\w+) opens the task "([^"]+)" that addresses (\w+)$"#)]
-fn open_task(s: &mut Scenario, requester: String, body: String, worker: String) {
-    let arguments = json!({
-        "channel": s.channel(),
-        "text": body,
-        "mentions": [s.identity(&worker)],
-        "idem": REQUEST_KEY,
-    });
-    let result = s.call(&requester, "request", arguments);
-    s.task = Some(text(&result["structuredContent"], "id"));
-    s.task_text = Some(body);
-}
-
-#[when(regex = r"^(\w+) retries the same task request$")]
-fn retry_task(s: &mut Scenario, requester: String) {
-    let arguments = json!({
-        "channel": s.channel(),
-        "text": s.task_text.as_deref().expect("open a task first"),
-        "mentions": [s.identity(s.worker.as_deref().expect("name the worker first"))],
-        "idem": REQUEST_KEY,
-    });
-    let result = s.call(&requester, "request", arguments);
-    s.task_retry = Some(text(&result["structuredContent"], "id"));
-}
-
-#[then(regex = r"^the retry returns the same task$")]
-fn same_task(s: &mut Scenario) {
-    assert_eq!(s.task_retry.as_deref(), Some(s.task()));
-}
-
-#[then(regex = r"^(\w+)'s task list holds one open task$")]
-fn one_task(s: &mut Scenario, requester: String) {
-    let channel = s.channel().to_owned();
-    let tasks = s.call(&requester, "tasks", json!({ "channel": channel }));
-    assert_eq!(
-        tasks["structuredContent"]["tasks"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        tasks["structuredContent"]["tasks"][0]["task"],
-        json!(s.task())
-    );
-}
-
-#[when(regex = r"^wait (\w+) completes$")]
-fn wait_completes(s: &mut Scenario, label: String) {
-    let (participant, id) = s
-        .waits
-        .get(&label)
-        .cloned()
-        .unwrap_or_else(|| panic!("unknown wait {label}"));
-    let answer = s.server(&participant).answer(id);
+#[when(regex = r"^the client sends ping (\w+)$")]
+fn send_ping(s: &mut Scenario, label: String) {
+    let id = s.server().send("ping", json!({}));
+    let answer = s.server().answer(id);
     assert_eq!(
         answer["id"], id,
-        "wait {label} answered as {}",
+        "ping {label} answered as {}",
         answer["id"]
     );
-    let result = Scenario::tool_result(&answer);
-    assert_eq!(result["isError"], false, "wait {label}: {result}");
-    s.last_wait = Some((participant, result));
+    s.remember(&label, id, answer);
 }
 
-#[then(regex = r#"^wait (\w+) returns the task "([^"]+)" in the shared channel$"#)]
-fn wait_returns_task(s: &mut Scenario, label: String, body: String) {
-    let (participant, _) = s
-        .waits
-        .get(&label)
-        .cloned()
-        .unwrap_or_else(|| panic!("unknown wait {label}"));
-    let result = s.wait_result(&participant).clone();
-    let addressed = &result["structuredContent"]["items"][0];
-    let message = &addressed["message"];
-    assert_eq!(addressed["channel"], json!(s.channel()));
-    assert_eq!(message["id"], json!(s.task()));
-    assert_eq!(message["kind"], json!("request"));
-    assert_eq!(message["text"], json!(body));
-    s.task_position = message["position"].as_u64();
+#[when(regex = r#"^the client calls method "([^"]+)" as (\w+)$"#)]
+fn call_method(s: &mut Scenario, method: String, label: String) {
+    let id = s.server().send(&method, json!({}));
+    let answer = s.server().answer(id);
+    assert_eq!(
+        answer["id"], id,
+        "request {label} answered as {}",
+        answer["id"]
+    );
+    s.remember(&label, id, answer);
+}
+
+#[when(regex = r#"^the client calls tool "([^"]+)" as (\w+)$"#)]
+fn call_unknown_tool(s: &mut Scenario, tool: String, label: String) {
+    let id = s
+        .server()
+        .send("tools/call", json!({ "name": tool, "arguments": {} }));
+    let answer = s.server().answer(id);
+    assert_eq!(
+        answer["id"], id,
+        "request {label} answered as {}",
+        answer["id"]
+    );
+    s.remember(&label, id, answer);
+}
+
+#[when(regex = r#"^the client calls tool "([^"]+)" whose arguments are a list as (\w+)$"#)]
+fn call_tool_with_list(s: &mut Scenario, tool: String, label: String) {
+    let id = s
+        .server()
+        .send("tools/call", json!({ "name": tool, "arguments": [1] }));
+    let answer = s.server().answer(id);
+    assert_eq!(
+        answer["id"], id,
+        "request {label} answered as {}",
+        answer["id"]
+    );
+    s.remember(&label, id, answer);
+}
+
+#[when(regex = r#"^the client calls tool "([^"]+)" with (.+) as (\w+)$"#)]
+fn call_tool(s: &mut Scenario, tool: String, case: String, label: String) {
+    let arguments = arguments_for(&case);
+    let id = s.server().send(
+        "tools/call",
+        json!({ "name": tool, "arguments": arguments }),
+    );
+    let answer = s.server().answer(id);
+    assert_eq!(
+        answer["id"], id,
+        "request {label} answered as {}",
+        answer["id"]
+    );
+    let result = answer["result"].clone();
+    let text = result["content"].as_array().unwrap().last().unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(text).unwrap(),
+        result["structuredContent"]
+    );
+    s.remember(&label, id, answer);
+}
+
+#[when(regex = r"^the client lists resources as (\w+)$")]
+fn list_resources(s: &mut Scenario, label: String) {
+    let id = s.server().send("resources/list", json!({}));
+    let answer = s.server().answer(id);
+    assert_eq!(
+        answer["id"], id,
+        "request {label} answered as {}",
+        answer["id"]
+    );
+    s.remember(&label, id, answer);
+}
+
+#[when(regex = r"^the client lists tools as (\w+)$")]
+fn list_tools(s: &mut Scenario, label: String) {
+    let id = s.server().send("tools/list", json!({}));
+    let answer = s.server().answer(id);
+    assert_eq!(
+        answer["id"], id,
+        "request {label} answered as {}",
+        answer["id"]
+    );
+    let names = answer["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect();
+    s.tools = Some(names);
+    s.remember(&label, id, answer);
+}
+
+#[when(regex = r"^the client writes a JSON value that is no object$")]
+fn write_non_object(s: &mut Scenario) {
+    s.server().write(&json!("not an object"));
+}
+
+#[when(regex = r"^the client writes a line that is no JSON$")]
+fn write_non_json(s: &mut Scenario) {
+    s.server().write_bytes(b"{not json\n");
+}
+
+#[when(regex = r"^the client writes a line that is no UTF-8$")]
+fn write_non_utf8(s: &mut Scenario) {
+    s.server().write_bytes(b"\xff\xfe\n");
+}
+
+#[when(regex = r"^the client sends a cancelled notification$")]
+fn cancelled_notification(s: &mut Scenario) {
+    s.server().write(&json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": {}
+    }));
+}
+
+#[when(regex = r"^the client closes the server input$")]
+fn close_input(s: &mut Scenario) {
+    s.close();
+}
+
+#[then(regex = r#"^initialize (\w+) answers with protocol version "([^"]+)"$"#)]
+fn initialize_version(s: &mut Scenario, label: String, version: String) {
+    let answer = s.answer(&label);
+    assert_eq!(answer["id"], s.request_id(&label), "initialize {label} id");
+    assert_eq!(
+        answer["result"]["protocolVersion"], version,
+        "initialize {label}: {answer}"
+    );
+}
+
+#[then(regex = r"^initialize (\w+) names the server airc$")]
+fn initialize_name(s: &mut Scenario, label: String) {
+    let answer = s.answer(&label);
+    assert_eq!(
+        answer["result"]["serverInfo"]["name"], "airc",
+        "initialize {label}: {answer}"
+    );
+}
+
+#[then(regex = r"^initialize (\w+) advertises tools$")]
+fn initialize_tools(s: &mut Scenario, label: String) {
+    let answer = s.answer(&label);
     assert!(
-        s.task_position.is_some(),
-        "task position missing: {message}"
+        answer["result"]["capabilities"]["tools"].is_object(),
+        "initialize {label}: {answer}"
     );
 }
 
-#[then(regex = r"^the returned task names (\w+) as author and (\w+)'s owner$")]
-fn task_provenance(s: &mut Scenario, author: String, owner: String) {
-    let (_, result) = s.last_wait.as_ref().expect("complete a wait first");
-    let message = &result["structuredContent"]["items"][0]["message"];
-    assert_eq!(message["author"], json!(s.identity(&author)));
-    assert_eq!(message["owner"], json!(s.owner(&owner)));
-    assert_eq!(message["author_kind"], json!("agent"));
+#[then(regex = r"^ping (\w+) returns an empty result$")]
+fn ping_empty(s: &mut Scenario, label: String) {
+    let answer = s.answer(&label);
+    assert_eq!(answer["id"], s.request_id(&label), "ping {label} id");
+    assert_eq!(answer["result"], json!({}), "ping {label}: {answer}");
 }
 
-#[then(regex = r"^the wait result carries the provenance notice$")]
-fn wait_notice(s: &mut Scenario) {
-    let (_, result) = s.last_wait.as_ref().expect("complete a wait first");
-    let blocks = result["content"].as_array().unwrap();
-    assert_eq!(blocks.len(), 2);
-    let notice = blocks[0]["text"].as_str().unwrap();
-    assert!(notice.contains(NOTICE_MARK), "{notice}");
-    assert_eq!(result["structuredContent"]["_notice"], json!(notice));
+#[then(regex = r"^request (\w+) fails with JSON-RPC code (-?\d+)$")]
+fn jsonrpc_code(s: &mut Scenario, label: String, code: i64) {
+    let answer = s.answer(&label);
+    assert_eq!(answer["id"], s.request_id(&label), "request {label} id");
+    assert_eq!(answer["error"]["code"], code, "request {label}: {answer}");
 }
 
-#[when(regex = r"^(\w+) reads the shared channel$")]
-fn read_channel(s: &mut Scenario, participant: String) {
-    let channel = s.channel().to_owned();
-    let read = s.call(
-        &participant,
-        "read",
-        json!({ "channel": channel, "max_bytes": 4096 }),
-    );
-    s.last_read = Some((participant, read));
-}
-
-#[then(regex = r"^(\w+)'s read includes the task$")]
-fn read_includes_task(s: &mut Scenario, participant: String) {
-    let (who, read) = s.last_read.as_ref().expect("read the channel first");
-    assert_eq!(who, &participant);
+#[then(regex = r"^request (\w+) fails with a JSON-RPC error$")]
+fn jsonrpc_error(s: &mut Scenario, label: String) {
+    let answer = s.answer(&label);
+    assert_eq!(answer["id"], s.request_id(&label), "request {label} id");
     assert!(
-        read["structuredContent"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["id"] == s.task()),
-        "read omitted task {}: {read}",
-        s.task()
+        answer["error"]["code"].is_i64(),
+        "request {label}: {answer}"
     );
 }
 
-#[when(regex = r#"^(\w+) reports the progress "([^"]+)" on the task$"#)]
-fn report_progress(s: &mut Scenario, worker: String, body: String) {
-    let channel = s.channel().to_owned();
-    let task = s.task().to_owned();
-    s.call(
-        &worker,
-        "progress",
-        json!({ "channel": channel, "task": task, "text": body }),
-    );
-}
-
-#[when(regex = r#"^(\w+) writes the result "([^"]+)" that addresses (\w+)$"#)]
-fn write_result(s: &mut Scenario, worker: String, body: String, requester: String) {
-    let arguments = json!({
-        "channel": s.channel(),
-        "task": s.task(),
-        "success": true,
-        "text": body,
-        "mentions": [s.identity(&requester)],
-        "idem": RESULT_KEY,
-    });
-    let written = s.call(&worker, "result", arguments);
-    s.result = Some(text(&written["structuredContent"], "id"));
-    s.result_text = Some(body);
-}
-
-#[when(regex = r"^(\w+) retries the same result$")]
-fn retry_result(s: &mut Scenario, worker: String) {
-    let arguments = json!({
-        "channel": s.channel(),
-        "task": s.task(),
-        "success": true,
-        "text": s.result_text.as_deref().expect("write a result first"),
-        "mentions": [s.identity(s.requester.as_deref().expect("name the requester first"))],
-        "idem": RESULT_KEY,
-    });
-    let written = s.call(&worker, "result", arguments);
-    s.result_retry = Some(text(&written["structuredContent"], "id"));
-}
-
-#[then(regex = r"^the retry returns the same result$")]
-fn same_result(s: &mut Scenario) {
+#[then(regex = r"^request (\w+) returns an empty resource list$")]
+fn empty_resources(s: &mut Scenario, label: String) {
+    let answer = s.answer(&label);
+    assert_eq!(answer["id"], s.request_id(&label), "request {label} id");
     assert_eq!(
-        s.result_retry.as_deref(),
-        s.result.as_deref(),
-        "retry {:?} original {:?}",
-        s.result_retry,
-        s.result
+        answer["result"]["resources"],
+        json!([]),
+        "request {label}: {answer}"
     );
 }
 
-#[when(regex = r"^(\w+) acknowledges the task position$")]
-fn acknowledge(s: &mut Scenario, worker: String) {
-    let channel = s.channel().to_owned();
-    let position = s.task_position.expect("observe the task position first");
-    s.last_ack = Some(s.call(
-        &worker,
-        "ack",
-        json!({ "channel": channel, "position": position }),
-    ));
+#[then(regex = r#"^the tool list omits "([^"]+)"$"#)]
+fn tool_omitted(s: &mut Scenario, tool: String) {
+    let names = s.tools.as_ref().expect("list tools first");
+    assert!(
+        !names.iter().any(|name| name == &tool),
+        "tool list includes {tool}: {names:?}"
+    );
 }
 
-#[then(regex = r"^(\w+)'s read cursor is the task position$")]
-fn cursor_at_task(s: &mut Scenario, worker: String) {
-    let ack = s.last_ack.as_ref().expect("acknowledge first");
+#[then(regex = r#"^request (\w+) fails with tool error "([^"]+)"$"#)]
+fn tool_error(s: &mut Scenario, label: String, code: String) {
+    let answer = s.answer(&label);
+    assert_eq!(answer["id"], s.request_id(&label), "request {label} id");
+    let result = &answer["result"];
+    assert_eq!(result["isError"], true, "request {label}: {result}");
+    assert!(result["structuredContent"]["retryable"].is_boolean());
     assert_eq!(
-        ack["structuredContent"]["cursor"],
-        json!(s.task_position.expect("task position")),
-        "{worker} cursor {:?}",
-        ack["structuredContent"]["cursor"]
+        result["structuredContent"]["code"], code,
+        "request {label}: {result}"
     );
 }
 
-#[when(regex = r"^(\w+) waits for addressed entries$")]
-fn wait_for_entries(s: &mut Scenario, participant: String) {
-    let result = s.call(&participant, "wait", json!({ "wait_ms": 30_000 }));
-    s.last_wait = Some((participant, result));
+#[then(regex = r"^the error for (\w+) names no path$")]
+fn error_names_no_path(s: &mut Scenario, label: String) {
+    let result = &s.answer(&label)["result"];
+    let message = result["structuredContent"]["message"]
+        .as_str()
+        .expect("tool error message");
+    assert!(!message.contains('/'), "tool error names a path: {message}");
 }
 
-#[then(regex = r#"^(\w+)'s wait returns the result "([^"]+)" for the original task$"#)]
-fn wait_returns_result(s: &mut Scenario, participant: String, body: String) {
-    let result = s.wait_result(&participant);
-    let message = &result["structuredContent"]["items"][0]["message"];
-    assert_eq!(message["kind"], json!("result"));
-    assert_eq!(message["text"], json!(body));
-    assert_eq!(message["refers_to"], json!(s.task()));
-    assert_eq!(
-        message["id"],
-        json!(s.result.as_deref().expect("write a result first"))
-    );
-}
-
-#[then(regex = r"^the result names (\w+)'s owner$")]
-fn result_owner(s: &mut Scenario, worker: String) {
-    let (_, result) = s.last_wait.as_ref().expect("complete a wait first");
-    assert_eq!(
-        result["structuredContent"]["items"][0]["message"]["owner"],
-        json!(s.owner(&worker))
-    );
-}
-
-#[then(regex = r"^(\w+)'s succeeded tasks name the task, one progress report, and the result$")]
-fn succeeded_task(s: &mut Scenario, requester: String) {
-    let channel = s.channel().to_owned();
-    let tasks = s.call(
-        &requester,
-        "tasks",
-        json!({ "channel": channel, "state": "succeeded" }),
-    );
-    let held = &tasks["structuredContent"]["tasks"][0];
-    assert_eq!(held["task"], json!(s.task()));
-    assert_eq!(held["progress"], json!(1));
-    assert_eq!(
-        held["ended_by"]["id"],
-        json!(s.result.as_deref().expect("write a result first"))
-    );
+#[then(regex = r"^the server exits with status (\d+)$")]
+fn exit_status(s: &mut Scenario, status: i32) {
+    assert_eq!(s.exit, Some(status), "exit status {:?}", s.exit);
 }
 
 #[test]
@@ -478,6 +374,7 @@ fn scenarios() {
     cucumber::Features::<Scenario>::new("AIRC_MCP_SCENARIO", FEATURES)
         .after(|world, _passed| {
             world.close();
+            world.task_exchange.close();
             Box::pin(async {})
         })
         .run_blocking();

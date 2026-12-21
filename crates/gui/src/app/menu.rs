@@ -342,7 +342,10 @@ impl Chat {
             .map(|item| item.position)
             .max();
         // The daemon can find the stream end even if filtering hid the entire latest page.
-        if self.app.anchor == Anchor::Latest && (position.is_some() || page.omitted > 0) {
+        if self.app.anchor == Anchor::Latest
+            && self.app.timeline.live_end_known()
+            && (position.is_some() || page.omitted > 0)
+        {
             Some((stream, None))
         } else {
             Some((stream, Some(position?)))

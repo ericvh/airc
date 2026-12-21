@@ -2,30 +2,30 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
-use super::{Error, io_at, replace, stage};
+use super::{Error, check_version, io_at, replace, stage};
 
 #[derive(Deserialize)]
 struct Version {
     version: u32,
 }
 
-/// The `version` field of the JSON file at `path`. A version above
-/// `supported` is refused with [`Error::NewerVersion`].
-pub fn version_of_json(path: &Path, bytes: &[u8], supported: u32) -> Result<u32, Error> {
+/// The `version` field of the JSON file at `path`. A version outside
+/// `reads` is refused: [`Error::NewerVersion`] above them,
+/// [`Error::Malformed`] below them.
+pub fn version_of_json(
+    path: &Path,
+    bytes: &[u8],
+    reads: RangeInclusive<u32>,
+) -> Result<u32, Error> {
     let Version { version } =
         serde_json::from_slice(bytes).map_err(|_| Error::Malformed(path.to_owned()))?;
-    if version > supported {
-        return Err(Error::NewerVersion {
-            path: path.to_owned(),
-            found: version,
-            supported,
-        });
-    }
+    check_version(path, version, reads)?;
     Ok(version)
 }
 

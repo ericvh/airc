@@ -5,9 +5,10 @@ use airc_api::client::Error;
 
 use crate::attachment::Destination;
 use crate::composer;
-use crate::daemon::{Anchor, Page, PageKey, Query, Stream, Target, ThreadKey};
+use crate::daemon::{Anchor, HistoryRequest, Page, PageKey, Query, Stream, Target, ThreadKey};
 use crate::panels::Scope;
 use crate::theme::{literal, short};
+use crate::timeline::Edge;
 
 use super::writes::PendingWrite;
 use super::{Chat, error_text};
@@ -37,19 +38,22 @@ impl Chat {
                     self.history(Anchor::Around(target.clone()));
                     self.app.timeline.jump_to(target);
                 }
-                self.app.timeline.newer = self.app.anchor != Anchor::Latest && page.newer;
-                let activity = page.activity;
-                let page = page.history;
-                if key.anchor == Anchor::Latest && self.app.timeline.advances(page.items.last()) {
+                if key.anchor == Anchor::Latest
+                    && self.app.timeline.advances(page.history.items.last())
+                {
                     crate::forge::preview::github::activity(&self.ctx, &key.stream);
                 }
-                if self.countdowns.follow(&page.items) {
+                if self.countdowns.follow(&page.history.items) {
                     self.save_countdowns();
                 }
                 if !self.app.is_group()
                     && let Some(identity) =
                         self.app.workspace.as_ref().map(|w| &w.identity.identity)
-                    && let Some(other) = page.items.iter().find(|item| &item.author != identity)
+                    && let Some(other) = page
+                        .history
+                        .items
+                        .iter()
+                        .find(|item| &item.author != identity)
                 {
                     let label = literal(short(&other.author), false);
                     if let std::collections::hash_map::Entry::Vacant(entry) =
@@ -59,7 +63,9 @@ impl Chat {
                         self.app.rebuild_sidebar();
                     }
                 }
-                self.app.timeline.accept_with_activity(page, activity);
+                self.app
+                    .timeline
+                    .refresh_history(page, key.anchor == Anchor::Latest);
                 self.watch_references();
                 self.request_originals();
             }
@@ -90,11 +96,11 @@ impl Chat {
                 self.select(Stream::main(key.stream.channel));
             }
             Err(error) => {
-                if matches!(key.anchor, Anchor::Around(_))
-                    || (key.stream.sub.is_some()
-                        && matches!(&error, airc_api::client::Error::Api(error) if error.code == airc_api::api::code::NOT_FOUND))
+                if (matches!(key.anchor, Anchor::Around(_)) || key.stream.sub.is_some())
+                    && matches!(&error, airc_api::client::Error::Api(error) if error.code == airc_api::api::code::NOT_FOUND)
                 {
                     self.app.timeline.reset(false);
+                    self.app.timeline.history.browsing = true;
                 }
                 self.app.page_error = Some(error_text(&error));
             }
@@ -122,7 +128,6 @@ impl Chat {
             }
             Ok(_) => thread.error = Some("This message belongs to another stream.".into()),
             Err(error) => {
-                thread.timeline.reset(false);
                 thread.error = Some(error_text(&error));
             }
         }
@@ -270,7 +275,10 @@ impl Chat {
 
     pub(super) fn show_latest(&mut self) {
         self.app.pending_jump = None;
-        if self.app.anchor != Anchor::Latest {
+        if self.app.anchor != Anchor::Latest
+            || self.app.timeline.history.browsing
+            || self.app.timeline.newer
+        {
             self.history(Anchor::Latest);
         } else {
             self.app.timeline.jump_latest();
@@ -307,12 +315,121 @@ impl Chat {
         }
     }
 
-    pub(super) fn page_thread(&mut self, before: Option<u64>, after: Option<u64>) {
-        if let Some(thread) = &mut self.app.thread {
-            thread.key.before = before;
-            thread.key.after = after;
-            thread.timeline.reset(after.is_none());
-            self.thread_poll.invalidate();
+    pub(super) fn extend_history(
+        &mut self,
+        edge: Edge,
+        position: u64,
+        follow: bool,
+        in_thread: bool,
+    ) {
+        if !self.app.online {
+            return;
+        }
+        self.lookup_serial += 1;
+        let serial = self.lookup_serial;
+        let request = if in_thread {
+            let Some(thread) = self.app.thread.as_mut() else {
+                return;
+            };
+            let Some(root) = &thread.root else {
+                return;
+            };
+            let mut key = thread.key.clone();
+            key.message.clone_from(root);
+            key.before = (edge == Edge::Earlier).then_some(position);
+            key.after = (edge == Edge::Newer).then_some(position);
+            HistoryRequest::Thread(key)
+        } else {
+            let Some(mut key) = self.app.page_key() else {
+                return;
+            };
+            key.anchor = match edge {
+                Edge::Earlier => Anchor::Before(position),
+                Edge::Newer => Anchor::After(position),
+            };
+            HistoryRequest::Conversation(key)
+        };
+        let Some(timeline) = self.open_history(in_thread) else {
+            return;
+        };
+        if !timeline.history.request(edge, serial) {
+            return;
+        }
+        if !self.lookup(Query::History(serial, edge, position, follow, request))
+            && let Some(timeline) = self.open_history(in_thread)
+        {
+            timeline.history.receive(edge, serial, false);
+        }
+        self.ctx.request_repaint();
+    }
+
+    pub(super) fn receive_history(
+        &mut self,
+        serial: u64,
+        edge: Edge,
+        position: u64,
+        follow: bool,
+        in_thread: bool,
+        result: Result<Page, Error>,
+    ) {
+        let Some(timeline) = self.open_history(in_thread) else {
+            return;
+        };
+        if !timeline.history.receive(edge, serial, result.is_ok()) {
+            return;
+        }
+        if let Ok(page) = result {
+            if timeline.extend_history(page, edge, position, follow, serial) {
+                timeline.history.browsing = false;
+                timeline.history.awaiting_live = true;
+                if in_thread {
+                    let thread = self.app.thread.as_mut().expect("open thread");
+                    if let Some(root) = &thread.root {
+                        thread.key.message.clone_from(root);
+                    }
+                    self.thread_poll.invalidate();
+                } else {
+                    self.app.anchor = Anchor::Latest;
+                    self.page_poll.invalidate();
+                }
+            }
+            self.watch_references();
+            self.request_originals();
+        }
+        self.ctx.request_repaint();
+    }
+
+    pub(super) fn receive_retained(
+        &mut self,
+        key: crate::daemon::RetainedHistory,
+        result: Result<Vec<Page>, Error>,
+    ) {
+        let thread = matches!(key.request, HistoryRequest::Thread(_));
+        let valid = self.app.retained_key(thread).is_some_and(|current| {
+            current.generation == key.generation
+                && current.request == key.request
+                && key
+                    .ranges
+                    .iter()
+                    .all(|range| current.ranges.contains(range))
+        });
+        if !valid {
+            return;
+        }
+        if let Ok(pages) = result
+            && let Some(timeline) = self.open_history(thread)
+        {
+            timeline.refresh_retained(&key.ranges, pages);
+            self.watch_references();
+            self.request_originals();
+        }
+    }
+
+    fn open_history(&mut self, in_thread: bool) -> Option<&mut crate::timeline::Timeline> {
+        if in_thread {
+            Some(&mut self.app.thread.as_mut()?.timeline)
+        } else {
+            Some(&mut self.app.timeline)
         }
     }
 

@@ -2,7 +2,7 @@
 
 use super::{Journal, Outcome, records};
 use crate::tests::scalar;
-use crate::{Change, Contents, Error};
+use crate::{COMPRESS_FROM, Change, Contents, Error, LEVEL};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 use std::path::{Path, PathBuf};
@@ -17,6 +17,20 @@ const KEPT: &[u8] = b"header:";
 
 /// The length of the shortest part of a body that the erasure steps find.
 const PART: usize = 16;
+
+/// Bytes that the store's zstd level shortens, but by less than an eighth:
+/// incompressible bytes whose last sixteenth repeats their start.
+fn slightly_repeating(len: usize) -> Vec<u8> {
+    let repeated = len / 16;
+    let mut value = noise(len - repeated);
+    value.extend_from_within(..repeated);
+    let compressed = zstd::bulk::compress(&value, LEVEL).unwrap().len();
+    assert!(
+        compressed < len && compressed > len - len / 8,
+        "{compressed} bytes from {len}"
+    );
+    value
+}
 
 /// Incompressible bytes from a fixed seed.
 fn noise(len: usize) -> Vec<u8> {
@@ -182,11 +196,27 @@ fn private_append_result(s: &mut Journal, expected: String) {
     regex = r#"^the log gives (?:(the private state|join progress) "([^"]+)"|no join progress)$"#
 )]
 fn private_value(s: &mut Journal, item: String, value: String) {
-    let key: &[u8] = match item.as_str() {
+    let actual = s.log.as_ref().unwrap().private(private_key(&item)).unwrap();
+    let expected = (!item.is_empty()).then(|| value.into_bytes());
+    assert_eq!(actual, expected, "{item}");
+}
+
+/// The key of a private value the steps name; join progress when empty.
+fn private_key(item: &str) -> &'static [u8] {
+    match item {
         "the private state" => b"private",
         _ => b"progress",
-    };
-    let actual = s.log.as_ref().unwrap().private(key).unwrap();
+    }
+}
+
+/// Reads one private value with [`crate::read_private`], after the caller
+/// closed the log.
+#[then(
+    regex = r#"^a read of the closed journal gives (?:(the private state|join progress) "([^"]+)"|no join progress)$"#
+)]
+fn closed_private_value(s: &mut Journal, item: String, value: String) {
+    s.log = None;
+    let actual = crate::read_private(&s.path, private_key(&item)).unwrap();
     let expected = (!item.is_empty()).then(|| value.into_bytes());
     assert_eq!(actual, expected, "{item}");
 }
@@ -209,17 +239,26 @@ fn stored_body(s: &mut Journal, location: String) {
     s.body = Some(body);
 }
 
+/// A checkpoint value: a quoted literal, or generated data of two SQLite
+/// pages, or of the length the step names relative to the compression
+/// threshold.
 #[given(
-    regex = r#"^the caller writes the checkpoint ("[^"]*"|with (?:incompressible|repeating) data)( with these row changes:)?$"#
+    regex = r#"^the caller writes the checkpoint ("[^"]*"|with (?:incompressible|repeating|slightly repeating) data)(?: of the compression threshold( - 1)? bytes)?( with these row changes:)?$"#
 )]
 #[when(
-    regex = r#"^the caller writes the checkpoint ("[^"]*"|with (?:incompressible|repeating) data)( with these row changes:)?$"#
+    regex = r#"^the caller writes the checkpoint ("[^"]*"|with (?:incompressible|repeating|slightly repeating) data)(?: of the compression threshold( - 1)? bytes)?( with these row changes:)?$"#
 )]
-fn checkpoint(s: &mut Journal, value: String, table: String, step: &Step) {
-    // Span two SQLite pages in both compression cases.
+fn checkpoint(s: &mut Journal, value: String, below: String, table: String, step: &Step) {
+    let length = if step.value.contains(" of the compression threshold") {
+        COMPRESS_FROM - usize::from(!below.is_empty())
+    } else {
+        // Span two SQLite pages.
+        2 * page_size(s)
+    };
     let value = match value.as_str() {
-        "with incompressible data" => noise(2 * page_size(s)),
-        "with repeating data" => (0..34u8).cycle().take(2 * page_size(s)).collect(),
+        "with incompressible data" => noise(length),
+        "with repeating data" => (0..34u8).cycle().take(length).collect(),
+        "with slightly repeating data" => slightly_repeating(length),
         literal => Vec::from(literal.trim_matches('"')),
     };
     assert_eq!(step.table.is_some(), !table.is_empty());

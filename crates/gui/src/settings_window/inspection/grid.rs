@@ -1,14 +1,39 @@
 //! The grid never allocates one widget per event in the capture.
 use std::cmp::Ordering;
 
-use super::{
-    DaemonPane, Inspector, Position, Size, View,
-    legend::{SWATCHES, highlight},
-};
+use super::{DaemonPane, Inspector, Position, Size, View, legend::highlight};
 use crate::theme::{self, TEXT, caption, literal, short};
 use egui::{
     Align, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Span {
+    #[default]
+    Recent,
+    FiveMinutes,
+    Available,
+}
+
+impl Span {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Recent => "30 seconds",
+            Self::FiveMinutes => "Five minutes",
+            Self::Available => "Available capture",
+        }
+    }
+
+    pub fn start(self, capture: &super::Capture, to: u64) -> u64 {
+        match self {
+            Self::Recent => to.saturating_sub(30_000),
+            Self::FiveMinutes => to.saturating_sub(300_000),
+            Self::Available => capture
+                .get(capture.first())
+                .map_or(to, |first| first.at_ms.min(to)),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Grid {
@@ -164,7 +189,18 @@ impl Inspector {
                 Sense::click(),
             );
             let category = self.view.category(&event.event);
-            let fill = SWATCHES[category];
+            let (fill, dimension) = self.colour(event);
+            let failed = self.index.finished.get(&seq).is_some_and(|&(_, ok)| !ok);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    format!(
+                        "{} · {dimension} · Event {seq}",
+                        self.view.legend()[category]
+                    ),
+                )
+            });
             let selected = self.position.selected == Some(seq) || response.has_focus();
             ui.painter().rect_filled(
                 cell,
@@ -175,6 +211,17 @@ impl Inspector {
                     fill
                 },
             );
+            if failed {
+                for slope in [-1., 1.] {
+                    ui.painter().line_segment(
+                        [
+                            cell.center() + vec2(-3., -3. * slope),
+                            cell.center() + vec2(3., 3. * slope),
+                        ],
+                        Stroke::new(1.5, theme::BACKGROUND),
+                    );
+                }
+            }
             if selected {
                 ui.painter().rect_stroke(
                     cell,
@@ -194,9 +241,9 @@ impl Inspector {
             }
             response.on_hover_ui(|ui| {
                 ui.label(format!(
-                    "{} · {} · #{}",
+                    "{} · {dimension} · {} · #{}",
                     self.view.legend()[category],
-                    crate::time::stamp(event.at_ms),
+                    self.stamp(event.at_ms),
                     seq
                 ));
             });
@@ -219,6 +266,7 @@ impl Inspector {
                     .size(16.)
                     .color(TEXT),
             );
+            self.colours.select(ui, self.view);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.lane.is_some() {
                     if ui.button("All lanes").clicked() {
@@ -227,14 +275,20 @@ impl Inspector {
                     }
                     ui.label(caption(literal(short(&self.peer), false)));
                 } else if self.view == View::Exchange {
+                    if !self.peer.is_empty() && ui.button("All peers").clicked() {
+                        self.peer.clear();
+                        self.reset();
+                        self.reindex();
+                    }
                     let previous = self.peer.clone();
                     egui::ComboBox::from_id_salt("activity-peer")
                         .selected_text(if self.peer.is_empty() {
-                            "No peer".to_owned()
+                            "All peers".to_owned()
                         } else {
                             literal(short(&self.peer), false)
                         })
                         .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.peer, String::new(), "All peers");
                             for peer in self.index.peers.keys() {
                                 ui.selectable_value(
                                     &mut self.peer,
@@ -266,6 +320,7 @@ impl Inspector {
                 }
             });
         });
+        self.colours.key(ui);
     }
 
     fn rate(&self) -> String {
@@ -274,7 +329,7 @@ impl Inspector {
         } else if self.paused.is_some() {
             "Paused".to_owned()
         } else {
-            format!("{} / sec", self.volumes[30])
+            format!("{} in the latest bin", self.volumes[30])
         }
     }
 
@@ -507,7 +562,8 @@ impl Inspector {
                 ui.set_width(ui.available_width());
                 self.toolbar(ui, daemon);
                 let width = ui.available_width();
-                let wide = width >= 400.;
+                let overview = self.view == View::Exchange && self.peer.is_empty();
+                let wide = width >= 400. && !overview;
                 let grid_width = if wide { width - 130. } else { width };
                 let expanded =
                     self.lane.is_some() || matches!(self.view, View::Messages | View::Journal);
@@ -525,6 +581,26 @@ impl Inspector {
                                 page = Some(current);
                             } else if self.view == View::Queue {
                                 measure = self.queue_rows(ui, grid_width, daemon);
+                            } else if self.peer.is_empty() {
+                                let peers = self.peer_overview(ui, daemon);
+                                measure = (peers, "Peers", self.span.label().into());
+                                if peers > 4 {
+                                    let pages = peers.div_ceil(4);
+                                    ui.horizontal(|ui| {
+                                        if let Some(page) = pager(
+                                            ui,
+                                            self.queue_page.checked_sub(1),
+                                            (self.queue_page + 1 < pages)
+                                                .then_some(self.queue_page + 1),
+                                        ) {
+                                            self.queue_page = page;
+                                        }
+                                        ui.label(caption(format!(
+                                            "Peers {} / {pages}",
+                                            self.queue_page + 1
+                                        )));
+                                    });
+                                }
                             } else {
                                 measure = self.exchange_rows(ui, grid_width);
                             }
@@ -545,7 +621,7 @@ impl Inspector {
                         });
                     }
                 });
-                if !wide {
+                if !wide && !overview {
                     ui.label(caption(format!(
                         "{} {} · {}",
                         measure.0, measure.1, measure.2
@@ -634,15 +710,18 @@ impl Inspector {
     }
 
     pub(super) fn timeline(&mut self, ui: &mut Ui) {
+        let end = self.data.now;
+        let start = self.span.start(&self.data, end);
+        let unit = end.saturating_sub(start).div_ceil(30).max(1);
         ui.horizontal(|ui| {
             ui.set_height(CONTROL_SIZE.y);
-            ui.label(caption(crate::time::stamp(self.at())));
+            ui.label(caption(self.stamp(self.at())));
             let width = ui.available_width() - CONTROL_SIZE.x - ui.spacing().item_spacing.x;
             let (rect, response) =
                 ui.allocate_exact_size(vec2(width.max(70.), 26.), Sense::click_and_drag());
             let stride = rect.width() / 31.;
             let max = *self.volumes.iter().max().unwrap_or(&0);
-            let offset = (self.data.now.saturating_sub(self.at()) / 1000).min(30) as usize;
+            let offset = (self.data.now.saturating_sub(self.at()) / unit).min(30) as usize;
             let palette = theme::palette();
             let bar_fill = palette.surface();
             for (i, &n) in self.volumes.iter().enumerate() {
@@ -684,12 +763,49 @@ impl Inspector {
             }
             if response.clicked() || response.dragged() {
                 if let Some(pos) = response.interact_pointer_pos() {
-                    let seconds = 30 - (((pos.x - rect.left()) / stride) as u64).min(30);
-                    self.seek((seconds > 0).then(|| self.data.now.saturating_sub(seconds * 1000)));
+                    let bins = 30 - (((pos.x - rect.left()) / stride) as u64).min(30);
+                    let at = self.data.now.saturating_sub(bins * unit);
+                    let range = ui.input(|input| input.modifiers.shift);
+                    if range {
+                        let anchor = *self.drag_start.get_or_insert(at);
+                        self.selected_start = Some(at.min(anchor));
+                        self.seek(Some(at.max(anchor)));
+                    } else {
+                        self.selected_start = None;
+                        self.seek((bins > 0).then_some(at));
+                    }
                 } else if response.clicked() {
                     // Keyboard and accessibility activation have no pointer position.
                     self.seek(None);
                 }
+            }
+            if !response.dragged() && !response.is_pointer_button_down_on() {
+                self.drag_start = None;
+            }
+            if let Some(selected) = self.selected_start {
+                let start_bin = self.data.now.saturating_sub(selected) / unit;
+                let x = rect.left() + stride * (30_u64.saturating_sub(start_bin)) as f32;
+                ui.painter()
+                    .vline(x, rect.y_range(), Stroke::new(1.5, theme::accent()));
+            }
+            for &sequence in self.data.offline_gaps.keys() {
+                if let Some(event) = self.data.get(sequence) {
+                    let bin = end.saturating_sub(event.at_ms) / unit;
+                    if bin <= 30 {
+                        let x = rect.left() + stride * (30 - bin) as f32;
+                        ui.painter()
+                            .vline(x, rect.y_range(), Stroke::new(1., theme::WARNING));
+                    }
+                }
+            }
+            if self.data.quiet_before(start)
+                && self.data.first() > 1
+                && let Some(first) = self.data.get(self.data.first())
+            {
+                let mark = self.data.now.saturating_sub(first.at_ms) / unit;
+                let x = rect.left() + stride * (30_u64.saturating_sub(mark)) as f32;
+                ui.painter()
+                    .vline(x, rect.y_range(), Stroke::new(1., theme::WARNING));
             }
             let at_end = response
                 .hover_pos()
@@ -697,11 +813,31 @@ impl Inspector {
             response.on_hover_text(if at_end {
                 "Return to live activity"
             } else if self.view == View::Queue {
-                "Outbound submissions each second · last 30 s"
+                "Outbound submissions during the selected interval"
             } else {
-                "Events each second · last 30 s"
+                "Events during the interval · Shift-drag to select a range"
             });
             self.playback_button(ui);
+        });
+        ui.horizontal_wrapped(|ui| {
+            let previous = self.span;
+            egui::ComboBox::from_id_salt("activity-span")
+                .selected_text(self.span.label())
+                .show_ui(ui, |ui| {
+                    for span in [Span::Recent, Span::FiveMinutes, Span::Available] {
+                        ui.selectable_value(&mut self.span, span, span.label());
+                    }
+                });
+            if self.span != previous {
+                self.selected_start = None;
+                self.reindex();
+            }
+            if ui.button("Previous event").clicked() {
+                self.step(false);
+            }
+            if ui.button("Next event").clicked() {
+                self.step(true);
+            }
         });
     }
 }
@@ -779,7 +915,9 @@ fn playback_stays_on_the_right_and_the_last_bar_resumes_live_activity() {
         let button = rects.clone().find(|r| r.size() == CONTROL_SIZE).unwrap();
         assert!((button.right() - right).abs() < 1.);
         let last_bar = rects
-            .rfind(|r| r.height() <= 24. && r.width() > 5.)
+            .rfind(|r| {
+                r.height() <= 24. && r.width() > 5. && button.y_range().contains(r.center().y)
+            })
             .unwrap();
         assert!(last_bar.right() < button.left());
         (button.center(), last_bar.center())

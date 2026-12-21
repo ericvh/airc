@@ -179,7 +179,10 @@ async fn a_failed_dial_queues_no_sync_and_a_corrected_address_syncs() {
     .await
     .expect("dial failure");
     let activity: DaemonActivity = hub
-        .request(Request::DaemonActivity(op::DaemonActivity { after: None }))
+        .request(Request::DaemonActivity(op::DaemonActivity {
+            after: None,
+            participants: None,
+        }))
         .await;
     assert!(
         !activity
@@ -201,7 +204,7 @@ async fn a_failed_dial_queues_no_sync_and_a_corrected_address_syncs() {
             hub.call(json!({"op":"peer_add", "addr":address})).await;
             loop {
                 let activity: DaemonActivity =
-                    hub.request(Request::DaemonActivity(op::DaemonActivity { after: None })).await;
+                    hub.request(Request::DaemonActivity(op::DaemonActivity { after: None, participants: None })).await;
                 if activity.events.iter().any(|e| {
                     matches!(&e.event, DaemonEventKind::Sending(p)
                         if p.frame == "sync" && p.peer == expected)

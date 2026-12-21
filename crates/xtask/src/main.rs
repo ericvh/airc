@@ -64,6 +64,18 @@ const FEATURES: &[Features] = &[
         test: &["--test", "sim", "behaviour::gherkin::scenarios"],
     },
     Features {
+        name: "net",
+        selector: "AIRC_NET_SCENARIO",
+        package: "airc-net",
+        test: &[
+            "--features",
+            "test-utils",
+            "--test",
+            "behaviour",
+            "scenarios",
+        ],
+    },
+    Features {
         name: "relay",
         selector: "AIRC_NODE_RELAY_SCENARIO",
         package: "airc-node",
@@ -115,6 +127,12 @@ const FEATURES: &[Features] = &[
         name: "crypto",
         selector: "AIRC_CRYPTO_SCENARIO",
         package: "airc-crypto",
+        test: &["--test", "behaviour", "scenarios"],
+    },
+    Features {
+        name: "api",
+        selector: "AIRC_API_SCENARIO",
+        package: "airc-api",
         test: &["--test", "behaviour", "scenarios"],
     },
     Features {

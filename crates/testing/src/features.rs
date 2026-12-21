@@ -43,7 +43,7 @@ where
         }
     }
 
-    /// Leaves out features whose path contains the directory `name`.
+    /// Leaves out features under the immediate child directory `name`.
     ///
     /// Two runners can share one features tree when each owns a different
     /// subdirectory.
@@ -51,6 +51,16 @@ where
     pub fn skip_directory(mut self, name: &'static str) -> Self {
         self.skip_directory = Some(name);
         self
+    }
+
+    /// Reports the step inventory for the same feature files this runner owns.
+    pub fn report_step_usage(&self) {
+        crate::step_usage::report_excluding::<W>(
+            &self.features,
+            self.skip_directory
+                .map(|name| self.features.join(name))
+                .as_deref(),
+        );
     }
 
     /// Runs `after` once each scenario ends, with its state and whether every
@@ -80,6 +90,12 @@ where
         let tag = selected_tag(selector);
         let filter_tag = tag.clone();
         let place = features.display().to_string();
+        let excluded = skip_directory.map(|name| {
+            features
+                .canonicalize()
+                .unwrap_or_else(|_| features.clone())
+                .join(name)
+        });
         // On the heap: a scenario's state and steps, kept inline, fill the
         // 2 MiB stack of a test thread in debug builds.
         let result = Box::pin(
@@ -96,7 +112,12 @@ where
                 })
                 .filter_run(features, move |feature, rule, scenario| {
                     runs_here(feature, rule, scenario)
-                        && skip_directory.is_none_or(|name| !in_directory(feature, name))
+                        && excluded.as_ref().is_none_or(|path| {
+                            feature
+                                .path
+                                .as_ref()
+                                .is_none_or(|file| !file.starts_with(path))
+                        })
                         && filter_tag
                             .as_deref()
                             .is_none_or(|tag| tagged(feature, rule, scenario, tag))
@@ -163,14 +184,6 @@ pub(crate) fn runs_here(
     PLATFORMS
         .iter()
         .all(|(platform, host)| *host || !tagged(feature, rule, scenario, platform))
-}
-
-/// Whether the feature file sits under a directory named `name`.
-fn in_directory(feature: &gherkin::Feature, name: &str) -> bool {
-    feature.path.as_ref().is_some_and(|path| {
-        path.components()
-            .any(|component| component.as_os_str() == name)
-    })
 }
 
 /// Whether the scenario, its rule, or its feature carries `tag`.
