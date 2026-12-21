@@ -48,6 +48,10 @@ class ReportTests(TestCase):
         self.assertEqual(row["held"], 1)
         self.assertEqual(row["person_turns"], 1)
         self.assertEqual((row["responses"], row["unanswered"]), (1, 2))
+        self.assertEqual(row["unavailable_history"], 0)
+        self.assertEqual(row["unavailable_history_list"], [])
+        self.assertEqual(row["responses"] + row["unanswered"] + row["unavailable_history"],
+                         row["arrivals"])
         self.assertEqual(row["response_median_s"], 11.0)
         self.assertEqual(row["sent_to_response_median_s"], 12.0)
         self.assertEqual((row["signalled_tokens"], row["signalled_tokens_missing"]), (700, 0))
@@ -57,6 +61,38 @@ class ReportTests(TestCase):
 
     def test_a_log_without_a_binding_has_no_row(self):
         self.assertIsNone(session(self.events[1:], self.channel.get))
+
+    def test_an_arrival_missing_from_history_is_unavailable(self):
+        events = [self.events[0], {"t": 101, "event": "arrival", "message": "missing"}]
+        row = session(events, lambda channel: [])
+        self.assertEqual(row["arrivals"], 1)
+        self.assertEqual((row["responses"], row["unanswered"]), (0, 0))
+        self.assertEqual(row["unavailable_history"], 1)
+        self.assertEqual(row["unavailable_history_list"], ["missing"])
+        self.assertEqual(row["response_list"], [])
+        self.assertIsNone(row["response_median_s"])
+        self.assertIsNone(row["response_max_s"])
+        self.assertIsNone(row["sent_to_response_median_s"])
+        self.assertIsNone(row["sent_to_response_max_s"])
+
+    def test_mixed_arrivals_account_for_every_logged_arrival(self):
+        channel = {"ch:a": [entry("m1", PEER, 100), entry("r1", ME, 112),
+                            entry("m2", PEER, 200)]}
+        events = [self.events[0],
+                  {"t": 101, "event": "arrival", "message": "m1"},
+                  {"t": 201, "event": "arrival", "message": "m2"},
+                  {"t": 301, "event": "arrival", "message": "gone"}]
+        row = session(events, channel.get)
+        self.assertEqual(row["arrivals"], 3)
+        self.assertEqual((row["responses"], row["unanswered"], row["unavailable_history"]),
+                         (1, 1, 1))
+        self.assertEqual(row["responses"] + row["unanswered"] + row["unavailable_history"],
+                         row["arrivals"])
+        self.assertEqual(row["unavailable_history_list"], ["gone"])
+        self.assertEqual(row["response_list"],
+                         [{"message": "m1", "reply": "r1", "s": 11.0}])
+        self.assertEqual(row["response_median_s"], 11.0)
+        self.assertEqual(row["sent_to_response_median_s"], 12.0)
 
     def test_response_starts_at_the_receivers_observation(self):
         channel = {"ch:a": [entry("m1", PEER, 100), entry("r0", ME, 105), entry("r1", ME, 111)]}

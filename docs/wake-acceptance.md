@@ -140,8 +140,13 @@ on the sender for round trip. Each difference uses one clock. These
 measurements include time before an agent observes the request.
 
 The adapter report separately estimates responses from the launcher's
-observation to the next post, regardless of reply links. It scans all
-history for round trips and needs `arrived_ms` for them. Where available,
+observation to the next post, regardless of reply links. An arrival whose
+message ID is absent from that history is counted as `unavailable_history`,
+listed in `unavailable_history_list`, and left out of those latency samples.
+A readable request with no later response is `unanswered`. Responses,
+unanswered arrivals and arrivals with unavailable history together account
+for every logged arrival. The report scans all history for round trips and
+needs `arrived_ms` for them. Where available,
 `python3 scripts/examples/wake_report.py --combine wake-*.json` estimates
 two-way delivery from matching round trips and observed responses. Keep
 these estimates separate from the manual comparison.
