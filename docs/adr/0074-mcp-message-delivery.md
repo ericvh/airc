@@ -18,7 +18,8 @@ Shared daemon mutes replace the client-local rules in
 [ADR 0034](0034-desktop-notifications.md).
 An [amendment proposed on 2026-12-18](#proposed-amendment-wake-sessions-that-a-person-also-drives)
 plans wake-up for interactive sessions and delivery during an active turn.
-It is not implemented.
+Its first three steps are implemented: active-turn waits, the Codex trials,
+and a shared mode of the example Codex client.
 
 ## Context
 
@@ -286,7 +287,8 @@ CLI consumer.
 
 ### Proposed amendment: wake sessions that a person also drives
 
-Proposed on 2026-12-18. Not implemented. Tracked in
+Proposed on 2026-12-18. Steps 1 to 3 are implemented; steps 4 to 6 are
+not. Tracked in
 [#82](https://github.com/hugoferreira/airc/issues/82) and
 [#83](https://github.com/hugoferreira/airc/issues/83).
 
@@ -318,12 +320,22 @@ what the 0.175.0 schema offered:
 The schema does not establish whether an interactive `codex` session runs
 on the shared daemon, how the submission queue orders input from two
 clients, or whether a supervising thread is idle while its subagents run.
+The [shared session trials](#shared-session-trials) answered these
+questions on 2026-12-18: an interactive session runs on the shared daemon
+and accepts a turn from a second client; input from either client while a
+turn runs joins that turn; and a supervisor is idle while its subagents run
+unless it waits for them with `wait_agent`.
 
 The plan, in order:
 
 1. **Active-turn waits.** The cooperation skill keeps a turn open on
    `inbox_wait` while a reply it needs is outstanding, bounded by a
-   deadline or cancellation. This needs no host change.
+   deadline or cancellation. The operator can also request
+   [bounded listening](../mcp.md#listen-during-an-active-turn) for unsolicited
+   work during one turn. It renews waits after quiet intervals and completed
+   requests. This needs no host change. The cost is a continued turn and
+   possible model calls after each wait. A completed turn still needs a host
+   route for idle delivery.
 2. **Trials on Codex CLI 0.177.4.** With disposable identities, record:
    whether an interactive session is listed by `thread/loaded/list` to a
    second client through `proxy`, and whether that client's `turn/start`
@@ -348,6 +360,8 @@ The plan, in order:
 6. **Acceptance.** Repeat the four-agent release of #31 without manual
    prompts. Measure manual interventions, time from arrival to response,
    model tokens spent waiting, and wake-ups that found nothing to do.
+   [Compare both configurations](../wake-acceptance.md) with matched work
+   and separate quiet periods. Live listening results are pending.
 
 Claude Code stays on active-turn catch-up until its Channels route is
 verified for interactive sessions. A host that subscribes to the inbox
@@ -499,6 +513,55 @@ for this process and verifies the thread has only AiRC enabled before
 submitting the first turn. An existing registration named `airc` causes
 the test to stop. For signed-in Claude Code use `--live --host-login`
 only if the operator accepts the host subprocess exception above.
+
+### Shared session trials
+
+On 2026-12-18 on macOS, an interactive `codex` session, a second App Server
+client on the daemon's control socket and a local Responses fixture ran
+under a disposable `CODEX_HOME`. The fixture answers the latest user input.
+The first connection reported Codex 0.177.4.
+
+- **Second client.** The session ran on the shared daemon. The second client
+  listed its thread with `thread/loaded/list` and read `idle`. Its
+  `turn/start` with a text input ran a turn that the session showed, input
+  and reply, and the model request carried the earlier conversation.
+- **Input while a turn runs.** `turn/start` during the person's turn returned
+  that turn, still in progress, and its input joined it. The session showed
+  one reply, to the later input. Text typed into the session during a turn
+  that the second client started was queued "after next tool call" and
+  joined that turn.
+- **`turn/steer`.** On an idle thread it failed with "no active turn to
+  steer". With a stale `expectedTurnId` it failed and named the active turn.
+  With the active turn's ID it added the input to that turn.
+- **Subagents.** A parent that called `spawn_agent` and ended its turn read
+  `idle` while the subagent ran for 20 s. The subagent's completion started
+  no turn in the parent. A parent that called `wait_agent` stayed `active`
+  until the wait returned and received the completion as a
+  `<subagent_notification>` input inside the turn.
+- **SharedCodex.** [`check_shared_wake.py`](../../scripts/examples/check_shared_wake.py)
+  runs a disposable AiRC daemon, the app-server daemon and an interactive
+  session in tmux. An addressed message woke the idle session, which showed
+  the fixed signal. A message during the person's turn was held until the
+  thread was idle, then signalled once. Both checks passed twice on Codex
+  0.177.4. The 32 adapter controls in `test_airc_wake.py` passed, including
+  the shared client's.
+- **Launcher and report.** The check now runs
+  [`airc_shared_wake.py`](../../scripts/examples/airc_shared_wake.py) with two
+  senders and summarizes its log with
+  [`wake_report.py`](../../scripts/examples/wake_report.py). A second client
+  receives a thread's turn and token events only after `thread/resume`;
+  without it, only status changes arrive. After `thread/resume` the session
+  kept showing signals and running the person's turns. The check passed on
+  Codex 0.177.4: both senders were signalled, the message during the
+  person's turn was held, and the report counted two arrivals, two signals,
+  one person turn and two wake-ups that wrote nothing. The launcher's
+  reconnect and rebind paths were not exercised.
+
+The daemon's updater installed Codex 0.179.0 during the exploratory runs,
+and the `wait_agent` run reported 0.179.0. The runs between the first
+connection and that one did not record their version. The fixture cannot
+show how a real model answers two inputs that join one turn, and no run
+used a signed-in session.
 
 ### Tool-only trials
 

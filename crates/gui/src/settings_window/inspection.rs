@@ -1,8 +1,12 @@
 //! Daemon activity inside Settings. A block is a sequence in one daemon
 //! run. Pinning the page and pausing the clock are independent.
 mod capture;
+mod colour;
 mod grid;
 mod legend;
+mod participant_activity;
+mod snapshot;
+mod summary;
 #[cfg(test)]
 mod tests;
 
@@ -61,9 +65,39 @@ pub(super) struct Inspector {
     through: Option<u64>,
     replay: Option<Instant>,
     volumes: [usize; 31],
+    pressure: summary::Pressure,
+    participants: participant_activity::Participants,
+    colours: colour::Colours,
+    peer_sort: summary::Sort,
+    problems: bool,
+    problem_counts: (usize, usize),
+    slow_after_ms: u64,
+    span: grid::Span,
+    selected_start: Option<u64>,
+    drag_start: Option<u64>,
+    file_choice: Option<snapshot::Choice>,
+    snapshot_preview: Option<snapshot::Preview>,
+    file_error: Option<String>,
+    file_job: Option<snapshot::FileJob>,
+    relative_clock: bool,
+    offline: Option<Box<Self>>,
 }
 
 impl Inspector {
+    fn stamp(&self, at: u64) -> String {
+        if self.relative_clock {
+            format!("+{}.{:03} s", at / 1000, at % 1000)
+        } else {
+            crate::time::stamp(at)
+        }
+    }
+
+    fn scope_start(&self, at: u64) -> u64 {
+        self.selected_start
+            .unwrap_or_else(|| self.span.start(&self.data, at))
+            .min(at)
+    }
+
     fn at(&self) -> u64 {
         self.paused.unwrap_or(self.data.now)
     }
@@ -82,15 +116,22 @@ impl Inspector {
                     self.preview = Inventory::default();
                     self.preview_id = None;
                     self.legend = Default::default();
+                    self.colours = Default::default();
                     self.reset();
                     self.paused = None;
                     self.through = None;
                     self.replay = None;
                     self.peer.clear();
+                    self.participants = Default::default();
+                    self.problems = false;
+                    self.slow_after_ms = Self::initial_age();
                 }
                 self.error = None;
                 let changed = !page.events.is_empty() || self.data.run != page.run;
                 self.data.update(page);
+                if changed {
+                    self.colours.refresh(&self.data);
+                }
                 if self
                     .position
                     .selected
@@ -98,15 +139,17 @@ impl Inspector {
                 {
                     self.position = Position::default();
                 }
-                if changed {
+                if changed || self.paused.is_none() {
                     self.reindex();
-                } else if self.volumes.iter().any(|n| *n > 0) {
-                    self.volumes = self.volumes_for_view();
                 }
             }
             Some(Err(error)) => self.error = Some(error),
             None => {}
         }
+        self.advance_replay(ui);
+    }
+
+    fn advance_replay(&mut self, ui: &Ui) {
         if let Some(tick) = self.replay {
             if tick.elapsed() >= Duration::from_secs(1) {
                 self.through = None;
@@ -129,9 +172,26 @@ impl Inspector {
     }
 
     fn reindex(&mut self) {
+        if self.slow_after_ms == 0 {
+            self.slow_after_ms = Self::initial_age();
+        }
         self.index = self.data.index(self.at(), self.through);
-        if !self.index.peers.contains_key(&self.peer) {
-            self.peer = self.index.peers.keys().next().cloned().unwrap_or_default();
+        if !self.peer.is_empty() && !self.index.peers.contains_key(&self.peer) {
+            self.peer.clear();
+            self.lane = None;
+        }
+        let problems = std::mem::take(&mut self.problems);
+        if matches!(self.view, View::Queue | View::Exchange) {
+            let counts = summary::Pressure::measure(self);
+            self.problem_counts = (counts.slow, counts.failed);
+            self.problems = problems;
+            self.pressure = if problems {
+                summary::Pressure::measure(self)
+            } else {
+                counts
+            };
+        } else {
+            self.pressure = Default::default();
         }
         self.filter_index();
         self.volumes = self.volumes_for_view();
@@ -174,8 +234,22 @@ impl Inspector {
         self.reindex();
     }
     pub(super) fn show(&mut self, ui: &mut Ui, shown: &Shown<'_>, daemon: &DaemonPane) {
+        if self.offline.is_some() || !shown.online {
+            self.snapshot_controls(ui, shown.online);
+        }
+        if let Some(offline) = &mut self.offline {
+            offline.offline_board(ui, daemon);
+            return;
+        }
         let Some(workspace) = shown.workspace.filter(|_| shown.online) else {
-            *self = Self::default();
+            if !self.data.run.is_empty() {
+                self.data = Capture::default();
+                self.index = Index::default();
+                self.loading = Inventory::default();
+                self.preview = Inventory::default();
+                self.preview_id = None;
+                self.reset();
+            }
             ui.label(caption("Reconnect to inspect daemon activity."));
             return;
         };
@@ -188,6 +262,44 @@ impl Inspector {
                 workspace.identity.connected, workspace.identity.channels
             )));
         });
+        self.view_tabs(ui);
+        if let Some(error) = &self.error {
+            ui.label(RichText::new(literal(error, false)).color(theme::ERROR));
+            return;
+        }
+        if self.data.run.is_empty() {
+            ui.spinner();
+            return;
+        }
+        if matches!(self.view, View::Queue | View::Exchange) {
+            self.problems_picker(ui);
+            self.pressure_row(ui);
+            if self.view == View::Exchange {
+                self.network_efficiency(ui);
+            }
+        }
+        let selected = self.board(ui, daemon);
+        if let Some(seq) = selected
+            && self.data.get(seq).is_some()
+        {
+            rows::group(ui, |ui| self.detail(ui, shown, daemon, seq));
+        } else {
+            self.show_empty(ui);
+        }
+        self.timeline(ui);
+        self.snapshot_controls(ui, shown.online);
+        if self.view == View::Messages {
+            self.participant_activity(ui, shown);
+        }
+        if self.data.first() > 1 {
+            ui.label(caption(format!(
+                "Earlier activity has rolled off. Capture begins at event {}.",
+                self.data.first()
+            )));
+        }
+    }
+
+    fn view_tabs(&mut self, ui: &mut Ui) {
         if widgets::segments_sized(
             ui,
             32.,
@@ -212,31 +324,9 @@ impl Inspector {
             ],
         ) {
             self.reset();
+            self.colours.reset_mode();
             self.legend = Default::default();
             self.reindex();
-        }
-        if let Some(error) = &self.error {
-            ui.label(RichText::new(literal(error, false)).color(theme::ERROR));
-            return;
-        }
-        if self.data.run.is_empty() {
-            ui.spinner();
-            return;
-        }
-        let selected = self.board(ui, daemon);
-        self.timeline(ui);
-        if let Some(seq) = selected
-            && self.data.get(seq).is_some()
-        {
-            rows::group(ui, |ui| self.detail(ui, shown, daemon, seq));
-        } else {
-            self.show_empty(ui);
-        }
-        if self.data.first() > 1 {
-            ui.label(caption(format!(
-                "Earlier activity has rolled off. Capture begins at event {}.",
-                self.data.first()
-            )));
         }
     }
 
@@ -247,10 +337,14 @@ impl Inspector {
             ));
             return;
         }
+        if self.view == View::Exchange && self.peer.is_empty() && !self.pressure.peers.is_empty() {
+            return;
+        }
         ui.label(caption(match self.view {
             View::Messages => "No readable messages in this capture.",
             View::Journal => "No journal records in this capture.",
             View::Queue => "No outbound packets awaiting completion.",
+            View::Exchange if self.peer.is_empty() => "No peer traffic in this capture.",
             View::Exchange => "No packets for this peer at the selected time.",
         }));
     }
@@ -317,12 +411,7 @@ impl Inspector {
                 title = format!("{}   {route}", literal(&p.frame, false));
                 let state = if incoming {
                     if let Some(ids) = self.index.records.get(&seq) {
-                        links.push(("View message", View::Messages, ids[0]));
-                        if ids.len() == 1 {
-                            "Received".into()
-                        } else {
-                            format!("Received · {} messages", ids.len())
-                        }
+                        format!("Received · {} journal records", ids.len())
                     } else {
                         "Received".into()
                     }
@@ -341,6 +430,9 @@ impl Inspector {
                     format!("Pending for {} ms", self.at().saturating_sub(stamp))
                 };
                 text = format!("{state} · {} bytes", p.bytes);
+                if p.carried_truncated {
+                    text.push_str(" · Partial envelope list");
+                }
                 if let Some(v) = p.version {
                     text.push_str(&format!(" · Sync {v}"));
                 }
@@ -416,6 +508,54 @@ impl Inspector {
                 }
             }
         });
+        if let Some(ids) = self
+            .index
+            .records
+            .get(&seq)
+            .filter(|_| matches!(entry.event, Event::Received(_)))
+        {
+            let records = ids.len();
+            ui.collapsing(format!("Journal records ({records})"), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(("activity-records", seq))
+                    .max_height(120.0)
+                    .show_rows(ui, 22.0, records, |ui, rows| {
+                        for index in rows {
+                            let record = ids[index];
+                            if ui.link(format!("Journal event {record}")).clicked() {
+                                jump = Some((View::Journal, record));
+                            }
+                        }
+                    });
+            });
+        }
+        if let Event::Recorded {
+            message: Some(message),
+            ..
+        } = &entry.event
+            && let Some(sends) = self.index.attempts.get(message)
+        {
+            ui.collapsing(format!("Local send attempts ({})", sends.len()), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(("activity-attempts", seq))
+                    .max_height(120.0)
+                    .show_rows(ui, 22.0, sends.len(), |ui, rows| {
+                        for index in rows {
+                            let sending = sends[index];
+                            let (view, finish) =
+                                if let Some(&finished) = self.index.completions.get(&sending) {
+                                    (View::Exchange, finished)
+                                } else {
+                                    (View::Queue, sending)
+                                };
+                            if ui.link(format!("Send event {sending}")).clicked() {
+                                boundary = Some(finish);
+                                jump = Some((view, sending));
+                            }
+                        }
+                    });
+            });
+        }
         if let Some((view, n)) = jump {
             if let Some(seq) = boundary {
                 self.seek_event(seq);

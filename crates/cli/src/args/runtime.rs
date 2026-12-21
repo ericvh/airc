@@ -26,6 +26,9 @@ pub(crate) enum DaemonCommand {
         /// Last event sequence already read from this daemon run.
         #[arg(long)]
         after: Option<u64>,
+        /// Include visible participant observations from the last 30 seconds in JSON output.
+        #[arg(long)]
+        participants: bool,
     },
     /// Print the change counter of the daemon. Wait until it is different
     /// from --after.
@@ -193,6 +196,9 @@ pub(crate) enum MailboxCommand {
         /// report the stall.
         #[arg(long, value_name = "BYTES", default_value_t = airc_mailbox::DEFAULT_MAX_STORAGE)]
         max_storage: u64,
+        /// Listen for Prometheus scrapes on this address. Off by default.
+        #[arg(long, value_name = "HOST:PORT")]
+        metrics_listen: Option<std::net::SocketAddr>,
         #[command(flatten)]
         transport: RunArgs,
     },

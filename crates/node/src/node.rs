@@ -1043,10 +1043,29 @@ pub struct OutboundDatagram {
     pub required_proof: Option<KeyFingerprint>,
     /// What the datagram carries, which orders a peer's sends (ADR 0086).
     pub class: crate::SendClass,
+    /// IDs already known at live batch assembly, bounded separately from the frame.
+    pub observed_messages: Vec<MsgId>,
+    /// The batch carries more IDs than the observation records.
+    pub observed_messages_truncated: bool,
     permit: DatagramPermit,
 }
 
 impl OutboundDatagram {
+    /// A datagram of `class` that needs no proof and holds a permit no
+    /// node revokes, for tests of the processes that send what a node
+    /// queues.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn for_test(datagram: Datagram, class: crate::SendClass) -> Self {
+        Self {
+            datagram,
+            required_proof: None,
+            class,
+            observed_messages: Vec::new(),
+            observed_messages_truncated: false,
+            permit: DatagramPermit::default(),
+        }
+    }
+
     /// Permission to send the queued frame, which the node can revoke.
     pub fn permit(&self) -> &DatagramPermit {
         &self.permit

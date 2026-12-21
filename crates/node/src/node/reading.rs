@@ -236,6 +236,18 @@ impl Node {
         channel: &ChannelId,
         target: &MsgId,
     ) -> crate::Result<Option<(Option<MsgId>, u64)>> {
+        Ok(self
+            .local_message(me, channel, target)?
+            .map(|(sub, item)| (sub, item.position)))
+    }
+
+    /// Reads one currently visible entry by ID and returns its stream.
+    pub fn local_message(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        target: &MsgId,
+    ) -> crate::Result<Option<(Option<MsgId>, Item)>> {
         if !self.locals.contains_key(me) {
             return Err(Error::UnknownIdentity);
         }
@@ -250,11 +262,11 @@ impl Node {
         {
             return Ok(None);
         }
-        let readable = self
+        Ok(self
             .read_in(me, channel, sub.as_ref(), position - 1, 1)?
-            .first()
-            .is_some_and(|item| item.id == *target);
-        Ok(readable.then_some((sub, position)))
+            .pop()
+            .filter(|item| item.id == *target)
+            .map(|item| (sub, item)))
     }
 
     /// The entries that edits and retractions at positions after `after`

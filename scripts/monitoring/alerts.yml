@@ -1,0 +1,31 @@
+groups:
+  - name: airc
+    rules:
+      - alert: AiRCScrapeFailed
+        expr: up{job=~"airc-relay|airc-mailbox"} == 0
+        for: 2m
+        annotations:
+          summary: AiRC service metrics are unreachable
+      - alert: AiRCMailboxStalled
+        expr: airc_mailbox_storage_stalled{job="airc-mailbox"} == 1
+        for: 5m
+        annotations:
+          summary: AiRC mailbox is refusing new entries at its storage ceiling
+      - alert: AiRCMailboxLowHeadroom
+        expr: airc_mailbox_storage_bytes{job="airc-mailbox"} / airc_mailbox_storage_limit_bytes{job="airc-mailbox"} > 0.9
+        for: 5m
+        annotations:
+          summary: AiRC mailbox journal has less than ten percent headroom
+      - alert: AiRCRelayDrops
+        expr: >-
+          (rate(relayserver_send_packets_dropped_total{job="airc-relay"}[5m]) /
+          rate(relayserver_send_packets_recv_total{job="airc-relay"}[5m]) > 0.05)
+          and rate(relayserver_send_packets_recv_total{job="airc-relay"}[5m]) > 1
+        for: 5m
+        annotations:
+          summary: AiRC relay reports elevated datagram drops
+      - alert: AiRCRelayRateLimited
+        expr: rate(relayserver_bytes_rx_ratelimited_total{job="airc-relay"}[5m]) > 1024
+        for: 5m
+        annotations:
+          summary: AiRC relay reports sustained ingress rate limiting

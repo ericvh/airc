@@ -118,9 +118,15 @@ Feature: Checkpoints
       Then the database stores the checkpoint value as it is
 
       Examples:
-        | value                    |
-        | "state"                  |
-        | with incompressible data |
+        | value                                                     |
+        | "state"                                                   |
+        | with incompressible data                                  |
+        | with slightly repeating data                              |
+        | with repeating data of the compression threshold - 1 bytes |
+
+    Scenario: The store compresses a repetitive value as long as the compression threshold
+      When the caller writes the checkpoint with repeating data of the compression threshold bytes
+      Then the database stores the checkpoint value in fewer bytes than the value
 
   Rule: The store refuses to open a log whose compressed checkpoint value does not decompress
 

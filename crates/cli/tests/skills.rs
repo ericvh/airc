@@ -13,6 +13,7 @@ mod common;
 use common::command_output;
 
 const SKILL: &str = include_str!("../skills/airc-cooperate/SKILL.md");
+const BEFORE_LISTENING: &str = include_str!("fixtures/airc-cooperate-before-listening.md");
 const PREVIOUS_SKILL: &str = include_str!("fixtures/airc-cooperate-before-invite.md");
 const CLI_COOPERATION_SKILL: &str = include_str!("fixtures/airc-cooperate-before-mcp.md");
 
@@ -159,7 +160,7 @@ fn upgrades_previous_bundles_and_preserves_the_recorded_state() {
             .success();
         let current = fs::read_to_string(&path).unwrap();
         let binding = current.strip_prefix(SKILL).unwrap();
-        let edited = format!("{PREVIOUS_SKILL}\nA local workflow.\n{binding}");
+        let edited = format!("{BEFORE_LISTENING}\nA local workflow.\n{binding}");
         fs::write(&path, &edited).unwrap();
         init(&root, host, &["--json"])
             .assert()
@@ -167,7 +168,7 @@ fn upgrades_previous_bundles_and_preserves_the_recorded_state() {
             .stdout(contains("\"code\":\"skill_conflict\""));
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
 
-        for previous in [PREVIOUS_SKILL, CLI_COOPERATION_SKILL] {
+        for previous in [PREVIOUS_SKILL, CLI_COOPERATION_SKILL, BEFORE_LISTENING] {
             fs::write(&path, format!("{previous}{binding}")).unwrap();
             init(&root, host, &[])
                 .assert()

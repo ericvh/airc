@@ -65,8 +65,14 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                 format!("Change counter: {}", changes.generation),
             ))
         }
-        DaemonCommand::Activity { after } => {
-            let value = session.call(Request::DaemonActivity(api::op::DaemonActivity { after }))?;
+        DaemonCommand::Activity {
+            after,
+            participants,
+        } => {
+            let value = session.call(Request::DaemonActivity(api::op::DaemonActivity {
+                after,
+                participants: participants.then(api::ParticipantActivityScope::default),
+            }))?;
             let page: api::DaemonActivity = typed(&value)?;
             let lines = page
                 .events

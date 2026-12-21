@@ -2,7 +2,10 @@
 
 ## Status
 
-Proposed. Network feature migration is pending.
+Proposed. The first family, `transport/paths.feature`, covers relay and
+direct delivery and the datagram size boundary. Run it with
+`cargo xtask scenario net paths`. The native tests stay until their
+assertions are mapped.
 
 ## Context
 

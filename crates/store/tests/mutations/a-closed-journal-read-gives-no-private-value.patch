@@ -1,0 +1,10 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -504,5 +504,6 @@
+         .unwrap_or_default();
+     check_version(path, found, 32..=VERSION)?;
+-    private_value(&connection, key).map_err(sqlite)
++    let _ = (connection, key);
++    Ok(None)
+ }
+ 

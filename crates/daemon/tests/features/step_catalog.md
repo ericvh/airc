@@ -228,7 +228,9 @@ A wait also reads back the ordinary message before it checks the pending request
 | Given, When | `^the daemon records positions for (its tracked channels\|no tracked channels)$` | [Signing marker](../../src/state/signing/behaviour.rs) |
 | Then | `the signing marker records no positions` | [Signing marker](../../src/state/signing/behaviour.rs) |
 | Given | `the signing marker was written by a newer build` | [Signing marker](../../src/state/signing/behaviour.rs) |
+| Given | `the signing marker has version 0` | [Signing marker](../../src/state/signing/behaviour.rs) |
 | Then | `the daemon reports the newer file version and the highest supported version` | [Signing marker](../../src/state/signing/behaviour.rs) |
+| Then | `the daemon reports the signing marker as malformed` | [Signing marker](../../src/state/signing/behaviour.rs) |
 | Then | `the original file stays byte for byte unchanged` | [Signing marker](../../src/state/signing/behaviour.rs) |
 
 ## Observe program file changes
@@ -325,6 +327,7 @@ A wait also reads back the ordinary message before it checks the pending request
 | Then | `the request is still waiting` | [Local socket waits](../local_requests/wait.rs) |
 | When | `^the primary identity writes "([^"]+)" in (\w+)$` | [Local socket waits](../local_requests/wait.rs) |
 | Then | `^the read returns the new message from (\w+)$` | [Local socket waits](../local_requests/wait.rs) |
+| Then | `^the history of (\w+) records the message's arrival during the write$` | [Local socket waits](../local_requests/wait.rs) |
 
 ## Wait for addressed inbox changes
 

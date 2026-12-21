@@ -2,9 +2,13 @@
 
 ## Status
 
-Proposed on 2026-12-12. The [four activity views](../gui-connections.md#inspect-activity),
-category filters and playback controls exist. The extensions below are
-unimplemented. Their order is local to this proposal.
+Proposed on 2026-12-12. The [desktop inspector](../gui-connections.md#inspect-activity)
+implements colour modes, a peer overview, queue pressure, problem
+filtering, interval selection, packet and record links, traffic summaries,
+offline snapshots, and a bounded participant sample. Live sends carry up
+to eight observed envelope IDs in local inspection. The mailbox exports
+the first storage gauges through an opt-in listener. Later mailbox
+traffic counters and participant-daemon metrics remain open.
 
 ## Context
 
@@ -350,6 +354,14 @@ the capture. The exporter creates a separate infrastructure access path
 whose reachability and retention belong to the deployment.
 
 ## Verification
+
+The pinned iroh-relay 1.6.0 returned HTTP 200 with
+`text/plain; charset=utf-8`. Its receive counter rose from zero to
+254,943 bytes during relay-only hybrid mailbox delivery on loopback.
+Prometheus 3.5 scraped both targets, `promtool` validated the sample
+configuration and five alert rules, and Grafana 12.1 imported both
+dashboards with the Prometheus datasource selected. The CLI ceiling
+test checked the stalled gauge, restart and subsequent journal commit.
 
 Existing [loopback coverage](../../crates/cli/tests/cli/runtime.rs) checks
 receive-to-commit links and omission of message text. The [inspector tests](../../crates/gui/src/settings_window/inspection/tests.rs)
