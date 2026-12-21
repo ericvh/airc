@@ -394,12 +394,26 @@ def pages_assets(revision):
     return expected
 
 
+# The CDN in front of PAGES adds agent-search tags and a script to each HTML page it serves.
+CDN_INSERTION = re.compile(
+    rb'<meta name="agent:[a-z]+" content="[^"<>]*">'
+    rb'|<script type="module" async fetchpriority="low" '
+    rb'src="https://hugosereno\.com/\.webmcp/bridge\.js"[^<>]*></script>')
+
+
+def as_committed(asset, served):
+    """The served bytes of a Pages asset without what the CDN adds to HTML."""
+    if asset == "" or asset.endswith(".html"):
+        return CDN_INSERTION.sub(b"", served)
+    return served
+
+
 def pending_pages_assets(expected, destination):
     pending = []
     for asset, content in expected.items():
         try:
             download(PAGES + asset, destination)
-            matches = destination.read_bytes() == content
+            matches = as_committed(asset, destination.read_bytes()) == content
         except subprocess.CalledProcessError:
             matches = False
         if not matches:

@@ -89,6 +89,50 @@ class PagesTests(unittest.TestCase):
             with self.assertRaisesRegex(release.ReleaseError, r"still awaited style\.css"):
                 release.pages(REVISION, 0)
 
+    def test_ignores_only_what_the_cdn_adds_to_html(self):
+        meta = (b'<meta name="agent:instructions" content="Use this search API.">'
+                b'<meta name="agent:endpoint" content="https://hugosereno.com/.well-known/search?q={query}">')
+        script = (b'<script type="module" async fetchpriority="low" '
+                  b'src="https://hugosereno.com/.webmcp/bridge.js" data-packs="c2pa"></script>')
+        page = b'<head>\n  <link rel="stylesheet" href="style.css">\n</head>'
+        served = page.replace(b"  <link", b"  " + meta + script + b"<link")
+        self.assertEqual(release.as_committed("", served), page)
+        served = page.replace(b"  <link", b"  " + script + meta + b"<link")
+        self.assertEqual(release.as_committed("agents.html", served), page)
+        served = page.replace(b"  <link", b"  " + meta + b"<link")
+        self.assertEqual(release.as_committed("how-it-works.html", served), page)
+        self.assertEqual(release.as_committed("style.css", meta), meta)
+        other = page.replace(b"  <link", b'  <script src="https://example.test/x.js"></script><link')
+        self.assertEqual(release.as_committed("", other), other)
+
+    def test_deployed_page_with_cdn_insertion_verifies(self):
+        expected = {"": b"<head><title>0.5.1</title></head>", "style.css": b"current CSS"}
+        insertion = b'<meta name="agent:method" content="GET">'
+
+        def download(url, destination):
+            if url == release.PAGES:
+                destination.write_bytes(b"<head>" + insertion + b"<title>0.5.1</title></head>")
+            else:
+                destination.write_bytes(b"current CSS")
+
+        with (patch.object(release, "pages_assets", return_value=expected),
+              patch.object(release, "pages_run", return_value=DEPLOYED),
+              patch.object(release, "download", side_effect=download)):
+            release.pages(REVISION, 0)
+
+    def test_page_with_cdn_insertion_and_another_change_stays_pending(self):
+        expected = {"": b"<head><title>0.5.1</title></head>"}
+        insertion = b'<meta name="agent:method" content="GET">'
+
+        def download(url, destination):
+            destination.write_bytes(b"<head>" + insertion + b"<title>0.5.0</title></head>")
+
+        with (patch.object(release, "pages_assets", return_value=expected),
+              patch.object(release, "pages_run", return_value=DEPLOYED),
+              patch.object(release, "download", side_effect=download)):
+            with self.assertRaisesRegex(release.ReleaseError, r"still awaited index\.html"):
+                release.pages(REVISION, 0)
+
     def test_publish_dry_run_accepts_untagged_release_already_on_master(self):
         with TemporaryDirectory() as directory:
             output = Path(directory)

@@ -180,7 +180,10 @@ order.
    definitions back and compare their versions and checksums.
 4. Wait for the Pages run for the release commit, then retry until the live
    pages, stylesheet, and referenced screenshots match the files from that commit. Use
-   `--pages-wait SECONDS` to adjust the default wait of 180 seconds.
+   `--pages-wait SECONDS` to adjust the default wait of 180 seconds. The CDN
+   in front of the site adds `agent:` meta tags and the `/.webmcp/bridge.js`
+   script to each HTML page. The check removes those from served pages before
+   comparing them, and compares every other byte.
 
 `verify` repeats the public verification without publishing. It uses the
 staged packages and a local copy of the release commit.
