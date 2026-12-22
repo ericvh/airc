@@ -176,6 +176,9 @@ Feature: Keep shared history inside the selected archive
     And the prepared receipt is replayed after commit
     Then the replica for Ben selects "archive"
     And Ben reads these messages: "Review"
+    # Alice answers the first request with the lifecycle proof: a peer
+    # offers the proof before archived backfill (ADR 0075). The second
+    # request returns the body.
     When Ben requests "Plan" from Alice
     And the replicas synchronize
     And Ben requests "Plan" from Alice
