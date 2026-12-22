@@ -103,6 +103,25 @@ with a link to the Rust binding for each runner.
 | Then | `the sealed checkpoint restores the original notice` | [Runtime](../behaviour/journal/removal.rs) |
 | Then | `the old backup alone contains the clear reason after copying` | [Runtime](../behaviour/journal/removal.rs) |
 
+## Copy journal files at power loss during deletion
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `a journal holding a message in a group to delete and in an unrelated group` | [Runtime](../behaviour/journal/power_loss.rs) |
+| When | `the owner deletes the group through the driver while a reader holds the database` | [Runtime](../behaviour/journal/power_loss.rs) |
+| When | `the reader leaves and I finish compaction` | [Runtime](../behaviour/journal/power_loss.rs) |
+| Given | `^copies of the database (.+) with the log (.+) cut at (.+)$` | [Runtime](../behaviour/journal/power_loss.rs) |
+| When | `I reopen each copy` | [Runtime](../behaviour/journal/power_loss.rs) |
+| When | `I resume cleanup in each copy` | [Runtime](../behaviour/journal/power_loss.rs) |
+| Then | `every copy keeps the unrelated group` | [Runtime](../behaviour/journal/power_loss.rs) |
+| Then | `every copy that inspection reports deleted holds the tombstone` | [Runtime](../behaviour/journal/power_loss.rs) |
+| Then | `^the group is open in (no\|some\|all) copies and deleted in (no\|some\|all) copies$` | [Runtime](../behaviour/journal/power_loss.rs) |
+| Then | `^cleanup is pending in (no\|some\|all) deleted copies and complete in (no\|some\|all)$` | [Runtime](../behaviour/journal/power_loss.rs) |
+| Then | `every open copy reads the message and accepts the same proof again` | [Runtime](../behaviour/journal/power_loss.rs) |
+| Then | `every deleted copy refuses reads of the group and accepts the same proof again` | [Runtime](../behaviour/journal/power_loss.rs) |
+| Then | `no copy with cleanup complete holds a 16-byte sequence of the deleted ciphertext` | [Runtime](../behaviour/journal/power_loss.rs) |
+| Then | `no copy holds a 16-byte sequence of the deleted ciphertext` | [Runtime](../behaviour/journal/power_loss.rs) |
+
 ## Coordinate an introduction
 
 | Keyword | Step or matcher | Binding |

@@ -1,0 +1,10 @@
+--- a/crates/runtime/src/journal.rs
++++ b/crates/runtime/src/journal.rs
+@@ -264,6 +264,7 @@ impl Journal {
+             .records
+             .iter()
+             .map(|record| decode_strict(record).map_err(|_| Error::Malformed(path.clone())))
++            .filter(|record| !matches!(record, Ok(Stored::LifecycleReceipt { .. })))
+             .collect::<Result<Vec<Stored>, Error>>()?;
+         let tail_len = records.len();
+         let history_purge = if log.private(PURGE_KEY)?.is_some() {
