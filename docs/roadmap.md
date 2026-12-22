@@ -44,7 +44,7 @@ feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 35 proposals. The plan
+The [ADR index](adr/README.md) lists 36 proposals. The plan
 also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 
@@ -588,6 +588,11 @@ A primary contact survives the delivery window. Private installation must
 finish before expiry. Delivery is independently retried on each leg and
 cannot guarantee simultaneous receipt. See [ADR 0078](adr/0078-private-references-and-introductions.md#verification)
 for the verification checklist.
+
+An introduced contact carries no route. Without discovery the pair needs an
+out-of-band peer address before its first DM.
+[ADR 0094](adr/0094-route-hints-in-introduced-contacts.md) proposes signed
+relay hints in the contact.
 
 ### MCP message delivery
 
