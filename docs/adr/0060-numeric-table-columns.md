@@ -15,8 +15,8 @@ their digits do not line up.
 ## Decision
 
 - A column is numeric when the table has at least two body rows and every
-  body cell of the column is a number or a blank. The header is not
-  tested.
+  body cell of the column is a number or a blank, at least one a number.
+  The header is not tested.
 - A number is an optional sign, digits with optional `,` or `_` group
   separators, an optional decimal part, an optional exponent, and an
   optional unit of up to five letters or `%`, after an optional space. A

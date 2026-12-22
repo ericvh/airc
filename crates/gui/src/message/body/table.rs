@@ -290,6 +290,22 @@ mod tests {
     }
 
     #[test]
+    fn inline_code_in_a_numeric_column_keeps_its_size() {
+        let table = lay_out("| N |\n| --- |\n| `12` |\n| 3 |\n");
+        let sizes = |row: usize| {
+            table.rows[row].cells[0]
+                .galley
+                .job
+                .sections
+                .iter()
+                .map(|section| section.format.font_id.size)
+                .collect::<Vec<_>>()
+        };
+        let plain = sizes(2);
+        assert!(sizes(1).iter().chain(&plain).all(|&size| size == plain[0]));
+    }
+
+    #[test]
     fn a_wide_table_scrolls_to_the_last_column() {
         let ctx = Context::default();
         crate::theme::install(&ctx);

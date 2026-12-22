@@ -3,8 +3,8 @@
 //! The bindings use the public text forms. Tokens in the features are
 //! literals, so a step does not call the private token builder.
 //!
-//! Invitations: version 1 uses the dummy keys of the native invitation test. Version 2
-//! adds a hybrid peer authentication key from the seed
+//! Invitations: version 1 uses the dummy keys of the native invitation
+//! test. Version 2 adds a hybrid peer authentication key from the seed
 //! `invitation peer authentication`. Version 3 uses a classic inviter
 //! from the seed `invitation inviter` and the signed name `Ada`.
 //!
