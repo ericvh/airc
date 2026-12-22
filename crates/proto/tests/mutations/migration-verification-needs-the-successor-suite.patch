@@ -1,0 +1,12 @@
+--- a/crates/proto/src/migration.rs
++++ b/crates/proto/src/migration.rs
+@@ -540,8 +540,6 @@ fn validate_linked_commitment(digest: &Digest, registry: &Registry) -> Result<()
+     if len == 0 || len > limits::MAX_DIGEST_BYTES {
+         return Err(Error::Invalid("invalid cutover link commitment length"));
+     }
+-    if registry.get(digest.suite).is_ok() {
+-        validate_digest(digest, registry)?;
+-    }
++    validate_digest(digest, registry)?;
+     Ok(())
+ }

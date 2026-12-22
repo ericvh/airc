@@ -855,7 +855,63 @@ sync 11 summary fingerprint size. The fetch round trip uses the same
 steps. `the_sync_9_mirror_follows_the_sync_tag` stays in Rust: a byte
 layout check against an internal tag. The unsupported-version mutation
 checks that the rejection scenarios can detect a wrong decoder decision.
-Canonical encoding, migration, and the other native Protocol cases remain.
+Canonical encoding and the other native Protocol cases remain.
+
+The 20 native tests of `migration.rs` became 112 scenarios in
+[`migration/`](../crates/proto/tests/features/migration), eight features
+that the tag `migration` selects. The benchmark
+`benchmark_largest_migration_evidence` stays in Rust: measurement. The
+obligations come from [Migration](identity-recovery.md),
+[Succession](succession.md) and the rustdoc of `airc_proto::migration`
+and `airc_proto::owner`.
+
+| Native test | Now |
+|---|---|
+| `mixed_suite_certificate_round_trips_with_subset_independent_id` | `certificates.feature`, first rule; the round trip and the next version are rows of `files.feature` |
+| `a_partition_cannot_certify_competing_cutoffs_with_one_double_voter` | `certificates.feature`, first rule |
+| `signatures_cannot_be_moved_to_a_different_history_or_successor` | `certificates.feature`, *A vote is for one proposal* |
+| `policy_cannot_reduce_the_quorum_duplicate_owners_or_replace_the_pin` | `policies.feature`; the pin is in `certificates.feature`, *The pinned policy authorizes a cutover* |
+| `a_direct_cutover_requires_both_contacts` | `certificates.feature`, *A direct cutover needs the votes of both contacts*; the threshold of 1 is a row of `policies.feature` |
+| `a_peer_without_the_successor_suite_can_authenticate_the_cutover` | `certificates.feature`, *A replica can verify a cutover to a suite that it does not have* |
+| `an_oversized_certificate_cannot_be_constructed_or_decoded`, `decoding_internal_fields_does_not_bypass_portable_vote_order` | `certificates.feature`, last rule |
+| `migration_history_commits_to_a_canonical_source_and_exact_heads`, `direct_migration_history_allows_an_empty_cut_and_limits_the_author_count` | `history.feature`; the next version and an added byte are rows of `files.feature` |
+| `migration_history_v1_matches_an_independently_encoded_fixture` | `history.feature`, *The version 1 file does not change*. The file is `tests/fixtures/migration-history-v1.bin` |
+| `bootstrap_approvals_bind_the_source_policy_and_each_original_anchor`, `bootstrap_rejects_unbounded_counts_before_reading_entries`, `bootstrap_decode_rejects_noncanonical_electorates` | `bootstrap.feature`; the round trip is a row of `files.feature` |
+| `migration_roster_commits_to_a_canonical_successor_and_seats`, `a_direct_successor_roster_seats_the_two_parties_its_id_names` | `rosters.feature`; the round trip and the next version are rows of `files.feature` |
+| `a_history_archive_seals_its_keys_to_one_kem_key_and_checks_its_envelopes`, `a_history_manifest_binds_its_parts_and_refuses_other_versions` | `archives.feature`; other versions and an added byte are rows of `files.feature` |
+| `policy_proposal_and_vote_files_round_trip_and_refuse_other_versions` | `files.feature` |
+| `an_owner_statement_file_carries_its_path_and_asks_only_its_signers` | `owner-statements.feature`; the round trip and the next version are rows of `files.feature` |
+
+- **Exact refusals.** Most native tests accepted any error. Each scenario
+  states the reason.
+- **Gaps closed.** Each of the 12 file formats refuses version 0, an
+  empty file and an added byte. The native tests offered version 0 to
+  none. A part with the right source and index and other entries is
+  refused by its commitment. A policy refuses a threshold above the number
+  of voters and a direct channel with three voters.
+- **Second case.** *One contact cannot certify the cutover* and the rows
+  of each outline use only the steps of their first scenario.
+- **Failure output.** The expected position 131 failed at
+  `tests/features/migration/history.feature:34:7`, matched at
+  `tests/behaviour/migration_evidence.rs`, with `left: 130` and
+  `right: 131`. An empty tag selection failed.
+- **Mutations.** 13 [patches](../crates/proto/tests/mutations) each remove
+  one rule: the fault bound, the threshold, repeated votes, the pin, a
+  linked suite that is not present, a missing anchor, the order of
+  authors, the successor ID, a repeated identity, an entry of another
+  group, a part commitment, the format version, and the signers of a
+  statement. Each made at least one migration scenario fail.
+- **Limits.** The native file test also gave each policy, proposal and
+  vote file of version 2 to the readers of the other two. That check
+  does not have a scenario: a reader refuses the version byte before it
+  reads the rest. The scenario for the secret epoch key searches the file
+  for the whole key and cannot find a part of it. No scenario covers the
+  files for abandonment, unlock, successor activation or lists of
+  approvals.
+- **Size and time.** The features have 549 lines and the bindings
+  1,682. The native tests had about 1,070 lines without the benchmark. On the
+  same Linux host the migration scenarios took 4.8 s, and the
+  20 native tests took 0.4 s.
 
 - **First family.** `tests/features/body/`: the stateless rules of the
   bodies, in eight features with 63 rules and 336 scenarios. A
@@ -910,7 +966,7 @@ Canonical encoding, migration, and the other native Protocol cases remain.
 - **Not covered.**
   - Forge addresses, forge links of a sub-channel edit, cards,
     statuses and key requests remain with `tests/protocol.rs`.
-  - Canonical encoding and `migration/` have not moved.
+  - Canonical encoding has not moved.
   - A list of recipients, dependents, or observers that is out of
     order in a key update: the binding sorts the wraps, so a scenario
     states only a recipient that appears two times.
