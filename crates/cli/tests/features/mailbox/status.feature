@@ -76,20 +76,24 @@ Feature: Status of a mailbox state directory
         | peer authentication key file | 0      | invalid mailbox peer authentication key |
         | peer authentication key file | 2      | invalid mailbox peer authentication key |
 
-  Rule: Status refuses a status file that is malformed or of another format version
+  Rule: A mailbox refuses a status file that is malformed or of another format version
+    The refusal leaves the file as it was.
 
-    Scenario Outline: The status file holds <contents>
+    Scenario Outline: The operator <command> with a status file that holds <contents>
       Given a mailbox state directory with its keys
       And the status file holds <contents>
-      When the operator runs mailbox status
+      When the operator <command>
       Then the mailbox command fails with "invalid mailbox status file"
       And the status file is unchanged
 
       Examples:
-        | contents                                                    |
-        | {"version":0,"max_storage_bytes":1,"stalled_since_ms":null} |
-        | {"version":2,"max_storage_bytes":1,"stalled_since_ms":null} |
-        | {"version":1                                                |
+        | command             | contents                                                    |
+        | runs mailbox status | {"version":0,"max_storage_bytes":1,"stalled_since_ms":null} |
+        | runs mailbox status | {"version":2,"max_storage_bytes":1,"stalled_since_ms":null} |
+        | runs mailbox status | {"version":1                                                |
+        | starts the mailbox  | {"version":0,"max_storage_bytes":1,"stalled_since_ms":null} |
+        | starts the mailbox  | {"version":2,"max_storage_bytes":1,"stalled_since_ms":null} |
+        | starts the mailbox  | {"version":1                                                |
 
     Scenario: Status reads a status file of format version 1
       Given a mailbox state directory with its keys

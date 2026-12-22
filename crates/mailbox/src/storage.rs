@@ -32,7 +32,7 @@ pub(crate) struct Recorded {
 }
 
 impl Recorded {
-    /// Reads the status file; `None` if there is none. A file of a newer
+    /// Reads the status file; `None` if there is none. A file of another
     /// version is refused.
     pub(crate) fn read(paths: &Paths) -> Result<Option<Self>, Error> {
         let path = paths.dir.join(STATUS_FILE);

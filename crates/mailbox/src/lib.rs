@@ -235,6 +235,8 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         credentials::peer_auth_key(&paths.dir.join(credentials::PEER_AUTH_KEY), true)?
             .expect("created");
     let (mut journal, contents) = Journal::open(&paths)?;
+    // A status file of another version stays, and the mailbox does not start.
+    storage::Recorded::read(&paths)?;
     let transport = Arc::new(
         Transport::bind(Config {
             secret: Some(secret),
