@@ -1,0 +1,14 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -628,10 +628,7 @@ impl Node {
+         expected: &ChannelId,
+         bytes: &[u8],
+     ) -> Result<PreparedLifecycleReceipt> {
+-        if self
+-            .lifecycle_proof(expected)
+-            .is_some_and(|known| known == bytes)
+-        {
++        if false {
+             return Ok(PreparedLifecycleReceipt {
+                 record: None,
+                 authority: Ok(()),

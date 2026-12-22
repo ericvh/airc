@@ -1,0 +1,12 @@
+--- a/crates/node/src/node/lifecycle.rs
++++ b/crates/node/src/node/lifecycle.rs
+@@ -312,8 +312,7 @@ fn check_approval_authority(
+     head: &LifecycleAuthorityHead,
+     contacts: &Contacts,
+ ) -> crate::Result<()> {
+-    if approval.signer() != signer
+-        || approval.head() != head
++    if approval.head() != head
+         || !contacts.accepts_signing_key(signer)
+     {
+         return Err(Error::UnavailableSigner);

@@ -120,8 +120,8 @@ remains a separate step.
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | When | `^the parties package the portable lifecycle proof( with owner history)?(?: as "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
-| When | `^(\w+\|the mailbox\|a new replica) checks the portable lifecycle proof(?: "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
-| Then | `^the receipt check (succeeds\|refuses the signer\|finds conflicting owner pins\|refuses the held rotation\|refuses the held archive history\|requires a known group)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
+| When | `^(\w+\|the mailbox\|a new replica) checks the portable lifecycle proof(?: "([^"]+)")?(?: for (?:the group named "([^"]+)"\|(the direct channel)))?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
+| Then | `^the receipt check (succeeds\|refuses the signer\|finds conflicting owner pins\|refuses the held rotation\|refuses the held archive history\|requires a known group\|refuses another group)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | When | `^(\w+) learns of a competing rotation from (\w+) to (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | Then | `^the replica for (\w+) knows (\w+)'s log has forked$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 
@@ -191,6 +191,7 @@ remains a separate step.
 | When | `^(\w+) checks the archive statement against (its original\|the latest) boundary$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
 | Then | `^the archive check (accepts the exact boundary\|needs more history\|refuses a different commitment\|refuses a different branch\|refuses a cut with a dependency outside it)$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
 | Then | `^archive preview (needs the genesis\|requires a group)$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
+| Then | `^(\w+)'s lifecycle status of the direct channel requires a group$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
 | Then | `^the archive preview reports the missing (announcement\|guide) "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
 
 ## Deliver selected envelopes to replicas
