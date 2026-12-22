@@ -1,7 +1,7 @@
 # airc-store
 
 - One checkpoint and an append-only tail of opaque records. The caller decides what a record is.
-- An append is one transaction with `synchronous = FULL`: on the device before it returns, or absent.
+- An append is one transaction with `synchronous = FULL` and `fullfsync`: on the device before it returns, or absent. Without `fullfsync`, a sync on macOS leaves the data in the drive's write cache. `connect` sets it on each connection that writes, so upgrades have it too.
 - `VERSION` (in `src/lib.rs`) is SQLite's `user_version`. `Log::open_upgrading` brings a database of any version from `OLDEST` on to `VERSION`; other versions are refused.
 - A change of `VERSION` adds an arm to `step` for the previous version, leaves `OLDEST` as it is, and adds that version as a row of the outline in `tests/features/upgrade/supported-versions.feature`, whose fixture builds a database with that version's SQL and opens it. An arm reads the old layout with SQL written in the arm, not with functions that later versions change. What the caller stored is rewritten by the caller's `Upgrade`: the daemon's is in `Journal::open_at`.
 - An upgrade is one transaction per version, after a copy of the database is written beside it. The copy is never removed here.

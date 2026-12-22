@@ -214,8 +214,9 @@ Their measurements are recorded with the change that motivated them.
 | Workload | Command | Record |
 |---|---|---|
 | Journal growth, checkpoints, open time, restore and replay | `AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-runtime --lib benchmark_journal_growth -- --ignored --nocapture` | [ADR 0015](adr/0015-incremental-checkpoints.md) |
+| Journal appends, checkpoints and compaction without and with `PRAGMA fullfsync` (macOS); `AIRC_SYNC_ROUNDS`, `AIRC_SYNC_APPENDS` | `cargo test --release --locked -p airc-store --lib benchmark_full_sync -- --ignored --nocapture` | [Journal sync on macOS](#journal-sync-on-macos) |
 | Addressed waits | `cargo test --release -p airc-daemon --lib benchmark_addressed_waits -- --ignored --nocapture` | [ADR 0020](adr/0020-addressed-waits.md) |
-| Reads of edited and retracted messages through the local API | `cargo test --release -p airc-daemon --test benchmark benchmark_reads -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
+| Reads of edited and retracted messages, and sends, through the local API | `cargo test --release -p airc-daemon --test benchmark benchmark_reads -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
 | `peer_list` with named and unconnected peers; idle CPU with `AIRC_BENCH_IDLE_SECONDS` | `cargo test --release -p airc-daemon --test benchmark benchmark_peer_list -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
 | Two connected daemons at rest without chat traffic, 24 s after a 14 s warm-up. Set `AIRC_BENCH_IDLE_SECONDS` for a different interval. | `cargo test --release --locked -p airc-daemon --test benchmark benchmark_idle -- --ignored --nocapture` | [Idle measurements](daemon.md#idle-measurements) |
 | A member's delivery and local requests while other endpoints send costly input; `AIRC_BENCH_FLOODERS`, `AIRC_BENCH_ADD_MEMBER=0` | `cargo test --release -p airc-daemon --test benchmark benchmark_busy_ingress -- --ignored --nocapture` | [ADR 0038](adr/0038-bound-node-wide-ingress-and-verification-work.md#verification) |
@@ -280,6 +281,44 @@ table, and reading 2.3–3.5 times, at under 1% of the time.
 
 A Time Machine backup or other system activity shares the cores during a
 run. Repeat each measurement and compare runs made in the same conditions.
+
+### Journal sync on macOS
+
+`fsync` on macOS leaves data in the drive's write cache. `PRAGMA fullfsync`
+makes SQLite sync with `F_FULLFSYNC`, which flushes that cache
+([#121](https://github.com/hugoferreira/airc/issues/121)). It adds about
+4 ms to each commit on the machine below.
+
+Apple M4 Max, internal SSD, APFS, macOS 27.3, rustc 1.100.1, release
+profile, on AC power. Other work ran throughout, with load averages of
+13–277, so the tail figures are noisy.
+
+`benchmark_full_sync` alternates the setting within one build. Entries are
+4 KiB. The ranges are the medians of three runs:
+
+| Operation | Without | With |
+|---|---:|---:|
+| Append of one entry | 82–85 µs | 4.2–4.3 ms |
+| Append of 64 entries in one commit | 0.59–0.63 ms | 6.2–6.6 ms |
+| Checkpoint | 0.13–0.15 ms | 4.3–4.7 ms |
+| Compaction | 0.98–1.02 ms | 12.7–13.3 ms |
+
+The remaining rows compare `e0e13846` with `420a374b`, three runs each in
+the order A/B/B/A/A/B:
+
+| Workload | Without | With |
+|---|---:|---:|
+| `message_send` through the local API, median | 0.16–0.20 ms | 4.0–4.2 ms |
+| `message_send`, 99th percentile | 0.6–5.0 ms | 16–61 ms |
+| 5,000 messages, one commit each, total | 0.47–0.82 s | 20.0–23.0 s |
+| Catch-up of 4,000 messages, two loopback daemons | 3.16–3.18 s | 3.17–3.45 s |
+
+Appends hold the caller's thread, so a daemon that commits once per event
+is limited to about 200–250 commits per second. Catch-up of 10 messages took
+1.63–1.80 s, and the script polls every 0.25 s, so the last row cannot
+resolve a small difference. Reads showed no consistent change. No
+measurement cut the power. External drives, battery power, iOS and a
+mailbox with many writers were not measured.
 
 ### Journal replay and writes
 
