@@ -429,6 +429,42 @@ pub fn hinted_route(
         })
 }
 
+/// The endpoints of introduced contacts a daemon reaches through their
+/// route hints (ADR 0094), each with the end of its endpoint claim. A
+/// route installed with [`HintedPeers::install`] makes the endpoint a sync
+/// target, as a saved peer is, until the claim ends. Held in memory: the
+/// startup scan installs the routes again.
+#[derive(Default)]
+pub struct HintedPeers {
+    until: BTreeMap<PeerId, u64>,
+}
+
+impl HintedPeers {
+    /// Returns the route of [`hinted_route`] for the transport, and records
+    /// its endpoint as a sync target while the endpoint claim is current.
+    pub fn install(
+        &mut self,
+        peer: &Contact,
+        route_hints: &[String],
+        configured: &Relays,
+        known: bool,
+        now_ms: u64,
+    ) -> Option<PeerAddr> {
+        let route = hinted_route(peer, route_hints, configured, known, now_ms)?;
+        let until = self.until.entry(route.peer.clone()).or_default();
+        *until = (*until).max(peer.route.not_after_ms);
+        Some(route)
+    }
+
+    /// The endpoints to sync with: those whose endpoint claim is current.
+    pub fn targets(&self, now_ms: u64) -> impl Iterator<Item = &PeerId> {
+        self.until
+            .iter()
+            .filter(move |(_, until)| **until > now_ms)
+            .map(|(peer, _)| peer)
+    }
+}
+
 /// The capabilities a daemon holds for introductions, one per identity,
 /// and whether each identity advertised route-hint support (ADR 0094). A
 /// supporting daemon advertises version 2 then version 1; the later one

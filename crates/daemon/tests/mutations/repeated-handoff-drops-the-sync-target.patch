@@ -1,0 +1,14 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -450,7 +450,10 @@
+         known: bool,
+         now_ms: u64,
+     ) -> Option<PeerAddr> {
+-        let route = hinted_route(peer, route_hints, configured, known, now_ms)?;
++        let Some(route) = hinted_route(peer, route_hints, configured, known, now_ms) else {
++            self.until.remove(&PeerId(peer.route.node_id.clone()));
++            return None;
++        };
+         let until = self.until.entry(route.peer.clone()).or_default();
+         *until = (*until).max(peer.route.not_after_ms);
+         Some(route)

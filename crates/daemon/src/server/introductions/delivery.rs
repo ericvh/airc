@@ -4,7 +4,7 @@ use super::{
     Core, IntroductionRecord, RecipientRequest, Response, ResponseStatus as Status, Shared, api,
     now,
 };
-use crate::introduction::{IntroductionRoutes, hinted_route};
+use crate::introduction::{HintedPeers, IntroductionRoutes};
 use airc_crypto::{Digest, PublicKey};
 use airc_net::Datagram;
 use airc_node::introduction::{
@@ -29,6 +29,8 @@ struct Attempt {
 #[derive(Default)]
 pub(in crate::server) struct State {
     pub(in crate::server) routes: IntroductionRoutes,
+    /// Introduced contacts reached through their route hints.
+    pub(in crate::server) hinted: HintedPeers,
     exchanges: BTreeMap<Digest, Selector>,
     challenges: BTreeMap<Digest, (Challenge, u64)>,
     attempts: BTreeMap<Digest, Attempt>,
@@ -134,17 +136,27 @@ impl Shared {
         };
         let stored = self.store_delivery(core, id, &contact).is_ok();
         if stored {
-            self.use_route_hints(&peer, &route_hints);
+            self.use_route_hints(core, &peer, &route_hints);
         }
         stored
     }
 
     /// Lets a dial reach an introduced contact through the route hints it
-    /// carried, when no other address for it is known.
-    pub(in crate::server) fn use_route_hints(&self, peer: &Contact, route_hints: &[String]) {
+    /// carried, when no other address for it is known, and makes its
+    /// endpoint a sync target while the endpoint claim is current.
+    pub(in crate::server) fn use_route_hints(
+        &self,
+        core: &mut Core,
+        peer: &Contact,
+        route_hints: &[String],
+    ) {
         let endpoint = airc_net::PeerId(peer.route.node_id.clone());
         let known = self.transport.has_address(&endpoint);
-        if let Some(route) = hinted_route(peer, route_hints, &self.relays, known, now()) {
+        if let Some(route) =
+            core.introductions
+                .hinted
+                .install(peer, route_hints, &self.relays, known, now())
+        {
             let _ = self.transport.add_private_peer(&route);
         }
     }
@@ -157,7 +169,7 @@ impl Shared {
             && let Ok(Some(row)) = core.journal.private(&key)
             && let Ok((peer, route_hints)) = core.node.open_private_contact(&self.main, &row)
         {
-            self.use_route_hints(&peer, &route_hints);
+            self.use_route_hints(core, &peer, &route_hints);
         }
         let Ok(reader) = core.node.introduction_reader(&self.main) else {
             return;
@@ -184,7 +196,7 @@ impl Shared {
                 && bytes != PRIVATE
                 && let Ok((peer, route_hints)) = decode_contact(&bytes)
             {
-                self.use_route_hints(&peer, &route_hints);
+                self.use_route_hints(core, &peer, &route_hints);
             }
         }
     }

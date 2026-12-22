@@ -429,4 +429,8 @@ quoted list. Route hints are `none` or a quoted list.
 | Given | `^an introduced contact carries the route hints (.+)$` | [Route hints](../route_hints.rs) |
 | Given | `^its endpoint claim is (current\|expired)$` | [Route hints](../route_hints.rs) |
 | Given | `^the daemon knows (no address\|an address) for its endpoint$` | [Route hints](../route_hints.rs) |
+| When | `^the daemon receives the contact(?: again)?$` | [Route hints](../route_hints.rs) |
+| When | `its endpoint claim ends` | [Route hints](../route_hints.rs) |
+| When | `^the daemon restarts( after the endpoint claim ends)?$` | [Route hints](../route_hints.rs) |
 | Then | `^the daemon dials the contact through (no route\|the relays .+)$` | [Route hints](../route_hints.rs) |
+| Then | `^the contact is (a\|not a) sync target$` | [Route hints](../route_hints.rs) |

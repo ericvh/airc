@@ -142,9 +142,12 @@ Stage 2 (node, journal and daemon) covers these with scenarios:
   version 2 only when both recipients' current routes stated support,
   including one old recipient and a downgrade at the same endpoint; a
   dial uses only configured hinted relays, while the endpoint claim is
-  current and no other address is known.
+  current and no other address is known; the installed route makes the
+  endpoint a sync target, as a saved peer is, on handoff, after a repeated
+  handoff and after the startup scan, until the endpoint claim ends.
 
 The local API, CLI, MCP and desktop do not yet carry the consent, so a
 daemon accepts without hints. Dialing through hints end to end, and the
-startup scan that installs them, are not exercised: they need the
-consent in the API and a self-hosted relay.
+calls from the handoff and the startup scan into the route and the sync
+targets, are not exercised: they need the consent in the API and a
+self-hosted relay.

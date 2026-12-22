@@ -371,8 +371,9 @@ impl Shared {
         core.owner_routes.contains(peer) && !self.transport.has_public_address(peer)
     }
 
-    /// Endpoints used for ordinary channel sync and fetches. Pairing alone
-    /// does not turn an endpoint into a channel peer.
+    /// Endpoints used for ordinary channel sync and fetches: connected and
+    /// saved peers, and introduced contacts reached through route hints.
+    /// Pairing alone does not turn an endpoint into a channel peer.
     pub(super) fn peers(&self, core: &Core) -> BTreeSet<PeerId> {
         self.peers_with_connections(core, self.transport.connected())
     }
@@ -394,6 +395,13 @@ impl Shared {
                 .filter_map(|token| text::parse_peer_addr(token))
                 .map(|addr| addr.peer)
                 .filter(|peer| !self.owner_only(core, peer)),
+        );
+        peers.extend(
+            core.introductions
+                .hinted
+                .targets(now())
+                .filter(|peer| !self.owner_only(core, peer))
+                .cloned(),
         );
         peers
     }

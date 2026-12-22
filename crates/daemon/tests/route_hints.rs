@@ -1,8 +1,9 @@
 //! Route hints of introduced contacts: which a daemon shares, when an
-//! introducer allows them, and when a daemon dials through them (ADR 0094).
+//! introducer allows them, and when a daemon dials and syncs through them
+//! (ADR 0094).
 
 use airc_crypto::{KemPublicKey, OsEntropy, PublicKey, Registry, suites::Classic};
-use airc_daemon::introduction::{IntroductionRoutes, hinted_route, shared_route_hints};
+use airc_daemon::introduction::{HintedPeers, IntroductionRoutes, shared_route_hints};
 use airc_net::{PeerAddr, PeerId, Relays};
 use airc_proto::introduction::{Contact, delivery::Capability};
 use airc_proto::{TransportBinding, TransportKind, limits::MAX_ROUTE_HINTS};
@@ -22,7 +23,13 @@ struct Scenario {
     now: u64,
     hints: Vec<String>,
     claim: u64,
-    known: bool,
+    /// Whether an address for the contact's endpoint is known apart from
+    /// a hinted route.
+    address: bool,
+    hinted: HintedPeers,
+    /// Whether the transport holds a hinted route for the endpoint.
+    installed: bool,
+    route: Option<PeerAddr>,
 }
 
 impl std::fmt::Debug for Scenario {
@@ -42,7 +49,10 @@ impl Scenario {
             now: NOW,
             hints: Vec::new(),
             claim: NOW + ROUTE_MS,
-            known: false,
+            address: false,
+            hinted: HintedPeers::default(),
+            installed: false,
+            route: None,
         }
     }
 
@@ -190,11 +200,13 @@ fn claim(s: &mut Scenario, state: String) {
 
 #[given(regex = r"^the daemon knows (no address|an address) for its endpoint$")]
 fn known(s: &mut Scenario, value: String) {
-    s.known = value == "an address";
+    s.address = value == "an address";
 }
 
-#[then(regex = r"^the daemon dials the contact through (no route|the relays .+)$")]
-fn dials(s: &mut Scenario, value: String) {
+/// The handoff of the contact, or the startup scan after a restart:
+/// installs the route the hints give, as the daemon installs it in the
+/// transport, which then knows an address for the endpoint.
+fn receive(s: &mut Scenario) {
     let (identity, kem) = s.identity("Bob");
     let contact = Contact {
         route: TransportBinding {
@@ -206,15 +218,51 @@ fn dials(s: &mut Scenario, value: String) {
         kem_key: kem.clone(),
         exchange: kem,
     };
+    let known = s.address || s.installed;
+    s.route = s
+        .hinted
+        .install(&contact, &s.hints, &s.relays, known, s.now);
+    s.installed |= s.route.is_some();
+}
+
+#[when(regex = r"^the daemon receives the contact(?: again)?$")]
+fn receives(s: &mut Scenario) {
+    receive(s);
+}
+
+#[when("its endpoint claim ends")]
+fn claim_ends(s: &mut Scenario) {
+    s.now = s.claim;
+}
+
+#[when(regex = r"^the daemon restarts( after the endpoint claim ends)?$")]
+fn restarts(s: &mut Scenario, ended: String) {
+    if !ended.is_empty() {
+        s.now = s.claim;
+    }
+    s.hinted = HintedPeers::default();
+    s.installed = false;
+    receive(s);
+}
+
+#[then(regex = r"^the daemon dials the contact through (no route|the relays .+)$")]
+fn dials(s: &mut Scenario, value: String) {
     let expected = (value != "no route").then(|| PeerAddr {
         peer: PeerId(vec![7; 32]),
         relays: list(value.strip_prefix("the relays ").unwrap()),
         direct: Vec::new(),
     });
-    assert_eq!(
-        hinted_route(&contact, &s.hints, &s.relays, s.known, s.now),
-        expected
-    );
+    assert_eq!(s.route, expected);
+}
+
+#[then(regex = r"^the contact is (a|not a) sync target$")]
+fn target(s: &mut Scenario, value: String) {
+    let targets: Vec<_> = s.hinted.targets(s.now).cloned().collect();
+    let expected = match value.as_str() {
+        "a" => vec![PeerId(vec![7; 32])],
+        _ => Vec::new(),
+    };
+    assert_eq!(targets, expected);
 }
 
 #[test]

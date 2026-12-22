@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -460,7 +460,7 @@
+     pub fn targets(&self, now_ms: u64) -> impl Iterator<Item = &PeerId> {
+         self.until
+             .iter()
+-            .filter(move |(_, until)| **until > now_ms)
++            .filter(move |(_, until)| **until > 0)
+             .map(|(peer, _)| peer)
+     }
+ }
