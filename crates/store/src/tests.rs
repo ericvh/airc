@@ -41,6 +41,7 @@ fn reopening_a_current_journal_does_not_commit_header_changes() {
     );
     assert_eq!(scalar::<u32>(&reopened.connection, "PRAGMA auto_vacuum"), 2);
     assert_eq!(scalar::<u32>(&reopened.connection, "PRAGMA synchronous"), 2);
+    assert_eq!(scalar::<u32>(&reopened.connection, "PRAGMA fullfsync"), 1);
     assert_eq!(
         scalar::<u32>(&reopened.connection, "PRAGMA secure_delete"),
         1
