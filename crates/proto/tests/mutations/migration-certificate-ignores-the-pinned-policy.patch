@@ -1,0 +1,11 @@
+--- a/crates/proto/src/migration.rs
++++ b/crates/proto/src/migration.rs
+@@ -333,7 +333,7 @@ impl MigrationProposal {
+         policy: &MigrationPolicy,
+         registry: &Registry,
+     ) -> Result<()> {
+-        if &self.policy != pin {
++        if self.policy.0.suite != pin.0.suite {
+             return Err(Error::Invalid("untrusted channel migration policy"));
+         }
+         if self.source != policy.source || self.policy != policy.id(registry)? {

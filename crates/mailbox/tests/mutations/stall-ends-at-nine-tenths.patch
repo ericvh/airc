@@ -1,0 +1,11 @@
+--- a/crates/mailbox/src/storage.rs
++++ b/crates/mailbox/src/storage.rs
+@@ -97,7 +97,7 @@ impl Ceiling {
+     pub(crate) fn check(&mut self, paths: &Paths, now_ms: u64) -> Result<u64, Error> {
+         let used = used(paths);
+         let stalled = if self.stalled() {
+-            used.saturating_mul(10) >= self.max.saturating_mul(9)
++            used.saturating_mul(10) > self.max.saturating_mul(9)
+         } else {
+             used >= self.max
+         };

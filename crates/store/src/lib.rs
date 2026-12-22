@@ -232,7 +232,15 @@ fn connect(path: &Path, writable: bool) -> rusqlite::Result<Connection> {
     } else {
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
-    Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+    let connection = Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    if writable {
+        // On Apple systems `fsync` leaves data in the drive's write cache,
+        // which a power cut empties. This makes SQLite sync with
+        // `F_FULLFSYNC`, for commits and for WAL checkpoints. It changes
+        // nothing on other systems.
+        connection.pragma_update(None, "fullfsync", true)?;
+    }
+    Ok(connection)
 }
 
 /// Refuses a database that SQLite's quick check finds damaged.

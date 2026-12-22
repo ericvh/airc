@@ -1,5 +1,5 @@
 //! Release benchmarks of local API requests on loopback daemons: reading
-//! pages of edited and retracted messages, and `peer_list` with named
+//! pages of edited and retracted messages, sending, and `peer_list` with named
 //! peers, unconnected peers, and many channels. Each prints one line per
 //! request with the mean, median, and 99th percentile in microseconds.
 //! `benchmark_busy_ingress` measures a member's delivery and local
@@ -139,6 +139,14 @@ async fn benchmark_reads() {
         )
         .await;
     }
+    // Last, so that the messages it adds are in no page read above.
+    measure(
+        &daemon,
+        "message_send",
+        samples,
+        json!({ "op": "message_send", "channel": channel, "text": "a few words" }),
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

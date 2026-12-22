@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed. The first family, `text/invitation.feature`, is written. The
-other families remain pending. The native tests stay until each
-assertion is mapped.
+Proposed. `text/invitation.feature`, `text/peer-address.feature`, and
+`text/contact.feature` are written. The other families remain pending. A
+native test stays until each of its assertions is mapped.
 
 ## Context
 
@@ -73,6 +73,7 @@ is checked at run time.
 assertion to a scenario observation or the retained test. Change an
 expected token and check that the failure names the feature line and the
 actual text. Review each binding against its step text.
+[Mutations](../../crates/api/tests/mutations)
 
 At `44855deb` the native baseline passed 55 tests and ignored 2.
 `text/invitation.feature` passed 4 scenarios. Changing the last digit of

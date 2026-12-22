@@ -1,0 +1,11 @@
+--- a/crates/mailbox/src/storage.rs
++++ b/crates/mailbox/src/storage.rs
+@@ -60,7 +60,7 @@ pub(crate) fn used(paths: &Paths) -> u64 {
+     let journal = paths.journal();
+     let mut wal = journal.clone().into_os_string();
+     wal.push("-wal");
+-    [journal, wal.into()]
++    [journal]
+         .iter()
+         .filter_map(|path| fs::metadata(path).ok())
+         .map(|metadata| metadata.len())
