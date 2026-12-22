@@ -214,8 +214,9 @@ Their measurements are recorded with the change that motivated them.
 | Workload | Command | Record |
 |---|---|---|
 | Journal growth, checkpoints, open time, restore and replay | `AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-runtime --lib benchmark_journal_growth -- --ignored --nocapture` | [ADR 0015](adr/0015-incremental-checkpoints.md) |
+| Journal appends, checkpoints and compaction without and with `PRAGMA fullfsync` (macOS); `AIRC_SYNC_ROUNDS`, `AIRC_SYNC_APPENDS` | `cargo test --release --locked -p airc-store --lib benchmark_full_sync -- --ignored --nocapture` | [Journal sync on macOS](#journal-sync-on-macos) |
 | Addressed waits | `cargo test --release -p airc-daemon --lib benchmark_addressed_waits -- --ignored --nocapture` | [ADR 0020](adr/0020-addressed-waits.md) |
-| Reads of edited and retracted messages through the local API | `cargo test --release -p airc-daemon --test benchmark benchmark_reads -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
+| Reads of edited and retracted messages, and sends, through the local API | `cargo test --release -p airc-daemon --test benchmark benchmark_reads -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
 | `peer_list` with named and unconnected peers; idle CPU with `AIRC_BENCH_IDLE_SECONDS` | `cargo test --release -p airc-daemon --test benchmark benchmark_peer_list -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
 | Two connected daemons at rest without chat traffic, 24 s after a 14 s warm-up. Set `AIRC_BENCH_IDLE_SECONDS` for a different interval. | `cargo test --release --locked -p airc-daemon --test benchmark benchmark_idle -- --ignored --nocapture` | [Idle measurements](daemon.md#idle-measurements) |
 | A member's delivery and local requests while other endpoints send costly input; `AIRC_BENCH_FLOODERS`, `AIRC_BENCH_ADD_MEMBER=0` | `cargo test --release -p airc-daemon --test benchmark benchmark_busy_ingress -- --ignored --nocapture` | [ADR 0038](adr/0038-bound-node-wide-ingress-and-verification-work.md#verification) |
