@@ -9,7 +9,7 @@ struct AiRCApp: App {
         WindowGroup {
             RootView()
                 .environment(app)
-                .tint(.brand)
+                .brandTint()
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
@@ -17,11 +17,10 @@ struct AiRCApp: App {
                 app.setActive(true)
             case .background:
                 Background.schedule()
-                Background.finish {
-                    await Background.remember(app)
-                    app.setActive(false)
-                    await app.settled()
-                }
+                // Asked for at once, so that a quick return starts the daemon
+                // again after this stop, whatever the stop has to wait for.
+                app.setActive(false)
+                Background.finish { await app.settled() }
             default:
                 break
             }
@@ -42,7 +41,7 @@ struct AiRCApp: App {
                         .id(id)
                 }
                 .environment(app)
-                .tint(.brand)
+                .brandTint()
             }
         }
         #if os(visionOS)

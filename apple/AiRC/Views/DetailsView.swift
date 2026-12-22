@@ -81,14 +81,18 @@ struct DetailsView: View {
         }
     }
 
+    private func isAgent(_ member: Member) -> Bool {
+        member.kind.map { $0 == "agent" } ?? app.isAgent(member.identity)
+    }
+
     private func row(_ member: Member) -> some View {
         HStack {
             Avatar(
                 identity: member.identity, name: app.name(of: member.identity),
-                isAgent: member.kind == "agent", size: 32)
+                isAgent: isAgent(member), size: 32)
             VStack(alignment: .leading) {
                 Text(verbatim: app.name(of: member.identity) + (member.me ? " (you)" : ""))
-                Text(member.kind == "agent" ? "Agent · \(member.role.rawValue)" : member.role.rawValue)
+                Text(isAgent(member) ? "Agent · \(member.role.rawValue)" : member.role.rawValue)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

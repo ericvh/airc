@@ -5,14 +5,21 @@ struct ChannelList: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     var selection: Binding<ConversationID?>?
+    /// Opens a pane from rows above the conversations, where the keyboard
+    /// does not cover them. Nil where tabs do this.
+    var show: ((Pane) -> Void)?
     /// Opens a conversation created or joined here.
     let open: (ConversationID) -> Void
 
     @State private var filter = ""
     @State private var sheet: NewConversation.Kind?
 
-    init(selection: Binding<ConversationID?>? = nil, open: @escaping (ConversationID) -> Void) {
+    init(
+        selection: Binding<ConversationID?>? = nil, show: ((Pane) -> Void)? = nil,
+        open: @escaping (ConversationID) -> Void
+    ) {
         self.selection = selection
+        self.show = show
         self.open = open
     }
 
@@ -23,24 +30,18 @@ struct ChannelList: View {
     }
 
     var body: some View {
-        List(selection: selection ?? .constant(nil)) {
-            section("Channels", matching { !$0.isDirect && !$0.isClosed })
-            section("Direct Messages", matching(\.isDirect))
-            section("Archives", matching { !$0.isDirect && $0.isClosed })
+        Group {
+            // A list with a selection takes the taps on its links, so they
+            // would not open anything on iPhone.
+            if let selection {
+                List(selection: selection) { sections }
+            } else {
+                List { sections }
+            }
         }
         .searchable(text: $filter, prompt: "Filter")
         .overlay {
-            if app.channels.isEmpty {
-                ContentUnavailableView {
-                    Label("No conversations yet", systemImage: "bubble.left.and.bubble.right")
-                } description: {
-                    Text("Paste an invitation from someone, or start a channel and invite them.")
-                } actions: {
-                    Button("Join with an Invitation") { sheet = .join }
-                        .buttonStyle(.borderedProminent)
-                    Button("New Channel") { sheet = .channel }
-                }
-            }
+            if app.channels.isEmpty, show == nil { empty }
         }
         .navigationTitle("AiRC")
         .toolbar {
@@ -59,6 +60,48 @@ struct ChannelList: View {
             }
             .reportsProblems(of: app)
         }
+    }
+
+    private var empty: some View {
+        ContentUnavailableView {
+            Label("No conversations yet", systemImage: "bubble.left.and.bubble.right")
+        } description: {
+            Text("Paste an invitation from someone, or start a channel and invite them.")
+        } actions: {
+            Button("Join with an Invitation") { sheet = .join }
+                .mainAction()
+            Button("New Channel") { sheet = .channel }
+                .buttonStyle(.bordered)
+        }
+    }
+
+    @ViewBuilder
+    private var sections: some View {
+        if let show {
+            Section {
+                ForEach(Pane.allCases) { pane in
+                    Button {
+                        show(pane)
+                    } label: {
+                        HStack {
+                            Label(pane.title, systemImage: pane.symbol)
+                            Spacer()
+                            if pane == .activity { CountBadge(count: app.unreadActivity) }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        // Below the panes, not over them.
+        if app.channels.isEmpty, show != nil {
+            Section { empty }
+                .listRowBackground(Color.clear)
+        }
+        section("Channels", matching { !$0.isDirect && !$0.isClosed })
+        section("Direct Messages", matching(\.isDirect))
+        section("Archives", matching { !$0.isDirect && $0.isClosed })
     }
 
     @ViewBuilder
@@ -159,7 +202,7 @@ private struct ChannelRow: View {
         if let joining = channel.joinDescription { return joining }
         guard let latest else { return "No messages yet" }
         let author = latest.author == app.me ? "You" : app.name(of: latest.author)
-        let text = latest.text.isEmpty ? latest.attachments?.first?.name ?? "Attachment" : latest.text
+        let text = latest.text.isEmpty ? latest.attachments?.first?.name ?? "Attachment" : MessageText.preview(latest.text)
         return channel.isDirect && latest.author != app.me ? text : "\(author): \(text)"
     }
 

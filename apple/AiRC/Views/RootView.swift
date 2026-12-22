@@ -20,7 +20,7 @@ struct RootView: View {
                     Text(verbatim: reason)
                 } actions: {
                     Button("Try Again") { app.retry() }
-                        .buttonStyle(.borderedProminent)
+                        .mainAction()
                 }
             }
         }
@@ -78,29 +78,40 @@ private struct PhoneWorkspace: View {
     }
 }
 
+/// What the wide layout opens beside the conversations.
+enum Pane: String, CaseIterable, Identifiable {
+    case activity, search, you
+
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .activity: "Activity"
+        case .search: "Search"
+        case .you: "You"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .activity: "bell"
+        case .search: "magnifyingglass"
+        case .you: "person.crop.circle"
+        }
+    }
+}
+
 private struct WideWorkspace: View {
     @Environment(AppModel.self) private var app
     @State private var selection: ConversationID?
     @State private var pane: Pane?
 
-    private enum Pane: String, Identifiable {
-        case activity, search, you
-        var id: Self { self }
-    }
-
     var body: some View {
         NavigationSplitView {
-            ChannelList(selection: $selection, open: { selection = $0 })
-                .navigationSplitViewColumnWidth(min: 260, ideal: 320)
-                .toolbar {
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        paneButton(.activity, "Activity", app.unreadActivity > 0 ? "bell.badge" : "bell")
-                        Spacer()
-                        paneButton(.search, "Search", "magnifyingglass")
-                        Spacer()
-                        paneButton(.you, "You", "person.crop.circle")
-                    }
-                }
+            ChannelList(
+                selection: $selection, show: { pane = $0 }, open: { selection = $0 }
+            )
+            .navigationSplitViewColumnWidth(min: 260, ideal: 320)
         } detail: {
             NavigationStack {
                 if let selection {
@@ -130,10 +141,6 @@ private struct WideWorkspace: View {
             .frame(minWidth: 480, minHeight: 560)
             .reportsProblems(of: app)
         }
-    }
-
-    private func paneButton(_ pane: Pane, _ title: String, _ symbol: String) -> some View {
-        Button(title, systemImage: symbol) { self.pane = pane }
     }
 
     private func show(_ id: ConversationID) {

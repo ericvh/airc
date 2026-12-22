@@ -15,7 +15,7 @@ struct ActivityList: View {
                 open(ConversationID(channel: item.target.channel, sub: item.target.sub))
             } label: {
                 HitRow(
-                    hit: item.target, author: item.authorName, text: item.summary,
+                    hit: item.target, author: item.authorName, text: MessageText.preview(item.summary),
                     symbol: item.symbol, unread: item.unread)
             }
             .buttonStyle(.plain)
@@ -48,7 +48,7 @@ struct SearchView: View {
             Button {
                 open(ConversationID(channel: hit.channel, sub: hit.sub))
             } label: {
-                HitRow(hit: hit, author: nil, text: hit.preview, symbol: nil, unread: false)
+                HitRow(hit: hit, author: nil, text: MessageText.preview(hit.preview), symbol: nil, unread: false)
             }
             .buttonStyle(.plain)
         }

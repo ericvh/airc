@@ -67,6 +67,10 @@ struct NewConversation: View {
                 }
             }
         }
+        // The height of the longest form on iPad and Vision Pro, rather than
+        // a page that is mostly empty. iPhone uses the detents.
+        .frame(minWidth: 320, idealWidth: 480, minHeight: 280, idealHeight: kind == .channel ? 280 : 460)
+        .presentationSizing(.fitted)
         .presentationDetents([.medium, .large])
     }
 

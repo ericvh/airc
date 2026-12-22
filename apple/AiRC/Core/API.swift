@@ -75,7 +75,7 @@ struct Channel: Decodable, Identifiable, Equatable, Sendable {
     }
 }
 
-struct ChannelList: Decodable, Sendable {
+struct ChannelPage: Decodable, Sendable {
     let channels: [Channel]
 }
 
@@ -166,7 +166,7 @@ struct Message: Decodable, Identifiable, Equatable, Sendable {
         case "forward": .bubble
         case "retracted": .note("Message deleted")
         case "sealed": .note("Waiting for the key to this message")
-        case "reaction", "attachment_piece", "sub_mention", "status": .hidden
+        case "reaction", "attachment_piece", "sub_mention", "status", "card": .hidden
         default: text.isEmpty ? .hidden : .note(text)
         }
     }

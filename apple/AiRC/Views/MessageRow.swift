@@ -16,6 +16,10 @@ struct MessageRow: View {
 
     private var activity: MessageActivity? { conversation.activity[message.id] }
     private var isMine: Bool { message.author == app.me }
+    /// What the owner states, or else what the participant's card claims.
+    private var isAgent: Bool {
+        message.authorKind.map { $0 == "agent" } ?? app.isAgent(message.author)
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -23,7 +27,7 @@ struct MessageRow: View {
                 if startsGroup {
                     Avatar(
                         identity: message.author, name: app.name(of: message.author),
-                        isAgent: message.authorKind == "agent")
+                        isAgent: isAgent)
                 } else {
                     Color.clear.frame(height: 1)
                 }
@@ -69,7 +73,7 @@ struct MessageRow: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: app.name(of: message.author)).font(.subheadline.weight(.semibold))
-            if message.authorKind == "agent" {
+            if isAgent {
                 Text("Agent")
                     .font(.caption2.weight(.medium))
                     .padding(.horizontal, 5)
@@ -193,6 +197,9 @@ struct MessageText: View {
                         Text(verbatim: block.text)
                             .font(.callout.monospaced())
                             .textSelection(.enabled)
+                            // Otherwise the scroll view offers the height
+                            // of one line, and the rest is cut off.
+                            .fixedSize()
                             .padding(10)
                     }
                     .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
@@ -207,6 +214,14 @@ struct MessageText: View {
             OpenURLAction { url in
                 ["http", "https"].contains(url.scheme?.lowercased()) ? .systemAction : .discarded
             })
+    }
+
+    /// The text on one line without its Markdown, for lists.
+    static func preview(_ text: String) -> String {
+        let lines = text.split(separator: "\n").filter {
+            !$0.trimmingCharacters(in: .whitespaces).hasPrefix("```")
+        }
+        return String(formatted(lines.joined(separator: " ")).characters)
     }
 
     private static func formatted(_ text: String) -> AttributedString {

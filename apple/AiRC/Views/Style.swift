@@ -7,6 +7,26 @@ extension Color {
 }
 
 extension View {
+    /// The brand colour on controls. Vision Pro keeps the system's own, which
+    /// stay readable on glass; the tint would fill every button there.
+    func brandTint() -> some View {
+        #if os(visionOS)
+            self
+        #else
+            tint(.brand)
+        #endif
+    }
+
+    /// The main action of a screen, its label readable on the brand colour
+    /// in light and dark.
+    func mainAction() -> some View {
+        #if os(visionOS)
+            buttonStyle(.borderedProminent)
+        #else
+            modifier(MainAction())
+        #endif
+    }
+
     /// Highlights a custom button under the eyes or the pointer.
     func highlightsOnHover() -> some View {
         contentShape(.hoverEffect, .rect(cornerRadius: 12))
@@ -27,6 +47,17 @@ extension View {
         }
     }
 }
+
+#if !os(visionOS)
+    private struct MainAction: ViewModifier {
+        @Environment(\.isEnabled) private var isEnabled
+
+        func body(content: Content) -> some View {
+            content.buttonStyle(.borderedProminent)
+                .foregroundStyle(isEnabled ? AnyShapeStyle(Color("OnBrand")) : AnyShapeStyle(.secondary))
+        }
+    }
+#endif
 
 /// Initials on a colour that follows from the identity key.
 struct Avatar: View {

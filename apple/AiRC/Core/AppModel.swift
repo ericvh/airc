@@ -53,7 +53,12 @@ final class AppModel {
         guard active != wanted else { return }
         wanted = active
         enqueue { model in
-            if active { await model.start() } else { await model.stop() }
+            if active {
+                await model.start()
+            } else {
+                await Background.remember(model)
+                await model.stop()
+            }
         }
     }
 
@@ -138,7 +143,7 @@ final class AppModel {
     private func refresh(_ node: Node) async {
         do {
             status = try await node.call(Request("status"))
-            let list: ChannelList = try await node.call(Request("channel_list"))
+            let list: ChannelPage = try await node.call(Request("channel_list"))
             let before = Set(channels.map(\.channel))
             channels = list.channels
             let page: ActivityPage = try await node.call(
@@ -157,9 +162,11 @@ final class AppModel {
 
     // MARK: Requests
 
-    func call<Result: Decodable>(
+    func call<Result: Decodable & Sendable>(
         _ request: Request, as type: Result.Type = Result.self
     ) async throws -> Result {
+        // The daemon takes a moment to start when the person comes back.
+        if node == nil, wanted { await settled() }
         guard let node else {
             throw AircError(code: "not_running", message: "AiRC is not running", retryable: true)
         }
@@ -184,7 +191,7 @@ final class AppModel {
     }
 
     func setProfile(_ card: ProfileCard) async throws {
-        _ = try await call(Request("profile_set", ["card": card.arguments]), as: Ignored.self)
+        _ = try await call(Request("profile_set", card.arguments), as: Ignored.self)
         if let me { names[me] = card.displayName }
         status = try await call(Request("status"))
     }
@@ -212,6 +219,11 @@ final class AppModel {
         if let name = names[identity], !name.isEmpty { return name }
         let key = identity.split(separator: ":").last ?? ""
         return String(key.prefix(8))
+    }
+
+    /// `text` with each identity key in it replaced by its participant's name.
+    func naming(_ text: String) -> String {
+        text.replacing(/[0-9a-f]{4}:[0-9a-f]{64,}/) { name(of: String($0.output)) }
     }
 
     func isAgent(_ identity: String) -> Bool {

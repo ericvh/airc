@@ -81,7 +81,7 @@ final class Node: @unchecked Sendable {
         return node
     }
 
-    func call<Result: Decodable>(
+    func call<Result: Decodable & Sendable>(
         _ request: Request, as type: Result.Type = Result.self
     ) async throws -> Result {
         let reply = await withCheckedContinuation { continuation in

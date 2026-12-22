@@ -61,7 +61,7 @@ struct ConversationView: View {
         } else if conversation.loaded, !conversation.canWrite {
             Banner(text: "You can read this channel but not write in it.", symbol: "eye")
         } else {
-            Composer(conversation: conversation, prompt: app.title(of: id))
+            Composer(conversation: conversation, prompt: "Message \(app.title(of: id))")
         }
     }
 }
@@ -182,11 +182,14 @@ struct Timeline: View {
                         .onDisappear { atEnd = false }
                 }
                 .padding(.horizontal)
+                .padding(.bottom, 8)
                 .frame(maxWidth: 820)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom)
-            .scrollDismissesKeyboard(.interactively)
+            #if !os(visionOS)
+                .scrollDismissesKeyboard(.interactively)
+            #endif
             .onChange(of: conversation.messages.last?.id) {
                 guard atEnd else { return }
                 withAnimation { proxy.scrollTo(Self.end, anchor: .bottom) }
@@ -233,7 +236,7 @@ struct Timeline: View {
                 conversation: conversation, message: row.message, startsGroup: row.startsGroup,
                 openThread: openThread, edit: { editing = $0 })
         case .note(let text):
-            Text(verbatim: text)
+            Text(verbatim: app.naming(text))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

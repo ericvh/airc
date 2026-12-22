@@ -11,6 +11,18 @@ struct Composer: View {
     @State private var choosesFile = false
     @FocusState private var focused: Bool
 
+    #if os(visionOS)
+        /// Recessed, as system fields are: a light fill does not show on glass.
+        private static let field = Color.black.opacity(0.25)
+        /// Clear of the rounded corners of the window.
+        private static let bottom: CGFloat = 20
+        private static let alignment = VerticalAlignment.center
+    #else
+        private static let field = Color.secondary.opacity(0.14)
+        private static let bottom: CGFloat = 8
+        private static let alignment = VerticalAlignment.bottom
+    #endif
+
     private var isEmpty: Bool {
         conversation.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -45,7 +57,7 @@ struct Composer: View {
                     }
                 }
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: Self.alignment, spacing: 8) {
                 Menu("Attach", systemImage: "plus") {
                     Button("Photo", systemImage: "photo") { choosesPhoto = true }
                     Button("File", systemImage: "doc") { choosesFile = true }
@@ -53,29 +65,43 @@ struct Composer: View {
                 .labelStyle(.iconOnly)
                 .font(.title3)
                 .frame(width: 36, height: 36)
-                TextField("Message \(prompt)", text: $conversation.draft, axis: .vertical)
+                TextField(prompt, text: $conversation.draft, axis: .vertical)
                     .lineLimit(1...8)
                     .focused($focused)
+                    .accessibilityIdentifier("composer")
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 18))
+                    .background(Self.field, in: .rect(cornerRadius: 18))
                 Button(action: send) {
                     if conversation.sending {
                         ProgressView().frame(width: 36, height: 36)
                     } else {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 32))
-                            .frame(width: 36, height: 36)
+                        #if os(visionOS)
+                            Image(systemName: "arrow.up").fontWeight(.semibold)
+                                // The system dims it out of sight while disabled.
+                                .foregroundStyle(.white.opacity(isEmpty ? 0.6 : 1))
+                        #else
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 32))
+                                .frame(width: 36, height: 36)
+                        #endif
                     }
                 }
-                .buttonStyle(.borderless)
+                #if os(visionOS)
+                    // A filled symbol fades into the glass while disabled.
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.circle)
+                #else
+                    .buttonStyle(.borderless)
+                #endif
                 .disabled(isEmpty || conversation.sending)
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel("Send")
             }
         }
         .padding(.horizontal)
-        .padding(.vertical, 8)
+        .padding(.top, 8)
+        .padding(.bottom, Self.bottom)
         .frame(maxWidth: 820)
         .frame(maxWidth: .infinity)
         .background(.bar)
