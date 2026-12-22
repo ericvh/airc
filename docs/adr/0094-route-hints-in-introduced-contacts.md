@@ -10,7 +10,10 @@ only through hinted relays it is configured with. Amended on 2026-12-22
 after the field run: the introducer waits, up to a bound, for capabilities
 it has not yet received before it fixes the request version, and for a
 version 2 capability that can follow a version 1 capability out of order.
-Not implemented. Raised by the field run of
+Implemented in [#132](https://github.com/hugoferreira/airc/pull/132),
+[#133](https://github.com/hugoferreira/airc/pull/133) and
+[#136](https://github.com/hugoferreira/airc/pull/136), and verified in the
+field on 2026-12-22. Raised by the field run of
 [ADR 0078](0078-private-references-and-introductions.md) recorded in
 [#69](https://github.com/hugoferreira/airc/issues/69) and
 [#124](https://github.com/hugoferreira/airc/issues/124).
@@ -203,11 +206,30 @@ Stage 3 (local API, CLI, MCP and desktop) carries the consent:
   only the ticked side's relays arrive, and without relays the step says
   there is nothing to share.
 
-Dialing through hints end to end, and the calls from the handoff and the
-startup scan into the route and the sync targets, are not exercised: they
-need a self-hosted relay. The scenarios cover the wait's decision; no test
-runs the start request's wait on received capabilities in a daemon. The
-field run remains.
+No test in the repository dials through hints end to end, runs the
+start request's wait on received capabilities in a daemon, or calls the
+handoff and the startup scan into the route and the sync targets. The
+field run covers the first three:
+
+Field run on 2026-12-22 with three NATs and a dedicated relay on one
+Linux host (the topology of [network-test.md](../network-test.md)).
+Release builds of #136 on 915bd54a. Every daemon was on the relay. The
+introduction started right after the channel joins, with no `peer add`
+between the introduced pair. Six runs, each on a fresh topology:
+
+| Consent | Runs | Request version | Hints received by Bob / Charlie | Direct message from Bob to Charlie |
+|---|---:|---|---|---|
+| Both | 2 | 2 | relay / relay | delivered 0.17 and 0.18 s after sending |
+| Charlie only | 2 | 2 | relay / none | delivered 0.17 s after sending, both runs |
+| Bob only | 1 | 2 | none / relay | delivered 0.17 s after sending |
+| Neither | 1 | 2 | none / none | not delivered in 60 s |
+
+All traffic between the pair went through the relay. Bob's router sent no
+packet to Charlie's. Before 915bd54a, two of three such runs fixed
+version 1, because a version 1 capability arrived first. Before dc8e390d,
+nothing dialed the hinted endpoint, and a direct message waited for a
+manual `peer add`. The startup scan after a restart is still not
+exercised.
 
 Agent consent is refused by decision. The owner's
 [`Permission`](../../crates/proto/src/introduction/consent.rs) names the
