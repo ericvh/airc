@@ -5,6 +5,12 @@ application cannot reach a daemon in another process, so the
 [bridge](bridge/src/lib.rs) runs one inside the application. Each device is
 a participant of its own, with its own keys.
 
+| iPhone | iPad |
+|---|---|
+| <img src="images/iphone.jpg" width="260" alt="A channel on iPhone, with a reaction, a code block and a link"> | <img src="images/ipad.jpg" width="520" alt="The same channel on iPad in dark mode, beside the list of conversations"> |
+
+<img src="images/vision.jpg" width="800" alt="The channel in a window on Vision Pro">
+
 ## Build
 
 Needs a Mac with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen)
@@ -22,6 +28,19 @@ Choose a simulator and run. For a device, first put your bundle identifier
 and team in `Signing.local.xcconfig` as [Signing.xcconfig](Signing.xcconfig)
 describes.
 
+## Test
+
+```sh
+apple/AiRCUITests/run.sh <simulator UDID>    # `xcrun simctl list devices` shows them
+```
+
+The interface tests run the application against an `airc` daemon on the Mac,
+which has a temporary state directory. They first delete AiRC, with its
+identity, from that simulator. Joining looks for the other participant over
+the network and usually takes seconds, sometimes minutes.
+
+Test the bridge on any Unix with `cargo test --manifest-path apple/bridge/Cargo.toml`.
+
 ## Layout
 
 | Path | Content |
@@ -29,15 +48,15 @@ describes.
 | `bridge` | C interface over an embedded daemon. A workspace of its own, since the main one forbids `unsafe` |
 | `AiRC/Core` | Requests and answers, life cycle, conversations, background refresh |
 | `AiRC/Views` | Tabs on iPhone, columns on iPad and Vision Pro |
+| `AiRCUITests` | Interface tests, and the script that runs them |
 | `vendor` | [Dependencies patched for visionOS](vendor/README.md) |
-
-Test the bridge on any Unix with `cargo test --manifest-path apple/bridge/Cargo.toml`.
 
 ## How it behaves
 
 - **On screen only.** iOS suspends an application that leaves the screen, so
   the daemon stops then and starts again on return. Messages wait with the
-  other participants, or with a [mailbox](../docs/mailbox.md), until then.
+  other participants, or with a [mailbox](../docs/mailbox.md), until then. On Vision
+  Pro the Home View does not take the application off the screen.
 - **Late notifications.** The system decides when a background refresh runs.
   There is no push service, because there is no server to push from.
 - **Keys.** The key file is sealed under a random passphrase in the Keychain.
