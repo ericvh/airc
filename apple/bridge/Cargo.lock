@@ -117,6 +117,7 @@ dependencies = [
  "airc-keys",
  "airc-net",
  "airc-state",
+ "apple-native-keyring-store",
  "secrecy",
  "serde",
  "serde_json",
@@ -2552,8 +2553,6 @@ checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
 [[package]]
 name = "netdev"
 version = "0.48.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5d2d03a8549713c9017d647eeb25c7e472c3fdb5ee35da3c2060c1b604b8ae8"
 dependencies = [
  "block2",
  "dispatch2",
@@ -2623,8 +2622,6 @@ dependencies = [
 [[package]]
 name = "netwatch"
 version = "0.20.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3e277344dc7e07c1e91ed254bf5cbc944feb2ab523caa9a7067de21ac6a0c18"
 dependencies = [
  "atomic-waker",
  "bytes",

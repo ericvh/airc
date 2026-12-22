@@ -1,0 +1,6 @@
+// The identifier must be unique to your Apple developer team. Put your own
+// values in Signing.local.xcconfig, which git ignores:
+//   AIRC_BUNDLE_ID = com.example.airc
+//   DEVELOPMENT_TEAM = ABCDE12345
+AIRC_BUNDLE_ID = com.github.hugoferreira.airc.mobile
+#include? "Signing.local.xcconfig"

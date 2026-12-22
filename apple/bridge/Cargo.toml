@@ -29,8 +29,15 @@ tokio = { version = "1", default-features = false, features = ["rt-multi-thread"
 [dev-dependencies]
 tempfile = "3"
 
+# `keyring`, which airc-keys uses on every platform, does not compile for iOS
+# without this feature. The app keeps its passphrase in the Keychain itself.
+[target.'cfg(any(target_os = "ios", target_os = "visionos"))'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["protected"] }
+
 [patch.crates-io]
 iroh = { path = "../../vendor/iroh" }
+netdev = { path = "../vendor/netdev" }
+netwatch = { path = "../vendor/netwatch" }
 
 [lints.rust]
 missing_docs = "warn"

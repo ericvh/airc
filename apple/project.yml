@@ -1,0 +1,79 @@
+# Input of xcodegen, which writes AiRC.xcodeproj. See README.md.
+name: AiRC
+options:
+  deploymentTarget:
+    iOS: "18.0"
+    visionOS: "2.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.5.1"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  AiRC:
+    type: application
+    platform: auto
+    supportedDestinations: [iOS, visionOS]
+    sources:
+      - path: AiRC
+    preBuildScripts:
+      - name: Build the Rust bridge
+        script: '"$SRCROOT/build-bridge.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(AIRC_BUNDLE_ID)
+        PRODUCT_NAME: AiRC
+        TARGETED_DEVICE_FAMILY: "1,2,7"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        "EXCLUDED_ARCHS[sdk=xrsimulator*]": x86_64
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/bridge/include
+        OTHER_LDFLAGS:
+          - $(BUILT_PRODUCTS_DIR)/libairc_apple.a
+          - -framework
+          - Security
+          - -framework
+          - SystemConfiguration
+          - -framework
+          - Network
+          - -lresolv
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        "ASSETCATALOG_COMPILER_APPICON_NAME[sdk=xros*]": AppIconVision
+        "ASSETCATALOG_COMPILER_APPICON_NAME[sdk=xrsimulator*]": AppIconVision
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: Brand
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: AiRC
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers:
+          - io.github.hugoferreira.airc.refresh
+        NSLocalNetworkUsageDescription: AiRC connects directly to the devices of people in your channels when they are on the same network.
+schemes:
+  AiRC:
+    build:
+      targets:
+        AiRC: all
