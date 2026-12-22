@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -556,7 +556,7 @@
+             self.get(identity)
+                 .is_some_and(|cap| cap.route.not_after_ms > at)
+         };
+-        at < since.saturating_add(ROUTE_HINT_WAIT_MS)
++        at <= since.saturating_add(ROUTE_HINT_WAIT_MS)
+             && pair.iter().any(|identity| !current(identity))
+             && pair
+                 .iter()

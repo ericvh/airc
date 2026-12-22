@@ -31,6 +31,9 @@ pub(in crate::server) struct State {
     pub(in crate::server) routes: IntroductionRoutes,
     /// Introduced contacts reached through their route hints.
     pub(in crate::server) hinted: HintedPeers,
+    /// Counts the capabilities recorded in `routes`, which wakes a start
+    /// waiting for route-hint support.
+    pub(in crate::server) routes_seen: tokio::sync::watch::Sender<u64>,
     exchanges: BTreeMap<Digest, Selector>,
     challenges: BTreeMap<Digest, (Challenge, u64)>,
     attempts: BTreeMap<Digest, Attempt>,
@@ -415,13 +418,17 @@ impl Shared {
         let frame = core.node.open_introduction_frame(&self.main, packet, at);
         match frame {
             Ok(Frame::Advertise(cap)) => {
-                let routes = &mut core.introductions.routes;
-                if (routes.len() < LIMIT || routes.contains(&cap.route.identity))
-                    && routes.observe(cap)
-                {
-                    let _ = core
-                        .node
-                        .advertise_introductions(&self.main, &packet.from, at);
+                let state = &mut core.introductions;
+                if state.routes.len() < LIMIT || state.routes.contains(&cap.route.identity) {
+                    let reply = state.routes.observe(cap);
+                    state
+                        .routes_seen
+                        .send_modify(|seen| *seen = seen.wrapping_add(1));
+                    if reply {
+                        let _ = core
+                            .node
+                            .advertise_introductions(&self.main, &packet.from, at);
+                    }
                 }
             }
             Ok(Frame::Sealed(control))

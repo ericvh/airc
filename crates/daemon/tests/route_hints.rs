@@ -3,7 +3,9 @@
 //! (ADR 0094).
 
 use airc_crypto::{KemPublicKey, OsEntropy, PublicKey, Registry, suites::Classic};
-use airc_daemon::introduction::{HintedPeers, IntroductionRoutes, shared_route_hints};
+use airc_daemon::introduction::{
+    HintedPeers, IntroductionRoutes, ROUTE_HINT_WAIT_MS, shared_route_hints,
+};
 use airc_net::{PeerAddr, PeerId, Relays};
 use airc_proto::introduction::{Contact, delivery::Capability};
 use airc_proto::{TransportBinding, TransportKind, limits::MAX_ROUTE_HINTS};
@@ -21,6 +23,9 @@ struct Scenario {
     identities: BTreeMap<String, (PublicKey, KemPublicKey)>,
     routes: IntroductionRoutes,
     now: u64,
+    /// When Alice started introducing Charlie and Bob, and the request
+    /// version she fixed once she stopped waiting: `true` for version 2.
+    start: Option<(u64, Option<bool>)>,
     hints: Vec<String>,
     claim: u64,
     /// Whether an address for the contact's endpoint is known apart from
@@ -47,6 +52,7 @@ impl Scenario {
             identities: BTreeMap::new(),
             routes: IntroductionRoutes::default(),
             now: NOW,
+            start: None,
             hints: Vec::new(),
             claim: NOW + ROUTE_MS,
             address: false,
@@ -154,9 +160,50 @@ fn advertise(s: &mut Scenario, name: &str, endpoint: &str, what: &str) {
 #[given(
     regex = r"^(Charlie|Bob) advertises (nothing|capability 1|capabilities 2 then 1|capabilities 1 then 2)$"
 )]
+#[when(
+    regex = r"^(Charlie|Bob) advertises (nothing|capability 1|capabilities 2 then 1|capabilities 1 then 2)$"
+)]
 fn advertises(s: &mut Scenario, name: String, what: String) {
     s.identity(&name);
     advertise(s, &name, &name, &what);
+    settle(s);
+}
+
+fn pair(s: &mut Scenario) -> [PublicKey; 2] {
+    [s.identity("Charlie").0, s.identity("Bob").0]
+}
+
+/// Fixes the request version of a started introduction once Alice stops
+/// waiting, as the daemon does when its wait ends.
+fn settle(s: &mut Scenario) {
+    let [charlie, bob] = pair(s);
+    if let Some((since, version @ None)) = &mut s.start
+        && !s.routes.awaits_route_hints([&charlie, &bob], *since, s.now)
+    {
+        *version = Some(s.routes.allow_route_hints([&charlie, &bob], s.now));
+    }
+}
+
+#[when("Alice starts introducing Charlie and Bob")]
+fn starts(s: &mut Scenario) {
+    s.start = Some((s.now, None));
+    settle(s);
+}
+
+#[when(regex = r"^the wait for route-hint support (has almost ended|ends)$")]
+fn waited(s: &mut Scenario, how: String) {
+    let (since, _) = s.start.expect("Alice started the introduction");
+    s.now = since + ROUTE_HINT_WAIT_MS - u64::from(how == "has almost ended");
+    settle(s);
+}
+
+#[then("Alice waits for route-hint support")]
+fn waits(s: &mut Scenario) {
+    assert!(
+        matches!(s.start, Some((_, None))),
+        "Alice fixed the version: {:?}",
+        s.start
+    );
 }
 
 #[when(
@@ -178,14 +225,14 @@ fn moved(s: &mut Scenario) {
     advertise(s, "Charlie", "Charlie's new endpoint", "capability 1");
 }
 
+/// Without a start step, the version an introduction started now fixes
+/// at once.
 #[then(regex = r"^Alice issues requests of version (1|2) to Charlie and Bob$")]
 fn requests(s: &mut Scenario, version: u8) {
-    let charlie = s.identity("Charlie").0;
-    let bob = s.identity("Bob").0;
-    assert_eq!(
-        s.routes.allow_route_hints([&charlie, &bob], s.now),
-        version == 2
-    );
+    if s.start.is_none() {
+        starts(s);
+    }
+    assert_eq!(s.start.and_then(|(_, fixed)| fixed), Some(version == 2));
 }
 
 #[given(regex = r"^an introduced contact carries the route hints (.+)$")]

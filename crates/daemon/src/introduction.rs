@@ -465,6 +465,12 @@ impl HintedPeers {
     }
 }
 
+/// How long an introducer that starts an introduction waits for a
+/// recipient's first capability before it fixes the request version
+/// (ADR 0094). Shorter than a desktop call may take, so the start still
+/// answers within one.
+pub const ROUTE_HINT_WAIT_MS: u64 = 4_000;
+
 /// The capabilities a daemon holds for introductions, one per identity,
 /// and whether each identity advertised route-hint support (ADR 0094). A
 /// supporting daemon advertises version 2 then version 1; the later one
@@ -538,5 +544,22 @@ impl IntroductionRoutes {
     /// when both recipients advertised route-hint support.
     pub fn allow_route_hints(&self, pair: [&PublicKey; 2], at: u64) -> bool {
         pair.iter().all(|identity| self.route_hints(identity, at))
+    }
+
+    /// Whether an introducer that started at `since` still waits at `at`
+    /// before it fixes the request version: while a recipient has no
+    /// current route, every current route came with route-hint support,
+    /// and [`ROUTE_HINT_WAIT_MS`] has not passed. A current route without
+    /// support already decides version 1, so it ends the wait.
+    pub fn awaits_route_hints(&self, pair: [&PublicKey; 2], since: u64, at: u64) -> bool {
+        let current = |identity: &PublicKey| {
+            self.get(identity)
+                .is_some_and(|cap| cap.route.not_after_ms > at)
+        };
+        at < since.saturating_add(ROUTE_HINT_WAIT_MS)
+            && pair.iter().any(|identity| !current(identity))
+            && pair
+                .iter()
+                .all(|identity| !current(identity) || self.route_hints(identity, at))
     }
 }

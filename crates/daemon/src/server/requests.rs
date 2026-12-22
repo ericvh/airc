@@ -116,7 +116,7 @@ requests! {
     ChannelJoinStage(_) => [Daemon] handle_channel_join_stage;
     ChannelJoinApproved(_) => [Daemon, local] handle_channel_join_approved;
     ChannelInviteCompact(channel) => [DaemonChannel(channel), local] handle_channel_invite_compact.await;
-    IntroductionStart(_) => [Daemon, local] handle_introduction_start;
+    IntroductionStart(_) => [Daemon, local] handle_introduction_start.await;
     IntroductionActivity(_) => [Daemon] handle_introduction_activity;
     IntroductionEvidence(_) => [Daemon] handle_introduction_evidence;
     IntroductionPermit(_) => [Daemon] handle_introduction_permit;
