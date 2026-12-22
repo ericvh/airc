@@ -962,7 +962,8 @@ with offline delivery. The remaining mailbox tests stay in Rust.
 ### Local API
 
 [ADR 0051](adr/0051-api-behaviour-tests.md), started on 2026-12-19 with
-invitation tokens. The native tests stay until each assertion is mapped.
+invitation tokens. A native test stays until each of its assertions is
+mapped.
 
 - **Native baseline.** At `44855deb`, `cargo test --locked -p airc-api`
   passed 55 tests and ignored 2, on Linux with Rust 1.100.1. The library
@@ -1004,6 +1005,50 @@ invitation tokens. The native tests stay until each assertion is mapped.
 - **Run time.** The behaviour target passed 4 scenarios and 14 steps in
   0.06 s. After the family, `cargo test --locked -p airc-api` passed 56
   tests and ignored 3.
+
+#### Peer address and contact tokens
+
+Written on 2026-12-22, from `8a7d0ea`.
+
+- **Obligations.** The rustdoc of `src/text.rs` and the
+  [text forms](daemon.md#text-forms): a token is a prefix and the canonical
+  encoding of its value; a contact token parses as one version only; a name
+  that another identity signed, or whose signature does not verify, is
+  refused.
+- **Families.** `text/peer-address.feature` has 4 parse-back rows and 7
+  refusal rows. `text/contact.feature` has 2 parse-back rows and 3 refusal
+  rows. The refusal rows of the peer address close a gap that ADR 0051
+  lists.
+- **Assertion map.** The two native tests are removed.
+  - `a_peer_address_keeps_its_encoding_and_parses_back`: the row with a
+    relay URL and two socket addresses.
+  - `a_contact_token_of_version_1_parses_unchanged_and_version_2_round_trips`:
+    the encodings and the parse-back are the rows of version 1 and 2. The
+    broken name, the name of another identity, and version byte 3 are the
+    refusal rows. The binding compares `contact` with `named_contact`
+    without a name. The check that `is_token` accepts a contact token moved
+    to `every_token_written_has_a_listed_prefix_and_the_shape_of_a_token`.
+- **Shared steps.** The steps that write, compare, parse, and refuse a
+  token name the kind of value. The invitation feature is unchanged. The
+  runner has 8 matchers.
+- **Token source.** The peer address tokens come from a separate Python
+  encoder, not from the crate. The contact parse-back tokens record the
+  current bytes. The contact refusal tokens change one field of the
+  version 2 token.
+- **Mutations.** The scenarios fail under each of the 4
+  [mutations](../crates/api/tests/mutations). Two of them also fail a
+  retained native invitation test, because invitations and contacts use one
+  name check.
+- **Failure output.** Changing the last digit of the version 1 token failed
+  at `tests/features/text/contact.feature:20:7`, matched at
+  `tests/behaviour.rs`, with the written and the expected token.
+- **Limits.** The delegation chain of each contact is empty, as in the
+  native test. No row states whether a reader accepts uppercase
+  hexadecimal, because the contract of a token does not.
+- **Size.** The two features have 87 lines. The bindings and runner have
+  228 lines for the three token families.
+- **Run time.** The behaviour target passed 20 scenarios and 58 steps in
+  0.12 s.
 
 ## Native baselines
 
