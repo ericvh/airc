@@ -909,6 +909,27 @@ pub async fn run_with_browser(
     browser: Option<(u16, String)>,
     ready: impl FnOnce(),
 ) -> Result<Ended, Error> {
+    serve(options, browser, None, ready).await
+}
+
+/// Runs a daemon that serves only the process it is embedded in, over the
+/// connections of the [`local::Connector`] that came with `listener`. It
+/// creates no socket.
+#[cfg(unix)]
+pub async fn run_embedded(
+    options: Options,
+    listener: local::Listener,
+    ready: impl FnOnce(),
+) -> Result<Ended, Error> {
+    serve(options, None, Some(listener), ready).await
+}
+
+async fn serve(
+    options: Options,
+    browser: Option<(u16, String)>,
+    embedded: Option<local::Listener>,
+    ready: impl FnOnce(),
+) -> Result<Ended, Error> {
     let program = options.program_check;
     let advertise_name = options.advertise_name;
     let paths = options.paths;
@@ -920,7 +941,8 @@ pub async fn run_with_browser(
         .verify_paths(&registry)
         .map_err(Error::OwnerContacts)?;
 
-    let listener = local::Listener::bind(&paths).map_err(|error| {
+    let listener = embedded.map_or_else(|| local::Listener::bind(&paths), Ok);
+    let listener = listener.map_err(|error| {
         if error.kind() == std::io::ErrorKind::AddrInUse {
             Error::Running(paths.dir.clone())
         } else {

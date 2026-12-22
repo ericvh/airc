@@ -55,9 +55,48 @@ mod platform {
     /// The daemon's end of the local API. Holds the daemon lock; dropping
     /// it removes the endpoint.
     pub struct Listener {
-        inner: tokio::net::UnixListener,
-        socket: PathBuf,
+        endpoint: Endpoint,
         lock: std::sync::Arc<fs::File>,
+    }
+
+    /// Where a listener takes its connections from.
+    enum Endpoint {
+        Socket {
+            inner: tokio::net::UnixListener,
+            path: PathBuf,
+        },
+        /// The process the daemon is embedded in, through [`Connector`].
+        Process(tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Stream>>),
+    }
+
+    /// Connections accepted from the embedding process but not yet served.
+    const PENDING_CONNECTIONS: usize = 16;
+
+    /// Opens connections to a daemon embedded in this process. Nothing
+    /// outside the process can connect to such a daemon.
+    #[derive(Clone)]
+    pub struct Connector(tokio::sync::mpsc::Sender<Stream>);
+
+    impl Connector {
+        /// Connects to the daemon. Fails with `ConnectionRefused` once the
+        /// daemon has stopped.
+        pub async fn connect(&self) -> io::Result<Stream> {
+            let (client, daemon) = Stream::pair()?;
+            let refused = |_| io::Error::from(io::ErrorKind::ConnectionRefused);
+            self.0.send(daemon).await.map_err(refused)?;
+            Ok(client)
+        }
+    }
+
+    /// Takes the daemon lock of `paths` for a daemon that serves only this
+    /// process. No socket is created: the path of an application container
+    /// on iOS is longer than a socket address can hold. Fails with
+    /// `AddrInUse` while another daemon serves the directory.
+    pub fn embedded(paths: &Paths) -> io::Result<(Listener, Connector)> {
+        let lock = std::sync::Arc::new(claim_daemon(paths)?);
+        let (connector, connections) = tokio::sync::mpsc::channel(PENDING_CONNECTIONS);
+        let endpoint = Endpoint::Process(tokio::sync::Mutex::new(connections));
+        Ok((Listener { endpoint, lock }, Connector(connector)))
     }
 
     impl Listener {
@@ -84,8 +123,10 @@ mod platform {
             }
             let inner = tokio::net::UnixListener::bind(&socket)?;
             Ok(Self {
-                inner,
-                socket,
+                endpoint: Endpoint::Socket {
+                    inner,
+                    path: socket,
+                },
                 lock: std::sync::Arc::new(lock),
             })
         }
@@ -97,13 +138,23 @@ mod platform {
 
         /// The next client connection.
         pub async fn accept(&self) -> io::Result<Stream> {
-            self.inner.accept().await.map(|(stream, _)| stream)
+            match &self.endpoint {
+                Endpoint::Socket { inner, .. } => inner.accept().await.map(|(stream, _)| stream),
+                Endpoint::Process(connections) => match connections.lock().await.recv().await {
+                    Some(stream) => Ok(stream),
+                    // The process gave up its connector. Nobody can connect
+                    // any more, and the daemon runs until it is stopped.
+                    None => std::future::pending().await,
+                },
+            }
         }
     }
 
     impl Drop for Listener {
         fn drop(&mut self) {
-            let _ = fs::remove_file(&self.socket);
+            if let Endpoint::Socket { path, .. } = &self.endpoint {
+                let _ = fs::remove_file(path);
+            }
         }
     }
 }

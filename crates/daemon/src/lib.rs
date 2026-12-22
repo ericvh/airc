@@ -23,6 +23,8 @@ pub use backup::{Backup, BackupError, backup};
 pub use check::{CheckError, check};
 pub use owner_contacts::check_owner_contacts;
 pub use program::ProgramCheck;
+#[cfg(unix)]
+pub use server::run_embedded;
 pub use server::{Ended, Error, Options, run, run_with_browser};
 
 pub use airc_runtime::{driver, shutdown_signal};
