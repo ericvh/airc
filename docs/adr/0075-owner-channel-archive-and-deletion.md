@@ -862,10 +862,27 @@ fails this scenario and the four other deletion scenarios. Repeat with
 A recovered device that recorded deletion before a legacy `HistoryKeys`
 delivery arrived holds the signed delivery after journal replay before purge.
 It still refuses source access. Repeat with
-`cargo xtask scenario node deleted_source_journal_replay`. Removing the
-suppression of key installation for a tombstone in the journal tail passes
-every node test, because the replayed deletion discards the opened source
-history. The node API does not expose that difference.
+`cargo xtask scenario node deleted_source_journal_replay`. After a complete
+replay, removing the suppression of key installation for a tombstone in the
+journal tail makes no difference the node API shows, because the replayed
+deletion discards the opened source history. A replay that stops before the
+tombstone does show it, as follows.
+
+The [journal replay scenarios](../../crates/node/tests/features/sim/lifecycle/deletion-isolation.feature)
+replay a tail holding a group's genesis, one message and a later
+deletion receipt. Replay reads the tail for deletions before the first
+record, and ingests the group's envelopes without the local identities'
+keys. After a complete replay the retired replica holds no keyring or
+opened bodies, whatever earlier records installed, so the node API shows
+no difference there. A replay stopped by a malformed record before the
+receipt selected no proof and left the message unreadable. Ingesting
+with the local keys let the owner read the message and failed the
+scenario. Production callers drop a node whose replay failed; the check
+stands in for the decoded keys held between the source records and the
+tombstone, which the simulation cannot inspect. A tombstone earlier in
+the tail refuses later envelopes of the group before ingest, and one in
+the checkpoint retires the group before the tail. Repeat with
+`cargo xtask scenario node deleted_group_journal_replay`.
 
 The [CLI and MCP process test](../../crates/cli/tests/mcp/group_administration.rs)
 runs archive and deletion through real commands. The creating owner

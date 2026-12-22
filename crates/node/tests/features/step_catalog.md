@@ -141,6 +141,8 @@ remains a separate step.
 | When | `^(?:(\w+)\|the mailbox) records received lifecycle evidence$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | When | `^(\w+) prepares receipt of "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | When | `the prepared receipt is replayed after commit` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
+| When | `^(\w+) restarts from the journal followed by (.+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
+| Then | `^the journal replay (succeeds\|stops at the malformed record)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | Then | `the retry prepares no new receipt record` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | Then | `^the (?:replica for (\w+)\|mailbox) (holds no selected lifecycle proof\|selects "([^"]+)"\|awaits history for "([^"]+)"\|holds no pending archive)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | Then | `^the (?:replica for (\w+)\|mailbox) selects the lower archive commitment of "([^"]+)" and "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
