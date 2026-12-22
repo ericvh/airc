@@ -1016,6 +1016,7 @@ fn introduction_frames_bind_the_recipient_and_authenticate_the_whole_control() {
                 not_after_ms: 123,
             },
             kem,
+            route_hints: false,
         };
         let bytes = Frame::advertise(&cap, &bob, &registry).unwrap();
         assert!(matches!(

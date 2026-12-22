@@ -1,0 +1,11 @@
+--- a/crates/proto/src/introduction.rs
++++ b/crates/proto/src/introduction.rs
+@@ -103,7 +103,7 @@
+     }
+     fn domain(&self) -> &'static str {
+         if self.route_hints {
+-            "airc/introduction/request/v2"
++            Self::DOMAIN
+         } else {
+             Self::DOMAIN
+         }

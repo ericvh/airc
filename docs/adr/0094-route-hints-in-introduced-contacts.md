@@ -68,10 +68,15 @@ for that exchange.
   records them with the contact, then dials through them. The hints are
   claims. The peer is still authenticated by its endpoint key and peer
   authentication.
-- An earlier build that receives the new version refuses the relay version
-  it does not know, as for any newer version. The exchange then expires, or
-  the daemon offers the previous version while the recipient's capability
-  advertisement predates route hints.
+
+**Compatibility.** The introducer decides. Each recipient's capability
+advertisement states whether it supports route hints, and the introducer
+sends both requests in version 2, which allows route hints, only when both
+recipients advertise support. Otherwise both requests are version 1 and
+each recipient releases a version 1 contact, as today. A recipient seals,
+and opens, a contact with route hints only under a version 2 request, so
+an earlier build never receives one. An earlier build drops the version 2
+advertisement it cannot read; a supporting daemon also sends version 1.
 
 The node owns the format and the checks. The daemon owns the relay
 selection, the API carries the consent, and the CLI, MCP and desktop expose

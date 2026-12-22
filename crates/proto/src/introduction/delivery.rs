@@ -1,6 +1,19 @@
 //! Control frames separate from sync, chat history and mailbox replication.
+//!
+//! A capability states route-hint support in version 2 of the signed
+//! statement, not in a new frame version. Version 2 appends the flag to
+//! the version 1 payload and is signed in
+//! `airc/introduction/capability/v2`; a capability without the flag is
+//! version 1, byte for byte. Both travel in frame version 1. A build that
+//! predates version 2 decodes the frame, then refuses the payload's
+//! trailing byte in [`Signed::open`], and drops a frame it cannot open, as
+//! it drops any frame it cannot open: the advertisement is lost to it and
+//! nothing else changes. A sender that supports route hints therefore
+//! also advertises version 1, for introducers that predate them. A new
+//! frame version would have had the same effect on an older build and
+//! would have made every other frame need a second version.
 use super::{Binding, Confirmation, Decision, RefusalReceipt, Request, Revalidation};
-use crate::encoding::{family, validate_digest};
+use crate::encoding::{decode_flagged, encode_flagged, family, validate_digest};
 use crate::keys::{open_once, seal_once};
 use crate::{Error, Result, Signable, Signed, TransportBinding, decode_strict, encode, limits};
 use airc_crypto::{
@@ -20,6 +33,11 @@ pub struct Capability {
     pub route: TransportBinding,
     /// KEM key for sealed control traffic.
     pub kem: KemPublicKey,
+    /// The identity can open a contact with route hints (version 2 of the
+    /// statement; see the module documentation). Carried in the signed
+    /// payload only: the plain encoding is the version 1 encoding.
+    #[serde(skip)]
+    pub route_hints: bool,
 }
 
 impl Signable for Capability {
@@ -27,6 +45,20 @@ impl Signable for Capability {
     const MAX_PAYLOAD_BYTES: usize = limits::MAX_INTRODUCTION_BYTES;
     fn signer(&self) -> &PublicKey {
         &self.route.identity
+    }
+    fn encode_payload(&self) -> Result<Vec<u8>> {
+        encode_flagged(self, self.route_hints)
+    }
+    fn decode_payload(payload: &[u8]) -> Result<Self> {
+        let (cap, route_hints) = decode_flagged::<Self>(payload)?;
+        Ok(Self { route_hints, ..cap })
+    }
+    fn domain(&self) -> &'static str {
+        if self.route_hints {
+            "airc/introduction/capability/v2"
+        } else {
+            Self::DOMAIN
+        }
     }
     fn validate(&self, registry: &Registry) -> Result<()> {
         self.route.validate(registry)?;

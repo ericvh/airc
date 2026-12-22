@@ -335,6 +335,35 @@ macro_rules! family {
 }
 pub(crate) use family;
 
+/// Encodes `value`, followed by `true` when `flag` is set: the payload of
+/// a statement whose version 2 appends one flag to the version 1
+/// encoding. Without the flag the bytes are version 1's.
+pub(crate) fn encode_flagged<T: Serialize>(value: &T, flag: bool) -> Result<Vec<u8>> {
+    let bytes = encode(value)?;
+    if flag {
+        encode_after(bytes, &true)
+    } else {
+        Ok(bytes)
+    }
+}
+
+/// Decodes what [`encode_flagged`] wrote: the value strictly, and whether
+/// the flag follows it. A trailing `false` is not canonical: that value
+/// is version 1.
+pub(crate) fn decode_flagged<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<(T, bool)> {
+    crate::keys::decode_named_recipients(false);
+    let (_, rest) = take::<T>(bytes)?;
+    let value = decode_strict(&bytes[..bytes.len() - rest.len()])?;
+    if rest.is_empty() {
+        return Ok((value, false));
+    }
+    if decode_strict::<bool>(rest)? {
+        Ok((value, true))
+    } else {
+        Err(Error::NonCanonical)
+    }
+}
+
 /// Decodes one value from the front of `bytes`, returning what follows.
 pub(crate) fn take<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<(T, &'a [u8])> {
     postcard::take_from_bytes(bytes).map_err(|error| Error::Decode(error.to_string()))

@@ -217,5 +217,10 @@ pub const MAX_REASON_BYTES: usize = 512;
 /// Upper bound on each detached introduction payload or committed contact.
 pub const MAX_INTRODUCTION_BYTES: usize = 16 * 1024;
 
+/// Most route hints (relay URLs) in one introduced contact.
+pub const MAX_ROUTE_HINTS: usize = 4;
+/// Longest route hint in an introduced contact, in bytes.
+pub const MAX_ROUTE_HINT_BYTES: usize = 512;
+
 /// One encrypted control including a relay, nested signatures and encapsulation.
 pub const MAX_INTRODUCTION_FRAME_BYTES: usize = 4 * MAX_INTRODUCTION_BYTES;

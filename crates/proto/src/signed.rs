@@ -30,7 +30,27 @@ pub trait Signable: Serialize + DeserializeOwned {
     fn signed_input(&self) -> Result<Option<Vec<u8>>> {
         Ok(self
             .signed_payload()?
-            .map(|payload| signing_input(Self::DOMAIN, &payload)))
+            .map(|payload| signing_input(self.domain(), &payload)))
+    }
+
+    /// The payload this value signs: by default its canonical encoding.
+    /// A type whose later version appends fields to the encoding of an
+    /// earlier one overrides this, [`Signable::decode_payload`] and
+    /// [`Signable::domain`] together, so that an earlier version's
+    /// payload, ID and signature stay the same.
+    fn encode_payload(&self) -> Result<Vec<u8>> {
+        encode(self)
+    }
+
+    /// Decodes a payload [`Signable::encode_payload`] wrote, strictly.
+    fn decode_payload(payload: &[u8]) -> Result<Self> {
+        decode_strict(payload)
+    }
+
+    /// The domain of this value's signature and ID: [`Signable::DOMAIN`]
+    /// unless the value's version names another.
+    fn domain(&self) -> &'static str {
+        Self::DOMAIN
     }
 
     /// Structural checks that need no state. Run on both seal and open.
@@ -135,11 +155,11 @@ impl<T: Signable> Signed<T> {
     fn sign(value: &T, secret: &SecretKey, registry: &Registry) -> Result<(Self, Digest)> {
         value.validate(registry)?;
         let suite = registry.get(value.signer().suite)?;
-        let payload = encode(value)?;
+        let payload = value.encode_payload()?;
         check_max("payload", T::MAX_PAYLOAD_BYTES, payload.len())?;
         let input = match value.signed_input()? {
             Some(input) => input,
-            None => signing_input(T::DOMAIN, &payload),
+            None => signing_input(value.domain(), &payload),
         };
         let signature = suite
             .sign_as(secret, value.signer(), &input)?
@@ -153,7 +173,7 @@ impl<T: Signable> Signed<T> {
     /// recognise a payload already held, whose ID it names exactly.
     pub fn peek(&self, registry: &Registry) -> Result<Peeked<'_, T>> {
         check_max("payload", T::MAX_PAYLOAD_BYTES, self.parts.payload.len())?;
-        let value: T = decode_strict(&self.parts.payload)?;
+        let value = T::decode_payload(&self.parts.payload)?;
         // A header the signature covers is framed once, for its ID and
         // for the signature check (ADR 0089).
         let input = value.signed_input()?;
@@ -162,7 +182,7 @@ impl<T: Signable> Signed<T> {
             None => domain_hash(
                 registry,
                 value.signer().suite,
-                T::DOMAIN,
+                value.domain(),
                 &self.parts.payload,
             )?,
         };
@@ -183,7 +203,7 @@ impl<T: Signable> Signed<T> {
         check_max("payload", T::MAX_PAYLOAD_BYTES, self.parts.payload.len())?;
         Ok(Peeked {
             signed: self,
-            value: decode_strict(&self.parts.payload)?,
+            value: T::decode_payload(&self.parts.payload)?,
             id,
             input: None,
         })
@@ -236,7 +256,7 @@ impl<T: Signable> Peeked<'_, T> {
             Some(input) => input,
             None => match self.value.signed_input()? {
                 Some(input) => input,
-                None => signing_input(T::DOMAIN, self.signed.payload()),
+                None => signing_input(self.value.domain(), self.signed.payload()),
             },
         };
         self.value

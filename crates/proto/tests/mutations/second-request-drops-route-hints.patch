@@ -1,0 +1,11 @@
+--- a/crates/proto/src/introduction.rs
++++ b/crates/proto/src/introduction.rs
+@@ -335,7 +335,7 @@
+             nonce,
+             expires_ms: first.request.expires_ms,
+             link: Link::Second(first.id),
+-            route_hints: first.request.route_hints,
++            route_hints: false,
+         })
+     }
+ 

@@ -1,0 +1,11 @@
+--- a/crates/proto/src/introduction/contact.rs
++++ b/crates/proto/src/introduction/contact.rs
+@@ -85,7 +85,7 @@
+ 
+     fn validate(&self, registry: &Registry) -> Result<()> {
+         self.contact.validate(registry)?;
+-        if self.route_hints.is_empty() {
++        if self.route_hints.is_empty() && !self.route_hints.is_empty() {
+             return Err(Error::Invalid("a hinted contact names no route hint"));
+         }
+         check_max(

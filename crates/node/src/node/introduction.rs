@@ -423,6 +423,7 @@ impl Node {
                 nonce: first_nonce,
                 expires_ms,
                 link: Link::first(second, &nonce, &salt, actor, &self.registry)?,
+                route_hints: false,
             };
             Exchange {
                 first: Signed::seal(&request, &local.secret, &self.registry)?,

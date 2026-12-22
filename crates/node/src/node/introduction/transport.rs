@@ -62,6 +62,7 @@ impl Node {
                 not_after_ms: at.saturating_add(ROUTE_MS),
             },
             kem: local.kem_public.clone(),
+            route_hints: false,
         };
         self.send_bytes(peer, Frame::advertise(&cap, &local.secret, &self.registry)?);
         Ok(())

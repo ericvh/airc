@@ -1,0 +1,11 @@
+--- a/crates/proto/src/introduction/contact.rs
++++ b/crates/proto/src/introduction/contact.rs
+@@ -199,7 +199,7 @@
+             bytes.len(),
+         )?;
+         let packet: Packet = decode_strict(bytes)?;
+-        if !matches!(packet.version, 1 | 2) {
++        if !matches!(packet.version, 1..=3) {
+             return Err(Error::Invalid("unsupported introduction relay version"));
+         }
+         Ok(Self(packet))

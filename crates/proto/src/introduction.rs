@@ -12,12 +12,12 @@ mod contact;
 /// Authenticated, versioned introduction traffic.
 pub mod delivery;
 pub use consent::{Confirmation, Permission, RefusalOutcome, RefusalReceipt, Revalidation};
-pub use contact::{Contact, Disclosure, Relay};
+pub use contact::{ChosenContact, Contact, Disclosure, HintedContact, Relay};
 
 use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{domain_hash, validate_digest};
+use crate::encoding::{decode_flagged, domain_hash, encode_flagged, validate_digest};
 use crate::{Error, Result, Signable, Signed, encode};
 
 /// The first request privately commits to the second recipient and nonce.
@@ -56,7 +56,14 @@ impl Link {
 }
 
 /// A generic introduction request, private to one recipient and the introducer.
-/// Version one has no preview, conversation reference or free text.
+/// No version has a preview, conversation reference or free text.
+///
+/// Version 1 is the request without [`Request::route_hints`]. Version 2
+/// appends the flag to the version 1 payload and is signed in
+/// `airc/introduction/request/v2`. A request whose flag is false is
+/// version 1, with the payload, ID and signature it always had; a
+/// version 2 payload that carries false is not canonical. A build that
+/// predates version 2 refuses its trailing byte.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     /// Verified participant arranging the introduction.
@@ -69,6 +76,13 @@ pub struct Request {
     pub expires_ms: u64,
     /// Commitment to the intended second leg or the first signed acceptance.
     pub link: Link,
+    /// Both recipients advertised route-hint support, so either may
+    /// release a contact with route hints, a [`HintedContact`]. The
+    /// introducer sets it for both requests of an exchange or for
+    /// neither. Carried in the signed payload only: the plain encoding of
+    /// a request is the version 1 encoding.
+    #[serde(skip)]
+    pub route_hints: bool,
 }
 
 impl Signable for Request {
@@ -76,6 +90,23 @@ impl Signable for Request {
     const MAX_PAYLOAD_BYTES: usize = crate::limits::MAX_INTRODUCTION_BYTES;
     fn signer(&self) -> &PublicKey {
         &self.introducer
+    }
+    fn encode_payload(&self) -> Result<Vec<u8>> {
+        encode_flagged(self, self.route_hints)
+    }
+    fn decode_payload(payload: &[u8]) -> Result<Self> {
+        let (request, route_hints) = decode_flagged::<Self>(payload)?;
+        Ok(Self {
+            route_hints,
+            ..request
+        })
+    }
+    fn domain(&self) -> &'static str {
+        if self.route_hints {
+            "airc/introduction/request/v2"
+        } else {
+            Self::DOMAIN
+        }
     }
     fn validate(&self, registry: &Registry) -> Result<()> {
         if self.introducer == self.recipient || self.expires_ms == 0 || self.nonce == [0; 32] {
@@ -274,7 +305,8 @@ impl Leg<'_> {
     }
 
     /// Verify consent and open the intended leg before notifying its recipient.
-    /// The new request inherits the first request's introducer and expiry.
+    /// The new request inherits the first request's introducer, expiry
+    /// and route-hint flag.
     pub fn second_request(
         &self,
         recipient: PublicKey,
@@ -303,6 +335,7 @@ impl Leg<'_> {
             nonce,
             expires_ms: first.request.expires_ms,
             link: Link::Second(first.id),
+            route_hints: first.request.route_hints,
         })
     }
 
@@ -364,6 +397,7 @@ pub fn bindings(
         || a.request.introducer != b.request.introducer
         || a.request.recipient == b.request.recipient
         || a.request.expires_ms != b.request.expires_ms
+        || a.request.route_hints != b.request.route_hints
         || a.request.nonce == b.request.nonce
         || a.offer.exchange.suite != b.offer.exchange.suite
         || a.offer.exchange == b.offer.exchange

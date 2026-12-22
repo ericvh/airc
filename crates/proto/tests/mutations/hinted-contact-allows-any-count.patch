@@ -1,0 +1,11 @@
+--- a/crates/proto/src/introduction/contact.rs
++++ b/crates/proto/src/introduction/contact.rs
+@@ -90,7 +90,7 @@
+         }
+         check_max(
+             "route hints",
+-            limits::MAX_ROUTE_HINTS,
++            usize::MAX,
+             self.route_hints.len(),
+         )?;
+         for (i, hint) in self.route_hints.iter().enumerate() {

@@ -22,6 +22,35 @@ pub fn acts(c: char) -> bool {
         )
 }
 
+/// Why [`http_address`] refuses an address.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AddressFault {
+    /// The scheme is not `http://` or `https://`.
+    Scheme,
+    /// No host, or a byte outside printable ASCII, or a query, fragment,
+    /// user information or backslash.
+    Shape,
+}
+
+/// Checks a plain HTTP or HTTPS address: the scheme in lower case, a
+/// host, and printable ASCII without `?`, `#`, `@` or `\`. Neither
+/// resolved nor parsed further.
+pub(crate) fn http_address(address: &str) -> Result<(), AddressFault> {
+    let rest = address
+        .strip_prefix("https://")
+        .or_else(|| address.strip_prefix("http://"))
+        .ok_or(AddressFault::Scheme)?;
+    let host = rest.split('/').next().unwrap_or_default();
+    if host.is_empty()
+        || !address
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'?' | b'#' | b'@' | b'\\'))
+    {
+        return Err(AddressFault::Shape);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

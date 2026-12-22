@@ -180,6 +180,7 @@ fn requests(party: &Party, alice: &Party, count: u8) -> Vec<Value> {
             nonce: [n + 1; 32],
             expires_ms,
             link: link.clone(),
+            route_hints: false,
         };
         let signed = Signed::seal(&request, &alice.identity, node.registry()).unwrap();
         let handle = RecipientRequest::new(signed, &actor, node.registry()).unwrap();

@@ -4,6 +4,7 @@ use airc_crypto::SuiteId;
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::check_max;
+use crate::text::AddressFault;
 use crate::{Error, MsgId, Result, limits};
 
 /// One field of a sub-channel that an administrator can change.
@@ -62,20 +63,10 @@ impl ForgeLink {
             limits::MAX_FORGE_URL_BYTES,
             self.base_url.len(),
         )?;
-        let rest = self
-            .base_url
-            .strip_prefix("https://")
-            .or_else(|| self.base_url.strip_prefix("http://"))
-            .ok_or(Error::Invalid("forge address is not HTTP or HTTPS"))?;
-        let host = rest.split('/').next().unwrap_or_default();
-        if host.is_empty()
-            || !self
-                .base_url
-                .bytes()
-                .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'?' | b'#' | b'@' | b'\\'))
-        {
-            return Err(Error::Invalid("forge address is not a plain base address"));
-        }
+        crate::text::http_address(&self.base_url).map_err(|fault| match fault {
+            AddressFault::Scheme => Error::Invalid("forge address is not HTTP or HTTPS"),
+            AddressFault::Shape => Error::Invalid("forge address is not a plain base address"),
+        })?;
         if let Some(repository) = &self.repository {
             check_max(
                 "forge repository",

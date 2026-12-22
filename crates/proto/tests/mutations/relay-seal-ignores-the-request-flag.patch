@@ -1,0 +1,11 @@
+--- a/crates/proto/src/introduction/contact.rs
++++ b/crates/proto/src/introduction/contact.rs
+@@ -241,7 +241,7 @@
+         }
+         let version = if opened.route_hints().is_empty() {
+             1
+-        } else if own.request.route_hints {
++        } else if own.request.route_hints || !own.request.route_hints {
+             2
+         } else {
+             return Err(Error::Invalid(

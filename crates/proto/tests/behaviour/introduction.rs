@@ -1,4 +1,8 @@
 //! Detached signatures only. No fixture sends a control message.
+mod route_hints;
+
+pub(super) use route_hints::Advertisement;
+
 use super::{Protocol, support::key};
 use airc_crypto::{
     KemPublicKey, KemSecretKey, Registry, SeededEntropy, SuiteId,
@@ -7,7 +11,8 @@ use airc_crypto::{
 use airc_proto::{
     Error, Signed, TransportBinding, TransportKind,
     introduction::{
-        Binding, Choice, Contact, Decision, Disclosure, Leg, Link, Relay, Request, bindings,
+        Binding, Choice, Contact, Decision, Disclosure, HintedContact, Leg, Link, Relay, Request,
+        bindings,
     },
 };
 use cucumber::{given, then, when};
@@ -17,6 +22,9 @@ struct Pair {
     decision: Signed<Decision>,
     secret: KemSecretKey,
     disclosure: Disclosure,
+    /// The contact with route hints, when the recipient chose some: the
+    /// decision commits to it instead of `disclosure`.
+    hinted: Option<Disclosure<HintedContact>>,
 }
 
 impl std::fmt::Debug for Pair {
@@ -39,6 +47,14 @@ pub(super) struct Case {
     second: Pair,
     now: u64,
     result: Option<Result<[Binding; 2], Error>>,
+    /// Whether the first and the second request allow route hints.
+    allowed: [bool; 2],
+    /// Charlie's and Bob's route hints: none for a version 1 contact.
+    hints: [Option<Vec<String>>; 2],
+    /// Why a recipient could not sign a contact with its route hints.
+    signing: Option<Error>,
+    /// Charlie's sealed relay, as bytes.
+    relay: Option<Result<Vec<u8>, Error>>,
 }
 const LINK_SALT: [u8; 32] = [0x75; 32];
 
@@ -78,6 +94,21 @@ fn pair(
     previous: Option<airc_crypto::Digest>,
     choice: Choice,
 ) -> Pair {
+    build(suite, recipient, n, previous, choice, false, None).unwrap()
+}
+
+/// A recipient's signed request and decision. With route hints, the
+/// decision commits to a contact that carries them; signing that contact
+/// is what can fail.
+fn build(
+    suite: SuiteId,
+    recipient: &str,
+    n: u8,
+    previous: Option<airc_crypto::Digest>,
+    choice: Choice,
+    route_hints: bool,
+    hints: Option<&[String]>,
+) -> Result<Pair, Error> {
     let registry = Registry::default();
     let (alice, introducer) = key(suite, "Alice");
     let (secret, public) = key(suite, recipient);
@@ -98,6 +129,7 @@ fn pair(
                 .unwrap(),
                 Some(id) => Link::Second(id),
             },
+            route_hints,
         },
         &alice,
         &registry,
@@ -111,7 +143,13 @@ fn pair(
         ))
         .unwrap();
     let disclosure = contact(suite, recipient, choice, exchange);
-    let offer = disclosure.offer(&registry).unwrap();
+    let hinted = hints
+        .map(|hints| hinted(&disclosure, recipient, choice, hints))
+        .transpose()?;
+    let offer = match &hinted {
+        Some(hinted) => hinted.offer(&registry).unwrap(),
+        None => disclosure.offer(&registry).unwrap(),
+    };
     let decision = Signed::seal(
         &Decision {
             recipient: public,
@@ -123,12 +161,40 @@ fn pair(
         &registry,
     )
     .unwrap();
-    Pair {
+    Ok(Pair {
         request,
         decision,
         disclosure,
+        hinted,
         secret: exchange_secret,
-    }
+    })
+}
+
+/// The same contact as `disclosure`, signed again with `hints`.
+fn hinted(
+    disclosure: &Disclosure,
+    recipient: &str,
+    choice: Choice,
+    hints: &[String],
+) -> Result<Disclosure<HintedContact>, Error> {
+    let registry = Registry::default();
+    let contact = disclosure.contact.open(&registry).unwrap().value;
+    let identity = match choice {
+        Choice::Private => "Cedar",
+        Choice::Primary => recipient,
+    };
+    let secret = key(contact.route.identity.suite, identity).0;
+    Ok(Disclosure {
+        contact: Signed::seal(
+            &HintedContact {
+                contact,
+                route_hints: hints.to_vec(),
+            },
+            &secret,
+            &registry,
+        )?,
+        salt: disclosure.salt,
+    })
 }
 fn case(w: &mut Protocol) -> &mut Case {
     w.introduction.as_deref_mut().unwrap()
@@ -145,21 +211,70 @@ fn arrange(w: &mut Protocol, name: String) {
         _ => unreachable!(),
     };
     let first = pair(suite, "Charlie", 1, None, Choice::Private);
-    let registry = Registry::default();
-    let next = first
-        .leg()
-        .second_request(key(suite, "Bob").1, [2; 32], &LINK_SALT, 1, &registry)
-        .unwrap();
-    let id = first.decision.open(&registry).unwrap().id;
+    let id = first.decision.open(&Registry::default()).unwrap().id;
     let second = pair(suite, "Bob", 2, Some(id), Choice::Primary);
-    assert_eq!(next, second.request.open(&registry).unwrap().value);
-    w.introduction = Some(Box::new(Case {
+    let mut case = Case {
         suite,
         first,
         second,
         now: 99,
         result: None,
-    }));
+        allowed: [false; 2],
+        hints: Default::default(),
+        signing: None,
+        relay: None,
+    };
+    case.rebuild();
+    w.introduction = Some(Box::new(case));
+}
+
+impl Case {
+    /// Signs both legs again from the request flags and route hints. A
+    /// contact that cannot be signed leaves the legs as they were.
+    fn rebuild(&mut self) {
+        let registry = Registry::default();
+        let first = match build(
+            self.suite,
+            "Charlie",
+            1,
+            None,
+            Choice::Private,
+            self.allowed[0],
+            self.hints[0].as_deref(),
+        ) {
+            Ok(first) => first,
+            Err(error) => {
+                self.signing = Some(error);
+                return;
+            }
+        };
+        let id = first.decision.open(&registry).unwrap().id;
+        let second = match build(
+            self.suite,
+            "Bob",
+            2,
+            Some(id),
+            Choice::Primary,
+            self.allowed[1],
+            self.hints[1].as_deref(),
+        ) {
+            Ok(second) => second,
+            Err(error) => {
+                self.signing = Some(error);
+                return;
+            }
+        };
+        // The route-hint flag's inheritance is a scenario of its own.
+        if self.allowed == [false; 2] {
+            let next = first
+                .leg()
+                .second_request(key(self.suite, "Bob").1, [2; 32], &LINK_SALT, 1, &registry)
+                .unwrap();
+            assert_eq!(next, second.request.open(&registry).unwrap().value);
+        }
+        self.first = first;
+        self.second = second;
+    }
 }
 
 #[given(
@@ -362,7 +477,7 @@ fn relay(w: &mut Protocol) {
         assert!(!wire.windows(32).any(|s| s == from.disclosure.salt));
         let relay = Relay::from_bytes(&wire).unwrap();
         assert_eq!(relay.to_bytes().unwrap(), wire);
-        wire[0] = 2;
+        wire[0] = 3;
         assert!(matches!(
             Relay::from_bytes(&wire),
             Err(Error::Invalid("unsupported introduction relay version"))
@@ -380,7 +495,8 @@ fn relay(w: &mut Protocol) {
             to.leg()
                 .open_contact(receiving, packet, secret, now, &registry)
         };
-        let opened = open(&relay, &to.secret, 99).unwrap();
+        let (opened, hints) = open(&relay, &to.secret, 99).unwrap();
+        assert!(hints.is_empty());
         assert_eq!(opened, expected);
         assert_eq!(opened.route.identity, key(c.suite, alias).1);
         assert_eq!(opened.route.node_id, format!("endpoint-{alias}").as_bytes());
