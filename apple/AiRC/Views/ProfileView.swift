@@ -6,13 +6,19 @@ struct ProfileView: View {
     @Environment(AppModel.self) private var app
     @AppStorage(Background.showsContentKey) private var showsContent = false
     @State private var card: ProfileCard?
+    /// Whether `card` was read. Saving replaces the whole card, so it has to
+    /// wait for the other fields.
+    @State private var loaded = false
+    @State private var failure: String?
     @State private var name = ""
+    /// The saved name that `name` started from, to keep what is typed since.
+    @State private var saved = ""
     @State private var allowed: Bool?
     @State private var delegation = ""
 
     private var changed: Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && trimmed != card?.displayName
+        return loaded && !trimmed.isEmpty && trimmed != card?.displayName
     }
 
     var body: some View {
@@ -21,6 +27,11 @@ struct ProfileView: View {
                 TextField("Your name", text: $name)
                     .onSubmit(save)
                 if changed { Button("Save", action: save) }
+                if let failure {
+                    Text("Your profile could not be read: \(failure)")
+                        .font(.footnote)
+                    Button("Try Again") { Task { await load() } }
+                }
             }
             Section {
                 if let contact = app.status?.contact {
@@ -74,12 +85,31 @@ struct ProfileView: View {
             }
         }
         .navigationTitle("You")
+        .onAppear { show(app.status?.name) }
+        .task { await load() }
         .task {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             allowed = settings.authorizationStatus == .authorized
-            let state: ProfileState? = try? await app.call(Request("profile_get"))
-            card = state?.card
-            name = card?.displayName ?? ""
+        }
+    }
+
+    /// Puts the saved name in the field, unless the person has changed it.
+    private func show(_ current: String?) {
+        guard let current, name == saved else { return }
+        name = current
+        saved = current
+    }
+
+    private func load() async {
+        do {
+            let state: ProfileState = try await app.call(Request("profile_get"))
+            card = state.card
+            loaded = true
+            failure = nil
+            show(state.card?.displayName)
+        } catch {
+            guard !Task.isCancelled else { return }
+            failure = error.localizedDescription
         }
     }
 
@@ -91,6 +121,7 @@ struct ProfileView: View {
             do {
                 try await app.setProfile(next)
                 card = next
+                saved = next.displayName
             } catch {
                 app.report(error)
             }
