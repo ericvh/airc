@@ -12,7 +12,7 @@ struct MessageRow: View {
 
     @State private var confirmsDelete = false
 
-    private static let quick = ["👍", "❤️", "😂", "🎉", "👀", "✅"]
+    private static let quick = ["👍", "❤️", "😂", "🎉", "👀"]
 
     private var activity: MessageActivity? { conversation.activity[message.id] }
     private var isMine: Bool { message.author == app.me }
