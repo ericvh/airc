@@ -225,9 +225,10 @@ impl<'a> Renderer<'a> {
                     alignments: alignments
                         .into_iter()
                         .map(|alignment| match alignment {
-                            Alignment::None | Alignment::Left => Align::LEFT,
-                            Alignment::Center => Align::Center,
-                            Alignment::Right => Align::RIGHT,
+                            Alignment::None => None,
+                            Alignment::Left => Some(Align::LEFT),
+                            Alignment::Center => Some(Align::Center),
+                            Alignment::Right => Some(Align::RIGHT),
                         })
                         .collect(),
                     rows: Vec::new(),

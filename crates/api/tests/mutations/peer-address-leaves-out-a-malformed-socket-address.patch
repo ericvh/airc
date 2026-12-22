@@ -1,0 +1,13 @@
+--- a/crates/api/src/text.rs
++++ b/crates/api/src/text.rs
+@@ -264,8 +264,8 @@
+         relays,
+         direct: direct
+             .iter()
+-            .map(|s| s.parse().ok())
+-            .collect::<Option<_>>()?,
++            .filter_map(|s| s.parse().ok())
++            .collect(),
+     })
+ }
+ 

@@ -641,6 +641,8 @@ The daemon and the mailbox queue outgoing datagrams per peer
 ([ADR 0086](adr/0086-paced-catch-up.md)). Peers take turns. Each has at
 most 64 KiB in flight, or one larger datagram, and at most 8 MiB
 waiting; the mailbox also keeps at most 64 sends in flight in all. A
+datagram is in flight until the receiver has acknowledged all of it
+([proposed amendment](adr/0086-paced-catch-up.md#proposed-amendment-a-send-ends-when-the-receiver-acknowledges-it)). A
 peer's control frames go first, then entries pushed as they are stored,
 then sync responses. Over the bound, the oldest response datagrams are
 dropped first. A datagram that waits 30 s is dropped, and the sync
