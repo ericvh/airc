@@ -153,14 +153,14 @@ behaviour fails the scenario.
 
 #### Deferred desktop enhancements
 
-These eight proposals are unimplemented. They improve how existing
+These seven proposals are unimplemented. They improve how existing
 messages are displayed. Schedule them after the critical feature gaps
 and verification work.
 
 | Order | ADRs | First step |
 |---|---|---|
-| 1 | [0057 File paths](adr/0057-file-path-tokens.md) · [0059 Quantities](adr/0059-quantity-annotations.md) · [0060 Numeric columns](adr/0060-numeric-table-columns.md) | Start with path recognition and numeric alignment. Preserve copied text and explicit alignment when adding annotations. |
-| 2 | [0056 Structured data](adr/0056-structured-data-inspectors.md) · [0064 Delimited tables](adr/0064-delimited-text-tables.md) · [0063 Calendar cards](adr/0063-calendar-event-cards.md) | Bound parser work and preserve the original text on fallback. CSV and TSV can reuse numeric column alignment. |
+| 1 | [0057 File paths](adr/0057-file-path-tokens.md) · [0059 Quantities](adr/0059-quantity-annotations.md) | Start with path recognition. Preserve copied text and explicit alignment when adding annotations. |
+| 2 | [0056 Structured data](adr/0056-structured-data-inspectors.md) · [0064 Delimited tables](adr/0064-delimited-text-tables.md) · [0063 Calendar cards](adr/0063-calendar-event-cards.md) | Bound parser work and preserve the original text on fallback. CSV and TSV can reuse the [numeric column alignment](adr/0060-numeric-table-columns.md) of Markdown tables. |
 | 3 | [0061 TeX](adr/0061-tex-math.md) · [0062 Diagrams](adr/0062-diagramma-diagrams.md) | Trial the math engine and fonts first. Diagramma also needs a Rust port. |
 
 ### Mailbox storage

@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed on 2026-12-10. Not implemented.
+Proposed on 2026-12-10. Implemented in the timeline and thread message
+renderer. [Desktop reference](../gui-messages.md#checklists-and-tables)
 
 ## Context
 
@@ -45,8 +46,13 @@ only in columns of mixed precision.
 
 ## Verification
 
-Checks still required: detection cases for numbers, units, blanks, and a
-mixed column; an explicit alignment wins; the header follows its column;
-cell text is unchanged in the laid-out row.
+The [detection tests](../../crates/gui/src/message/body/table/numeric.rs)
+cover numbers, units, blanks, a mixed column, and a single body row. The
+[layout tests](../../crates/gui/src/message/body/table.rs) check that an
+alignment in the source wins, the header follows its column, and cell text
+is unchanged in the laid-out row.
 
-[Desktop reference](../gui.md) · [ADR 0064](0064-delimited-text-tables.md)
+Tables from delimited text wait for
+[ADR 0064](0064-delimited-text-tables.md).
+
+[Desktop reference](../gui-messages.md#checklists-and-tables) · [ADR 0064](0064-delimited-text-tables.md)

@@ -1,10 +1,16 @@
 //! Measures tables before their message rows are positioned in the timeline.
 
-use egui::{Id, Pos2, Rect, ScrollArea, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+mod numeric;
+
+use egui::{
+    Align, FontFamily, FontId, Id, Pos2, Rect, ScrollArea, Stroke, StrokeKind, Ui, UiBuilder, pos2,
+    vec2,
+};
 
 use super::Text;
 use crate::markdown;
 use crate::theme::{BORDER, MESSAGE_HOVER, SURFACE};
+use crate::typography::monospaced;
 
 const HORIZONTAL_PADDING: f32 = 10.0;
 const VERTICAL_PADDING: f32 = 5.0;
@@ -27,9 +33,10 @@ impl Table {
     pub(super) fn each_cell(&mut self, f: impl FnMut(&mut Text)) {
         self.rows.iter_mut().flat_map(|r| &mut r.cells).for_each(f);
     }
-    pub(super) fn new(ui: &Ui, table: markdown::Table, width: f32, leading: f32) -> Self {
+    pub(super) fn new(ui: &Ui, mut table: markdown::Table, width: f32, leading: f32) -> Self {
+        let alignments = align_numbers(&mut table);
         let min_column = leading * 2.0 + 2.0 * HORIZONTAL_PADDING;
-        let mut columns = vec![min_column; table.alignments.len()];
+        let mut columns = vec![min_column; alignments.len()];
         for row in &table.rows {
             for (cell, column) in row.iter().zip(&mut columns) {
                 if !cell.job.text.is_empty() {
@@ -66,7 +73,7 @@ impl Table {
                 let mut row_height = leading;
                 let cells = row
                     .into_iter()
-                    .zip(columns.iter().zip(&table.alignments))
+                    .zip(columns.iter().zip(&alignments))
                     .map(|(mut cell, (&width, alignment))| {
                         cell.job.wrap.max_width = width - 2.0 * HORIZONTAL_PADDING;
                         cell.job.halign = *alignment;
@@ -162,6 +169,35 @@ impl Table {
     }
 }
 
+/// Sets the body of each numeric column in the monospaced face, and returns
+/// the alignment of every column: the one in the source, else right for a
+/// numeric column and left for any other. The text stays as written.
+fn align_numbers(table: &mut markdown::Table) -> Vec<Align> {
+    let body = table.rows.get_mut(1..).unwrap_or_default();
+    table
+        .alignments
+        .iter()
+        .enumerate()
+        .map(|(column, &alignment)| {
+            let numeric = numeric::is_numeric(
+                body.iter()
+                    .map(|row| row.get(column).map_or("", |cell| cell.job.text.as_str())),
+            );
+            if numeric {
+                for cell in body.iter_mut().filter_map(|row| row.get_mut(column)) {
+                    for section in &mut cell.job.sections {
+                        let font = &mut section.format.font_id;
+                        if font.family != FontFamily::Monospace {
+                            *font = FontId::monospace(monospaced(font.size));
+                        }
+                    }
+                }
+            }
+            alignment.unwrap_or(if numeric { Align::RIGHT } else { Align::LEFT })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use egui::{
@@ -170,6 +206,88 @@ mod tests {
 
     use super::*;
     use crate::typography::Typography;
+
+    /// The laid-out table of `source`, its only block.
+    fn lay_out(source: &str) -> Table {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let typography = Typography::default();
+        let mut table = None;
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            let mut layout =
+                markdown::layout_message(&ctx, None, None, source, 600.0, &typography, &[]);
+            let Some(markdown::Part::Table(parsed)) = layout.parts.pop() else {
+                panic!("expected a Markdown table");
+            };
+            table = Some(Table::new(ui, parsed, 600.0, typography.leading()));
+        });
+        output.textures_delta.clear();
+        table.expect("a laid-out table")
+    }
+
+    /// The alignment of each cell of `column`, header first, and whether
+    /// all its text is monospaced.
+    fn column(table: &Table, column: usize) -> Vec<(Align, bool)> {
+        table
+            .rows
+            .iter()
+            .map(|row| {
+                let job = &row.cells[column].galley.job;
+                let mono = job
+                    .sections
+                    .iter()
+                    .all(|section| section.format.font_id.family == FontFamily::Monospace);
+                (job.halign, mono)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_numeric_column_is_right_aligned_with_its_header_in_a_monospaced_body() {
+        let table = lay_out(
+            "| Name | Size | Mixed |\n| --- | --- | --- |\n\
+             | one | 1,234 ms | 1 |\n| two | **7** ms | two |\n| three | n/a | 3 |\n",
+        );
+        let left = (Align::LEFT, false);
+        let number = (Align::RIGHT, true);
+        assert_eq!(column(&table, 0), [left; 4]);
+        assert_eq!(
+            column(&table, 1),
+            [(Align::RIGHT, false), number, number, number]
+        );
+        assert_eq!(column(&table, 2), [left; 4]);
+    }
+
+    #[test]
+    fn a_table_with_one_body_row_has_no_numeric_column() {
+        let table = lay_out("| Size |\n| --- |\n| 12 |\n");
+        assert_eq!(column(&table, 0), [(Align::LEFT, false); 2]);
+    }
+
+    #[test]
+    fn an_alignment_in_the_source_wins_and_the_numbers_stay_monospaced() {
+        let table =
+            lay_out("| L | C | R |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n");
+        for (index, align) in [Align::LEFT, Align::Center, Align::RIGHT]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(
+                column(&table, index),
+                [(align, false), (align, true), (align, true)]
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_cells_keep_their_text() {
+        let cells = ["1,234.50", "+1_000", "2.5E-3", "12KiB", "007", "-", "n/a"];
+        let rows = cells.map(|cell| format!("| {cell} |\n")).concat();
+        let table = lay_out(&format!("| Value |\n| --- |\n{rows}"));
+        assert!(column(&table, 0)[1..].iter().all(|&(_, mono)| mono));
+        let shown = table.rows[1..].iter().map(|row| row.cells[0].galley.text());
+        assert!(shown.eq(cells));
+    }
 
     #[test]
     fn a_wide_table_scrolls_to_the_last_column() {
