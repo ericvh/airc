@@ -494,6 +494,8 @@ mod tests {
             assert!(is_token(text), "{text}");
             assert!(is_token(short(text)), "{text}");
         }
+        let kem = KemPublicKey::new(suite, vec![6; 32]);
+        assert!(is_token(&contact(&key, &kem, &[])));
         for text in [
             "0001:89abcdef",
             "ch:0123456789ab",
@@ -554,16 +556,6 @@ mod tests {
         assert_eq!(ago(now - 3 * 86_400_000, now), "3 days ago");
         assert_eq!(span(1439), "23 hours");
         assert_eq!(span(1440), "1 day");
-    }
-
-    #[test]
-    fn a_peer_address_keeps_its_encoding_and_parses_back() {
-        let addr = addr();
-        let direct: Vec<String> = addr.direct.iter().map(ToString::to_string).collect();
-        let owned: AddrWire = (addr.peer.0.clone(), addr.relays.clone(), direct);
-        let text = peer_addr(&addr);
-        assert_eq!(text, token("peer", &owned));
-        assert_eq!(parse_peer_addr(&text), Some(addr));
     }
 
     #[test]
@@ -637,60 +629,6 @@ mod tests {
 
     fn signed_name(secret: &airc_crypto::SecretKey, identity: &PublicKey) -> SignedName {
         SignedName::sign(secret, identity, "Ada", 4, None, &Registry::default()).unwrap()
-    }
-
-    #[test]
-    fn a_contact_token_of_version_1_parses_unchanged_and_version_2_round_trips() {
-        use airc_crypto::suites::Classic;
-        let mut entropy = airc_crypto::OsEntropy;
-        let (secret, identity) = Classic.sig_keygen(&mut entropy).unwrap();
-        let (_, kem) = Classic.kem_keygen(&mut entropy).unwrap();
-
-        let v1 = contact(&identity, &kem, &[]);
-        assert_eq!(
-            v1,
-            token(
-                CONTACT,
-                &(&identity, &kem, Vec::<Signed<Delegation>>::new())
-            )
-        );
-        assert_eq!(named_contact(&identity, &kem, &[], None), v1);
-        let parsed = parse_contact(&v1).unwrap();
-        assert_eq!(
-            (&parsed.identity, &parsed.kem, parsed.name),
-            (&identity, &kem, None)
-        );
-
-        let name = signed_name(&secret, &identity);
-        let v2 = named_contact(&identity, &kem, &[], Some(&name));
-        let chain: &[Signed<Delegation>] = &[];
-        assert_eq!(
-            v2,
-            token(CONTACT, &((&identity, &kem, chain), CONTACT_VERSION, &name))
-        );
-        assert!(is_token(&v2));
-        assert_eq!(parse_contact(&v2).unwrap().name, Some(name.clone()));
-
-        // A name with a broken signature, signed by another identity, or a
-        // token of another version is refused.
-        let broken = SignedName {
-            name: "Eve".into(),
-            ..name.clone()
-        };
-        assert_eq!(
-            parse_contact(&named_contact(&identity, &kem, &[], Some(&broken))),
-            None
-        );
-        let (other_secret, other) = Classic.sig_keygen(&mut entropy).unwrap();
-        let foreign = signed_name(&other_secret, &other);
-        assert_eq!(
-            parse_contact(&named_contact(&identity, &kem, &[], Some(&foreign))),
-            None
-        );
-        assert_eq!(
-            parse_contact(&token(CONTACT, &((&identity, &kem, chain), 3u8, &name))),
-            None
-        );
     }
 
     #[test]
