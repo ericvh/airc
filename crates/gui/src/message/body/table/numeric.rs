@@ -4,14 +4,21 @@
 const MAX_UNIT: usize = 5;
 
 /// Whether the body cells of a column, without its header, are all numbers
-/// or blanks. One body cell is too few to tell.
+/// or blanks, at least one of them a number. One body cell is too few to
+/// tell.
 pub(super) fn is_numeric<'a>(cells: impl IntoIterator<Item = &'a str>) -> bool {
-    let mut count = 0;
+    let (mut count, mut numbers) = (0, 0);
     cells.into_iter().all(|cell| {
         count += 1;
         let cell = cell.trim();
-        is_blank(cell) || is_number(cell)
+        if is_number(cell) {
+            numbers += 1;
+            true
+        } else {
+            is_blank(cell)
+        }
     }) && count >= 2
+        && numbers > 0
 }
 
 fn is_blank(cell: &str) -> bool {
@@ -113,7 +120,9 @@ mod tests {
     #[test]
     fn a_column_needs_two_body_cells_that_are_numbers_or_blanks() {
         assert!(is_numeric(["1", "2"]));
+        assert!(is_numeric(["1", "-"]));
         assert!(is_numeric(["1", "", "-", "—", "n/a", " 2 ms "]));
+        assert!(!is_numeric(["", "-", "—", "n/a"]));
         assert!(!is_numeric(["1", "2", "three"]));
         assert!(!is_numeric(["1", "none"]));
         assert!(!is_numeric(["1"]));
