@@ -421,13 +421,14 @@ pub fn is_token(word: &str) -> bool {
 }
 
 /// The short form of a key or token shown where its full form does not
-/// fit: its first 13 characters; for a channel or message token, its
-/// prefix and the 13 characters after it. Anything shorter is returned
-/// whole.
+/// fit: its first 13 characters, and at least its prefix, the colon and
+/// eight characters after it; for a channel or message token, its prefix
+/// and the 13 characters after it. Anything shorter is returned whole.
 pub fn short(key: &str) -> &str {
     let end = match key.split_once(':') {
-        Some(("msg" | "ch", _)) => key.find(':').unwrap_or(0) + 13,
-        _ => 13,
+        Some((prefix @ ("msg" | "ch"), _)) => prefix.len() + 13,
+        Some((prefix, _)) => 13.max(prefix.len() + 9),
+        None => 13,
     };
     key.get(..end).unwrap_or(key)
 }

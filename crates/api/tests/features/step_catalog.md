@@ -16,3 +16,12 @@ with a link to the Rust binding for each runner.
 | Then | `^the (invitation\|peer address\|contact) token is "([^"]+)"$` | [Api](../behaviour.rs) |
 | Then | `^the reader parses "([^"]+)" as that (invitation\|peer address\|contact)$` | [Api](../behaviour.rs) |
 | Then | `^the reader refuses the (invitation\|peer address\|contact)$` | [Api](../behaviour.rs) |
+
+## Shorten tokens
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^a token with the prefix "([^"]+)" and a value of (\d+) bytes$` | [Api](../behaviour.rs) |
+| When | `the caller shortens the token` | [Api](../behaviour.rs) |
+| Then | `the short form has the shape of a token` | [Api](../behaviour.rs) |
+| Then | `the short form is shorter than the token and begins it` | [Api](../behaviour.rs) |
