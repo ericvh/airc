@@ -1,0 +1,11 @@
+--- a/crates/mailbox/src/storage.rs
++++ b/crates/mailbox/src/storage.rs
+@@ -99,7 +99,7 @@ impl Ceiling {
+         let stalled = if self.stalled() {
+             used.saturating_mul(10) >= self.max.saturating_mul(9)
+         } else {
+-            used >= self.max
++            used > self.max
+         };
+         if stalled == self.stalled() {
+             return Ok(used);

@@ -10,9 +10,10 @@ with a link to the Rust binding for each runner.
 scenario. [Thread watching](threads/watching.feature) and
 [private ignores](ignores/private-chat.feature) start a pair.
 [Compact invitations](compact/key-sharing.feature) start hybrid daemons.
-[Channel membership](channels/membership.feature) uses the shared process
+[Channel membership](channels/membership.feature) and
+[channel retention](channels/retention.feature) use the shared process
 steps in [process.rs](../cli/behaviour/gherkin/process.rs).
-[Offline delivery](mailbox/offline-delivery.feature) starts a real mailbox process.
+The [mailbox features](mailbox) start a real mailbox process.
 
 | Example | Phase | Effect |
 |---|---|---|
@@ -47,6 +48,8 @@ line and empty standard error.
 | Then | `the command succeeds` | [CLI](../cli/behaviour/gherkin/process.rs) |
 | Then | `^the command fails with "([^"]+)" and exit status ([0-9]+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
 | Then | `^(\w+) remembers the result field "([^"]+)" as "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^the result field "([^"]+)" is "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/process.rs) |
+| Then | `^(\w+) remembers the time of the entry (\S+) in (\S+) as "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/process.rs) |
 | Then | `^within ([0-9]+) seconds (\w+) is a member of (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
 | Then | `^within ([0-9]+) seconds (\w+) reads "([^"]+)" in (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
 | Then | `^(\w+) does not read "([^"]+)" in (\S+)$` | [CLI](../cli/behaviour/gherkin/process.rs) |
@@ -181,20 +184,86 @@ line and empty standard error.
 
 ## Deliver through a mailbox process
 
+A step that names no channel uses the channel that `Alice creates a channel`
+made.
+
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^(\w+) starts a daemon on loopback$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
-| Given | `^(\w+) creates a channel$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given | `^(\w+) starts a daemon (on loopback\|that requires peer authentication)$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given | `^(\w+) creates (?:a channel\|the channel "([^"]+)")$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | Given | `^(\w+) has an identity$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
-| Given | `^(\w+) grants (\w+) membership with full history$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given | `^(\w+) requires peer authentication$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given | `^(\w+) grants (\w+) membership(?: of "([^"]+)")? with full history$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | Given, When | `^(\w+) authorizes the mailbox$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | When | `^the mailbox restarts$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| When | `the mailbox stops` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Then | `^the log of the stopped mailbox contains "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | Then | `the restarted mailbox keeps the endpoint` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
-| Then | `^the mailbox holds the header and body of "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given, Then | `^the mailbox holds the header and body of "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Given, When | `^(\w+) sends "([^"]+)" in "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | When | `^(\w+) comes online$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
-| When | `^(\w+) joins the channel through the mailbox$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
-| Then | `^(\w+) reads these messages: (.+)$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| When | `^(\w+) joins (?:the channel\|"([^"]+)") through the mailbox$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+| Then | `^(\w+) reads these messages(?: in "([^"]+)")?: (.+)$` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
 | Then | `the mailbox directory has no keys.json` | [CLI](../cli/behaviour/gherkin/mailbox.rs) |
+
+## Read the status and the keys of a mailbox
+
+`{endpoint}` and `{key}` in an expected output are the values of the first
+status in the scenario.
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `an empty mailbox state directory` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Given | `a mailbox state directory with its keys` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Given, Then | `^the (endpoint key file\|peer authentication key file) has format version ([0-9]+)$` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Given | `^the key in the (endpoint key file\|peer authentication key file) has ([0-9]+) bytes$` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Given | `^the status file holds (.+)$` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Given | `the operator runs mailbox status` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| When | `^the operator runs mailbox status(?: again)?$` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| When | `the operator starts the mailbox` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Then | `^the status reports a peer authentication key of suite ([0-9a-f]{4})$` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Then | `the status reports the same endpoint and peer authentication key` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Then | `the status reports these values:` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Then | `the text output of mailbox status is:` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Then | `the plain output of mailbox status has these fields:` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Then | `^the mailbox command fails with "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Then | `^the (endpoint key file\|peer authentication key file\|status file) is unchanged$` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Given, When | `^(\w+) pins the reported mailbox key$` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Then | `the running mailbox has the reported endpoint and key` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+| Then | `^(\w+) lists the mailbox as authenticated with the reported key$` | [CLI](../cli/behaviour/gherkin/mailbox/status.rs) |
+
+## Run a mailbox at its storage ceiling
+
+A restart in this group adds a metrics listener and gives the new mailbox
+route to each participant who is online.
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `the mailbox restarts with a ceiling equal to the size of its journal` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| When | `the mailbox restarts with the default ceiling` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| Then | `^the mailbox does not store "([^"]+)" in ([0-9]+) seconds$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| Then | `^the mailbox does not hold "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| When | `^(\w+) grants (\w+) membership of "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| When | `^(\w+) demotes (\w+) to reader in "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| When | `^(\w+) revokes (\w+) from "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| When | `^(\w+) authorizes a second mailbox for "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| When | `^(\w+) retracts "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| Then | `the mailbox holds the entry of that change` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| Then | `^the mailbox status reports the (configured\|default) ceiling and (a stall\|no stall)$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| Then | `^the mailbox metrics report the (configured\|default) ceiling and (a stall\|no stall)$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| Then | `^the mailbox metrics report (a\|no) commit$` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+| Then | `the mailbox metrics name no channel and no mailbox address` | [CLI](../cli/behaviour/gherkin/mailbox/ceiling.rs) |
+
+## Inspect the journal of a mailbox
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^(\w+) joins as a writer$` | [CLI](../cli/behaviour/gherkin/mailbox/storage.rs) |
+| Given | `another process reads entries after the last checkpoint of the mailbox journal` | [CLI](../cli/behaviour/gherkin/mailbox/storage.rs) |
+| When | `the other process stops reading` | [CLI](../cli/behaviour/gherkin/mailbox/storage.rs) |
+| Then | `the mailbox journal has a checkpoint and no later entries` | [CLI](../cli/behaviour/gherkin/mailbox/storage.rs) |
+| Then | `^the mailbox holds only the header of "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/mailbox/storage.rs) |
+| Then | `no part of the body is in the mailbox database or its write-ahead log` | [CLI](../cli/behaviour/gherkin/mailbox/storage.rs) |
 
 ## MCP protocol
 
