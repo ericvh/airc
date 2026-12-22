@@ -93,6 +93,7 @@ final class AppModel {
             await refresh(started)
             phase = .running
             follower = Task { [weak self] in await self?.follow(started) }
+            Task { await Push.update(self) }
         } catch {
             phase = .failed(error.localizedDescription)
         }

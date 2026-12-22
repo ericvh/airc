@@ -19,6 +19,7 @@ use airc_state::{self as state, Paths};
 
 mod credentials;
 mod metrics;
+mod push;
 mod storage;
 
 pub use storage::DEFAULT_MAX_STORAGE;
@@ -47,6 +48,9 @@ pub struct Options {
     pub max_storage: u64,
     /// Optional Prometheus listener for process-wide storage gauges.
     pub metrics_listen: Option<SocketAddr>,
+    /// Push gateway to ask when a registered device is away. Without one,
+    /// push registrations are ignored.
+    pub push_gateway: Option<String>,
 }
 
 /// What [`run`] reports once the mailbox is ready.
@@ -94,6 +98,9 @@ pub enum Error {
     /// The directory's status file is corrupt or from another version.
     #[error("invalid mailbox status file")]
     Status,
+    /// The journal's push registrations are corrupt.
+    #[error("invalid mailbox push registrations")]
+    PushRegistrations,
     /// A state or process operation failed.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -257,6 +264,11 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         node.set_mailbox_scope(options.channels.into_iter().collect())?;
     }
     let mut ceiling = storage::Ceiling::new(&paths, options.max_storage)?;
+    let mut pusher = options
+        .push_gateway
+        .as_deref()
+        .map(|gateway| push::Pusher::open(gateway, &journal))
+        .transpose()?;
     let mut last_commit = None;
     let bytes = ceiling.check(&paths, now())?;
     let exporter = if let Some(address) = options.metrics_listen {
@@ -320,6 +332,9 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                         node.sync(&peer, now)?;
                     }
                 }
+                if let Some(pusher) = &mut pusher {
+                    pusher.tick(&mut journal, now)?;
+                }
             }
             _ = releases.tick() => {
                 for peer in transport.connected() {
@@ -342,6 +357,10 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                         transport.has_address(&datagram.from)
                     });
                 }
+                match &mut pusher {
+                    Some(pusher) => pusher.received(&mut node, &mut journal, &from, now())?,
+                    None => drop(node.take_push_requests()),
+                }
                 transport.charge(&from, started.elapsed());
             }
             () = completions.notified(), if outbox.is_busy() => {
@@ -354,6 +373,9 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         if !stored.is_empty() {
             let committed = now();
             last_commit = Some(committed);
+            if let Some(pusher) = &mut pusher {
+                pusher.stored(&mut node, &stored, &registry, committed);
+            }
             let bytes = ceiling.check(&paths, committed)?;
             if let Some(exporter) = &exporter {
                 exporter.update(ceiling.snapshot(bytes, last_commit));

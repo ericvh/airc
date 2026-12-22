@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct AiRCApp: App {
+    @UIApplicationDelegateAdaptor(Push.self) private var push
     @State private var app = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 

@@ -48,6 +48,7 @@ mod migration_bootstrap;
 mod migration_unlock;
 mod names;
 mod owner_exchange;
+mod push;
 mod quorum;
 mod quota;
 mod reading;
@@ -70,6 +71,7 @@ pub use lifecycle::{LifecycleStatus, PreparedLifecycleReceipt};
 pub use mailboxes::{MailboxReport, MailboxStatus};
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{ContractPrecondition, MigrationDraft, SuccessorDraft};
+pub use push::PushRequest;
 pub use quorum::{Ballot, QuorumLeaseRequest};
 pub use reading::{SearchMatch, SearchPage};
 pub use revisions::{EditMessage, PendingNotice, RetractMessage, Retracted, SealedNotice};
@@ -231,6 +233,8 @@ pub struct Node {
     mailbox_sync_offsets: BTreeMap<PeerId, usize>,
     mailbox_stalled: bool,
     mailbox_reports: hashlink::LruCache<airc_crypto::Digest, mailboxes::MailboxReport>,
+    /// Push registrations: the local device's, or those a mailbox received.
+    push: push::Push,
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<OutboundDatagram>,
@@ -323,6 +327,7 @@ impl Node {
             mailbox_sync_offsets: BTreeMap::new(),
             mailbox_stalled: false,
             mailbox_reports: hashlink::LruCache::new(256),
+            push: push::Push::default(),
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),

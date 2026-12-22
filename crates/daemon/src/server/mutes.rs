@@ -86,12 +86,25 @@ impl Shared {
                         }
                     }
                 })?;
+                if self.me == self.main {
+                    let muted = self.muted_channels(&core);
+                    core.node.set_push_mutes(muted);
+                }
                 self.recheck_arrivals(&mut core);
                 self.publish_inboxes([self.me.clone()]);
                 self.touch();
             }
         }
         result(listed_mutes(&core, &acting))
+    }
+
+    /// The channels the acting identity muted entirely.
+    pub(super) fn muted_channels(&self, core: &Core) -> BTreeSet<ChannelId> {
+        self.inbox_mutes(core)
+            .into_iter()
+            .filter(|(_, mutes)| mutes.mutes_channel())
+            .map(|(channel, _)| channel)
+            .collect()
     }
 
     pub(super) fn inbox_mutes(&self, core: &Core) -> BTreeMap<ChannelId, ChannelMutes> {

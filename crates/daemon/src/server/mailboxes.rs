@@ -27,6 +27,22 @@ impl Shared {
         self.mailbox_retry(&channel, &addr)
     }
 
+    pub(super) fn handle_push_register(
+        &self,
+        api::op::PushRegister { handle }: api::op::PushRegister,
+    ) -> Result<Value, api::Error> {
+        if handle
+            .as_deref()
+            .is_some_and(|handle| !airc_proto::PushRegistration::valid_handle(handle))
+        {
+            return Err(api::Error::argument("push handle"));
+        }
+        let mut core = self.core();
+        let muted = self.muted_channels(&core);
+        core.node.set_push(handle, muted);
+        Ok(json!({}))
+    }
+
     pub(super) fn handle_channel_revoke_plan(
         &self,
         api::op::ChannelRevokePlan { identity }: api::op::ChannelRevokePlan,

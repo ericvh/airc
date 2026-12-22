@@ -23,6 +23,7 @@ pub mod migration;
 mod name;
 pub mod owner;
 mod peer_auth;
+mod push;
 mod quorum;
 mod revision;
 mod rotation;
@@ -64,6 +65,7 @@ pub use name::{NameAdvertisement, SignedName};
 pub use peer_auth::{
     PEER_AUTH_EXPORTER_BYTES, PEER_AUTH_EXPORTER_LABEL, PeerAuthProof, PeerAuthStatement, PeerRole,
 };
+pub use push::PushRegistration;
 pub use quorum::{
     Consistency, Decision, EVIDENCE_BATCH, Electorate, QuorumClaim, QuorumDeclaration, QuorumKind,
     QuorumOp, QuorumPosition, QuorumProposal, QuorumRequest, QuorumStatement, Threshold, roster_id,

@@ -37,9 +37,8 @@ return. Use the system's background refresh to catch up and notify.
 - The client needs no Mac, account or server, and works offline.
 - Messages wait with other participants or a [mailbox](0007-keyless-mailbox.md)
   while every device that holds them is away.
-- Notifications can be late. Prompt ones would need a push service that
-  learns when a device has something to fetch. Review this decision if one
-  is proposed.
+- Notifications can be late, unless a mailbox asks for a
+  [content-free push](0095-content-free-push.md).
 - Losing the device or deleting the application loses that identity.
 - `netdev` and `netwatch` are [patched for visionOS](../../apple/vendor/README.md)
   until the published crates support it.

@@ -313,6 +313,9 @@ pub enum Request {
     MailboxList,
     /// Starts another sync with this identity's sponsored mailbox.
     MailboxRetry(op::MailboxRetry),
+    /// Asks the mailboxes of this daemon's group channels to push to this
+    /// device while it is away, or withdraws that.
+    PushRegister(op::PushRegister),
     /// Plans cross-channel membership revocation. Result: [`MembershipRevocationPlan`].
     ChannelRevokePlan(op::ChannelRevokePlan),
     /// Applies a cross-channel membership revocation preview. Result: [`MembershipRevocations`].

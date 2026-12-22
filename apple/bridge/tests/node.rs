@@ -1,6 +1,7 @@
 //! Embedded daemons driven through the C interface, as the app drives them.
 
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -173,9 +174,35 @@ fn two_apps_exchange_messages_and_keep_them_across_a_suspension() {
     phone.until(timeline, holds("back"));
 }
 
+/// A push gateway that accepts every request, and the requests it got.
+fn gateway() -> (String, Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (send, requests) = channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"}") {
+                let mut part = [0; 1024];
+                let count = stream.read(&mut part).unwrap();
+                assert_ne!(count, 0, "a complete request");
+                request.extend(&part[..count]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n")
+                .unwrap();
+            if send.send(String::from_utf8(request).unwrap()).is_err() {
+                return;
+            }
+        }
+    });
+    (url, requests)
+}
+
 /// Runs a mailbox that `sponsor` seeds, and gives its address token, with
 /// only its loopback route, and its peer authentication key.
-fn mailbox(dir: &Path, sponsor: &str) -> (String, String) {
+fn mailbox(dir: &Path, sponsor: &str, push_gateway: Option<String>) -> (String, String) {
     let options = airc_mailbox::Options {
         paths: airc_state::Paths::at(dir),
         channels: Vec::new(),
@@ -185,6 +212,7 @@ fn mailbox(dir: &Path, sponsor: &str) -> (String, String) {
         require_hybrid: false,
         max_storage: airc_mailbox::DEFAULT_MAX_STORAGE,
         metrics_listen: None,
+        push_gateway,
     };
     let (send, ready) = channel();
     airc_apple::node::runtime()
@@ -242,17 +270,23 @@ fn a_mailbox_delivers_to_an_app_that_was_closed() {
         list["channels"][0]["member"] == true
     });
 
+    let (gateway, pushes) = gateway();
     let mailbox_dir = root.path().join("mailbox");
     let sponsor = phone.call(json!({"op": "status"}))["addr"].clone();
-    let (addr, key) = mailbox(&mailbox_dir, sponsor.as_str().unwrap());
+    let (addr, key) = mailbox(&mailbox_dir, sponsor.as_str().unwrap(), Some(gateway));
     phone.call(json!({
         "op": "mailbox_register", "channel": channel, "addr": addr, "key": key,
     }));
+    // The iPhone app stays open, so only the iPad app is pushed to.
+    phone.call(json!({"op": "push_register", "handle": "phone"}));
+    pad.call(json!({"op": "push_register", "handle": "pad"}));
     // The iPad app is told of the mailbox by nothing but channel sync.
     pad.until(json!({"op": "mailbox_list"}), |list| {
         let mailbox = &list["registrations"][0];
         mailbox["active"] == true && mailbox["connected"] == true
     });
+    // The mailbox keeps the registration once it knows the endpoint's identity.
+    std::thread::sleep(Duration::from_secs(5));
     drop(pad);
 
     let sent = phone.call(json!({
@@ -264,6 +298,9 @@ fn a_mailbox_delivers_to_an_app_that_was_closed() {
         assert!(Instant::now() < deadline, "the mailbox stores the message");
         std::thread::sleep(Duration::from_millis(100));
     }
+    let push = pushes.recv_timeout(WAIT).unwrap();
+    assert!(push.starts_with("POST /v1/push HTTP/1.1\r\n"), "{push}");
+    assert!(push.ends_with(r#"{"handle":"pad"}"#), "{push}");
     drop(phone);
 
     let pad = App::start(&pad_dir, "secret").unwrap();
@@ -273,6 +310,10 @@ fn a_mailbox_delivers_to_an_app_that_was_closed() {
             let items = page["page"]["items"].as_array().unwrap();
             items.iter().any(|item| item["text"] == "while closed")
         },
+    );
+    assert!(
+        pushes.try_recv().is_err(),
+        "one push, and none to the sender"
     );
 }
 

@@ -137,6 +137,7 @@ source: crates/cli/tests/cli/output.rs
     "profile_get": "ProfileState",
     "profile_set": "ProfileState",
     "profile_status": "ProfileState",
+    "push_register": "{}",
     "quorum_ack": "Written",
     "quorum_acquire": "Written",
     "quorum_declare": "Written",
@@ -2604,6 +2605,27 @@ source: crates/cli/tests/cli/output.rs
           "op",
           "channel",
           "addr"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Asks the mailboxes of this daemon's group channels to push to this\ndevice while it is away, or withdraws that.",
+        "properties": {
+          "handle": {
+            "default": null,
+            "description": "Push handle from the push gateway of this device's application;\nabsent to withdraw. The daemon keeps it until it stops, so the\napplication gives it again after each start.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "push_register",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
         ],
         "type": "object"
       },

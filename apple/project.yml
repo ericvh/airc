@@ -21,6 +21,7 @@ targets:
     supportedDestinations: [iOS, visionOS]
     sources:
       - path: AiRC
+        excludes: ["*.entitlements"]
     preBuildScripts:
       - name: Build the Rust bridge
         script: '"$SRCROOT/build-bridge.sh"'
@@ -29,6 +30,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(AIRC_BUNDLE_ID)
         PRODUCT_NAME: AiRC
+        CODE_SIGN_ENTITLEMENTS: $(AIRC_ENTITLEMENTS)
         TARGETED_DEVICE_FAMILY: "1,2,7"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
@@ -53,6 +55,7 @@ targets:
       path: build/Info.plist
       properties:
         CFBundleDisplayName: AiRC
+        AircPushGatewayHost: $(AIRC_PUSH_GATEWAY_HOST)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true

@@ -43,6 +43,17 @@ pub struct MailboxRetry {
     pub addr: String,
 }
 
+/// The arguments of [`Request::PushRegister`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct PushRegister {
+    /// Push handle from the push gateway of this device's application;
+    /// absent to withdraw. The daemon keeps it until it stops, so the
+    /// application gives it again after each start.
+    #[serde(default)]
+    pub handle: Option<String>,
+}
+
 /// The arguments of [`Request::ChannelRevokePlan`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]

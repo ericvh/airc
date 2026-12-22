@@ -353,6 +353,7 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         PeerAdd,
         MailboxRegister,
         MailboxRetry,
+        PushRegister,
         PeerList,
         PeerDiscover,
         PeerLookup,

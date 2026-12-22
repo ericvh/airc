@@ -202,6 +202,12 @@ pub const MAX_MAILBOX_ADDRESSES: usize = 4;
 pub const MAX_MAILBOX_RELAY_BYTES: usize = 512;
 /// Maximum size of a mailbox registration frame.
 pub const MAX_MAILBOX_FRAME_BYTES: usize = 16 * 1024;
+/// Maximum size of a push registration frame.
+pub const MAX_PUSH_FRAME_BYTES: usize = 32 * 1024;
+/// Maximum bytes of a push handle.
+pub const MAX_PUSH_HANDLE_BYTES: usize = 512;
+/// Maximum number of channels in one push registration.
+pub const MAX_PUSH_CHANNELS: usize = 256;
 /// Most path components of a sub-channel. Resolution places no child
 /// below a sub-channel at this depth, and a subscription pattern names at
 /// most this many components.

@@ -28,6 +28,11 @@ Choose a simulator and run. For a device, first put your bundle identifier
 and team in `Signing.local.xcconfig` as [Signing.xcconfig](Signing.xcconfig)
 describes.
 
+Push notifications need a paid Apple developer membership and a running
+[push gateway](push-gateway/README.md). Set `AIRC_ENTITLEMENTS` and
+`AIRC_PUSH_GATEWAY_HOST` in the same file. Without them, the application
+builds and runs without pushes.
+
 ## Test
 
 ```sh
@@ -49,6 +54,7 @@ Test the bridge on any Unix with `cargo test --manifest-path apple/bridge/Cargo.
 | `AiRC/Core` | Requests and answers, life cycle, conversations, background refresh |
 | `AiRC/Views` | Tabs on iPhone, columns on iPad and Vision Pro |
 | `AiRCUITests` | Interface tests, and the script that runs them |
+| `push-gateway` | [Service that sends the push notifications](push-gateway/README.md) |
 | `vendor` | [Dependencies patched for visionOS](vendor/README.md) |
 
 ## How it behaves
@@ -57,8 +63,10 @@ Test the bridge on any Unix with `cargo test --manifest-path apple/bridge/Cargo.
   the daemon stops then and starts again on return. Messages wait with the
   other participants, or with a [mailbox](../docs/mailbox.md), until then. On Vision
   Pro the Home View does not take the application off the screen.
-- **Late notifications.** The system decides when a background refresh runs.
-  There is no push service, because there is no server to push from.
+- **Notifications.** A mailbox with a push gateway has the device notified at
+  once, with the text "New message". Otherwise the system decides when a
+  background refresh looks for messages, so notifications are late. Direct
+  messages always use the refresh, since mailboxes serve group channels only.
 - **Keys.** The key file is sealed under a random passphrase in the Keychain.
   Neither leaves the device or enters a backup. Deleting the application
   deletes the identity.

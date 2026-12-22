@@ -253,6 +253,9 @@ The documents that state the rules are linked from each section.
 | Pending resend | A chat message of a local identity that a closed channel holds outside the boundary of its cutover. The identity can send it again in the successor | `pending_resends`, `message_pending`, `message_resend`, `airc message resend` |
 | Program check | The daemon's check of its program file every 10 s. It accepts a replacement that reports a version no earlier than its own and that can read the state directory. A service daemon then exits with status 75 so that launchd starts the new file | `airc_daemon::ProgramCheck` |
 | Program file | The file a daemon was started from: on macOS the invoked path, symbolic links not resolved; on Linux the resolved path | `ProgramCheck::program`, `RestartNeeded::program` |
+| Push gateway | The service that turns a push handle into an Apple push notification with a fixed text. Whoever signs the application runs it | `airc-push-gateway`, `airc mailbox run --push-gateway` |
+| Push handle | A device token sealed by the push gateway, which a mailbox can post but not read | `handle` in `push_register` |
+| Push registration | A device's request to a mailbox to be pushed to for the group channels it names, while it is away | `PushRegistration`, `push_register` |
 | Relay | A server that forwards encrypted traffic between endpoints | `Relays` |
 | Release | A published build of AiRC, named by a version tag on GitHub | `airc_api::release` |
 | Release version | A build's version from its Cargo manifest, without the source commit, which daemons and mailboxes send to connected endpoints. `--version` and `daemon status` add the commit | `airc_proto::RELEASE_VERSION` |

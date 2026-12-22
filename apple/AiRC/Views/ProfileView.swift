@@ -42,7 +42,9 @@ struct ProfileView: View {
                 Text("Notifications")
             } footer: {
                 Text(
-                    "AiRC has no server to push from. While it is closed, the system wakes it now and then to check for messages, so notifications can be late."
+                    Push.gateway == nil
+                        ? "While AiRC is closed, the system wakes it now and then to check for messages, so notifications can be late."
+                        : "Channels with a mailbox notify you at once with “New message”, without its text. Other notifications can be late, because the system wakes AiRC only now and then."
                 )
             }
             Section {
@@ -100,6 +102,7 @@ struct ProfileView: View {
             do {
                 allowed = try await UNUserNotificationCenter.current()
                     .requestAuthorization(options: [.alert, .badge, .sound])
+                await Push.update(app)
                 if allowed != true {
                     app.problem = "Notifications are off for AiRC. Turn them on in Settings."
                 }
