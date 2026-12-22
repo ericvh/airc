@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
+use airc_api::text;
 use airc_apple::node::Node;
+use airc_daemon::state::Journal;
 use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -169,6 +171,109 @@ fn two_apps_exchange_messages_and_keep_them_across_a_suspension() {
 
     pad.call(json!({"op": "message_send", "channel": channel, "text": "back"}));
     phone.until(timeline, holds("back"));
+}
+
+/// Runs a mailbox that `sponsor` seeds, and gives its address token, with
+/// only its loopback route, and its peer authentication key.
+fn mailbox(dir: &Path, sponsor: &str) -> (String, String) {
+    let options = airc_mailbox::Options {
+        paths: airc_state::Paths::at(dir),
+        channels: Vec::new(),
+        peers: vec![text::parse_peer_addr(sponsor).unwrap()],
+        relays: airc_net::Relays::Disabled,
+        direct: true,
+        require_hybrid: false,
+        max_storage: airc_mailbox::DEFAULT_MAX_STORAGE,
+        metrics_listen: None,
+    };
+    let (send, ready) = channel();
+    airc_apple::node::runtime()
+        .spawn(async move { airc_mailbox::run(options, |ready| send.send(ready).unwrap()).await });
+    let mut ready = ready.recv_timeout(WAIT).unwrap();
+    let port = ready.addr.direct[0].port();
+    ready.addr.direct = vec![([127, 0, 0, 1], port).into()];
+    (
+        text::peer_addr(&ready.addr),
+        ready.peer_auth_key.to_string(),
+    )
+}
+
+/// Whether the mailbox at `dir` recorded the entry `id`.
+fn stored(dir: &Path, addr: &str, channel: &Value, id: &Value) -> bool {
+    let Ok((_journal, contents)) = Journal::open(&airc_state::Paths::at(dir)) else {
+        return false;
+    };
+    let mut replica = airc_node::Node::new_mailbox(
+        airc_crypto::Registry::default(),
+        text::parse_peer_addr(addr).unwrap().peer,
+        airc_proto::TransportKind::Iroh,
+        Box::new(airc_crypto::OsEntropy),
+    );
+    if let Some(rows) = contents.rows {
+        replica.read_saved_rows(rows);
+    }
+    replica
+        .restore_journal(contents.checkpoint.as_ref(), contents.records)
+        .unwrap();
+    let channel = text::parse_channel(channel.as_str().unwrap()).unwrap();
+    let id = text::parse_message(id.as_str().unwrap()).unwrap();
+    replica.export(&channel, &id).is_some()
+}
+
+/// The iPad app is closed when the iPhone app sends, and the iPhone app is
+/// closed when the iPad app opens. Only the mailbox was there for both.
+#[test]
+fn a_mailbox_delivers_to_an_app_that_was_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let (phone_dir, pad_dir) = (root.path().join("phone"), root.path().join("pad"));
+    for dir in [&phone_dir, &pad_dir] {
+        assert_eq!(App::create(dir, "secret")["ok"], true);
+    }
+    let phone = App::start(&phone_dir, "secret").unwrap();
+    let pad = App::start(&pad_dir, "secret").unwrap();
+    let channel = phone.call(json!({"op": "channel_create", "name": "general"}))["channel"].clone();
+    let invite = phone.call(json!({
+        "op": "channel_invite", "channel": channel, "role": "writer",
+        "history": "full", "ttl_ms": 600_000, "uses": 1,
+    }))["invite"]
+        .clone();
+    pad.call(json!({"op": "channel_join", "channel": invite}));
+    pad.until(json!({"op": "channel_list"}), |list| {
+        list["channels"][0]["member"] == true
+    });
+
+    let mailbox_dir = root.path().join("mailbox");
+    let sponsor = phone.call(json!({"op": "status"}))["addr"].clone();
+    let (addr, key) = mailbox(&mailbox_dir, sponsor.as_str().unwrap());
+    phone.call(json!({
+        "op": "mailbox_register", "channel": channel, "addr": addr, "key": key,
+    }));
+    // The iPad app is told of the mailbox by nothing but channel sync.
+    pad.until(json!({"op": "mailbox_list"}), |list| {
+        let mailbox = &list["registrations"][0];
+        mailbox["active"] == true && mailbox["connected"] == true
+    });
+    drop(pad);
+
+    let sent = phone.call(json!({
+        "op": "message_send", "channel": channel, "text": "while closed",
+    }))["id"]
+        .clone();
+    let deadline = Instant::now() + WAIT;
+    while !stored(&mailbox_dir, &addr, &channel, &sent) {
+        assert!(Instant::now() < deadline, "the mailbox stores the message");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(phone);
+
+    let pad = App::start(&pad_dir, "secret").unwrap();
+    pad.until(
+        json!({"op": "message_timeline", "channel": channel}),
+        |page| {
+            let items = page["page"]["items"].as_array().unwrap();
+            items.iter().any(|item| item["text"] == "while closed")
+        },
+    );
 }
 
 #[test]

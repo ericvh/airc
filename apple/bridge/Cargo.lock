@@ -115,7 +115,10 @@ dependencies = [
  "airc-crypto",
  "airc-daemon",
  "airc-keys",
+ "airc-mailbox",
  "airc-net",
+ "airc-node",
+ "airc-proto",
  "airc-state",
  "apple-native-keyring-store",
  "secrecy",
@@ -187,6 +190,25 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "airc-mailbox"
+version = "0.5.1"
+dependencies = [
+ "airc-crypto",
+ "airc-net",
+ "airc-node",
+ "airc-proto",
+ "airc-runtime",
+ "airc-state",
+ "httparse",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
  "zeroize",
 ]
 
