@@ -1,0 +1,11 @@
+--- a/crates/mailbox/src/storage.rs
++++ b/crates/mailbox/src/storage.rs
+@@ -42,7 +42,7 @@ impl Recorded {
+             Err(error) => return Err(error.into()),
+         };
+         let recorded: Self = serde_json::from_slice(&bytes).map_err(|_| Error::Status)?;
+-        if recorded.version != STATUS_VERSION {
++        if recorded.version > STATUS_VERSION {
+             return Err(Error::Status);
+         }
+         Ok(Some(recorded))
