@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -514,7 +514,7 @@
+             let transit = self
+                 .in_transit
+                 .entry((peer.clone(), summary.channel.clone()))
+-                .or_insert_with(|| InTransit::new(now_ms));
++                .or_insert_with(|| InTransit::new(0));
+             if transit.full() {
+                 tracing::debug!(
+                     node = %self.peer.short(), peer = %peer.short(),

@@ -19,13 +19,13 @@ use super::*;
 
 /// Milliseconds between sync rounds a daemon starts with an active peer:
 /// `SYNC_EVERY` ticks of 500 ms.
-const SYNC_INTERVAL_MS: u64 = 2_000;
+pub(crate) const SYNC_INTERVAL_MS: u64 = 2_000;
 
 /// Bytes in flight to one peer and datagrams waiting for it, as the
 /// daemon's `PeerOutbox` allows them (ADR 0086).
-const BYTES_PER_PEER: usize = 64 * 1024;
-const QUEUED_BYTES_PER_PEER: usize = 8 * 1024 * 1024;
-const SEND_TIMEOUT_MS: u64 = 30_000;
+pub(crate) const BYTES_PER_PEER: usize = 64 * 1024;
+pub(crate) const QUEUED_BYTES_PER_PEER: usize = 8 * 1024 * 1024;
+pub(crate) const SEND_TIMEOUT_MS: u64 = 30_000;
 
 /// The connection a returning member has with its source.
 #[derive(Clone, Copy)]

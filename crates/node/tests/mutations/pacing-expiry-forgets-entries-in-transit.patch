@@ -1,0 +1,12 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -426,8 +426,7 @@
+         });
+         let kept = &self.pending_pages;
+         self.in_transit.retain(|(peer, channel), transit| {
+-            !transit.expired(now_ms)
+-                || kept
++            transit.sent.is_empty() && kept
+                     .get(peer)
+                     .is_some_and(|pages| pages.iter().any(|page| page.summary.channel == *channel))
+         });

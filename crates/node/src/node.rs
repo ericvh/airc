@@ -82,6 +82,10 @@ pub use subchannels::SubchannelDraft;
 pub use subs::{SubGrant, SubIdentityAdmission};
 pub use succession::{CutoverEvidence, Succession};
 pub use sync::RELAY_WINDOW_MS;
+/// Limits of the sync schedule (ADR 0086), for tests that refer to them
+/// by name.
+#[cfg(any(test, feature = "test-utils"))]
+pub use sync::{IN_TRANSIT_MS, MAX_IN_TRANSIT, PAGE_RANGES, PAGE_SUBSCRIPTIONS, PAGES_PER_SYNC};
 pub use versions::{UnsupportedSuccessor, VersionKind, VersionObservation};
 
 /// Join requests held for the driver. Further ones are dropped.
@@ -218,9 +222,9 @@ pub struct Node {
     in_transit: BTreeMap<(PeerId, ChannelId), sync::InTransit>,
     /// Peers whose earlier responses still wait in the driver's queue.
     bulk_waiting: BTreeSet<PeerId>,
-    /// Summaries of each peer, with their sync version, whose responses
-    /// continue once the earlier ones have left.
-    pending_pages: BTreeMap<PeerId, Vec<(u8, airc_proto::Summary)>>,
+    /// Summaries of each peer whose responses continue once the earlier
+    /// ones have left.
+    pending_pages: BTreeMap<PeerId, Vec<sync::KeptPage>>,
     versions: versions::Observations,
     names: names::Names,
     /// The mailbox process's own key, independent of live connections.
@@ -1020,6 +1024,7 @@ impl Node {
         self.owner_exchanges.expire(now_ms);
         self.cutover_pulls.expire(now_ms);
         self.lifecycle_transfers.expire(now_ms);
+        self.expire_pacing(now_ms);
         // Run every phase, even when an earlier one needs a follow-up.
         let recovery = self.maintain(now_ms);
         let subs = self.expire_subs(now_ms, idle_until_ms);

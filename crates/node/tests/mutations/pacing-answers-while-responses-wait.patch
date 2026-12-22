@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -850,7 +850,7 @@
+             if mailbox.is_active() {
+                 self.peers.entry(from.clone()).or_default();
+             }
+-            let waiting = self.bulk_waiting.contains(from);
++            let waiting = false;
+             let mut pruned = Pruned::default();
+             let pacing = if waiting {
+                 Pacing::WitnessesOnly

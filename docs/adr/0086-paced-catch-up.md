@@ -181,7 +181,24 @@ summary of a channel replaces the pages kept for it, since windows move
 as entries arrive. When the driver's queue for a peer drains, it calls
 `Node::responses_sent`, and the node answers the kept pages again,
 passing over entries in transit. A connection with spare capacity thus
-stays busy between rounds.
+stays busy between rounds. A page is not continued once more than 30 s
+have passed since its summary arrived: a connected peer summarizes more
+often, so one that has not has stalled or left.
+
+**Expiry.** The node is not told when a peer disconnects, leaves a
+channel or is revoked, so it forgets a peer's pacing state when no rule
+uses it any longer: a kept page more than 30 s after its summary arrived;
+the entries in transit to a peer in a channel once its next summary would
+offer them all again, because none remain or the oldest was sent more
+than 30 s ago, and no page of that channel is kept; and the time of a
+round once it no longer holds back a counter-summary. `Node::tick` and
+each round started with any peer apply this. A peer that leaves thus
+leaves no state 30 s after its last summary or the oldest entry sent to
+it, whichever is later. A peer that returns sooner, on the same or a new
+connection, is paced as if it had stayed: entries possibly in transit to
+it are passed over until two of its summaries cover them or 30 s have
+passed, as for a peer that never left, since a send waiting on the old
+connection is retried on the new one.
 
 ### Diagnostics
 
@@ -375,7 +392,12 @@ arrived. No summary in the window marked an entry lost.
 - A node keeps, per peer and channel, up to 4,096 entry IDs in transit,
   plus one response, each with its author key and position; per peer up
   to 16 summary pages, the time of its last round, and whether responses
-  wait. These maps are not pruned when a peer leaves.
+  wait. All but the last expire within 30 s of the peer's last summary or
+  the oldest entry sent to it, so a peer that leaves leaves none behind;
+  whether responses wait is the driver's to clear. A stalled peer that
+  still summarizes is sent one further response each time its queue
+  drains, which the send timeout bounds to one per 30 s, until 4,096
+  entries are in transit.
 - Entries a receiver refuses are sent again after two of its summaries
   instead of every round.
 - The receiver's quota, not the schedule, bounds catch-up of more than
@@ -394,6 +416,44 @@ Recorded:
   a lost answer, responses that wait, a recent own round, first contact
   after the peer's identities expired, and a fork witness while responses
   wait. Each fails with its rule removed.
+- Further node scenarios, some over a connection driven as the daemon
+  drives one, with per-peer queues, in the same feature and in
+  [`pacing-large-entries.feature`](../../crates/node/tests/features/sim/sync/pacing-large-entries.feature).
+  Each but the first fails under a patch of its own in
+  [`tests/mutations`](../../crates/node/tests/mutations) (`pacing-*`,
+  `summary-pages-drop-later-subscriptions`):
+  - Windows that move during catch-up, over more than four pages: a
+    reader holding every other one of 1,026 messages catches up at
+    64 KiB/s with no envelope delivered twice, while the windows of its
+    summaries move as gaps fill. It fails when summaries count while
+    responses wait, or when expiry forgets entries in transit, but not
+    when summaries of other windows count towards the loss of an entry.
+  - A newer summary of a channel replaces the page kept for it, so a
+    continued page does not resend what the newer summary reports.
+  - More than 128 subscriptions: a reader subscribed to 129 sub-channels
+    summarizes one window on two pages and receives every sub-channel's
+    message once.
+  - Entries of more than 100 KiB in a response, key operations of a hybrid
+    channel of 70 readers, at 512 KiB/s: no datagram of envelopes starts
+    while a message pushed during the catch-up waits, and responses
+    deliver no envelope twice. Two entries pushed during the catch-up,
+    which the reader held back until their references arrived, were sent
+    again by a later response: a summary does not report held-back
+    entries, and pushes are not entries in transit.
+  - Revocation during catch-up: a page kept from before the revocation,
+    continued after it, sends the revoked reader nothing written after.
+  - A stalled peer, which summarizes but reads nothing for 60 s, is
+    queued at most three responses: the first, and one each time the
+    send timeout drains its queue.
+  - The bound: continuation stops once 4,096 entries are in transit.
+  - Expiry: a departed peer's state is kept 30 s and forgotten after; its
+    kept page is not continued after 30 s. A peer that returns within
+    30 s is not sent entries in transit until two of its summaries cover
+    them.
+  - Entries first sent by a continued page, for a summary that arrived
+    while responses waited, are passed over like others. Before this
+    change their time in transit started at zero, so the peer's next
+    summary offered them all again.
 - The catch-up benchmark at 128 KiB/s and unlimited bandwidth, and the
   8,000-message delivery benchmark, as listed under [Results](#results).
 - Mixed-version sync in both directions with the build before this
@@ -412,10 +472,6 @@ Recorded:
 
 Required before acceptance:
 
-- Node scenarios: windows that move during catch-up; more than four pages
-  and more than 128 subscriptions; entries of 100 KiB or more in a
-  response; revocation during catch-up; a stalled peer, whose drained
-  queue regenerates pages every 30 s.
 - A link with latency on which a send ends only after the round trip, to
   check that 64 KiB in flight does not cap throughput.
 - Daemon and mailbox checks: push and fork latency during a bulk

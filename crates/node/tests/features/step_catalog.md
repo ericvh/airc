@@ -217,6 +217,39 @@ keep the answer for the `the answer carries` steps. See
 what a node queued for one participant, drops the rest, and keeps those
 frames as the answer. See [forwarding](sim/sync/forwarding.feature).
 
+## Pace sync over a connection
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| When | `^(\w+) sends (.+) messages(?:, (\w+) receiving every other one)?$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| When | `^(\w+) creates (.+) sub-channels with a message in each$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| When | `^(\w+) admits (.+) readers who stay offline$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| Then | `^(\w+) holds an entry of more than (\d+) KiB$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| When | `^(\w+) and (\w+) stay connected for (.+) (seconds\|milliseconds)(?: at (\d+) KiB/s)?(?:, (\w+) reading nothing)?(?:, (\w+) sending "([^"]+)" after (\d+) seconds?)?$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| Then | `^(no envelope reached (\w+) twice\|responses carried no envelope to (\w+) twice)$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| Then | `^(\w+) queued at most (.+) envelopes for (\w+)$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| Then | `^(\w+) summarized more than (.+) distinct pages$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| Then | `^(\w+) summarized the subscriptions of one window on more than one page$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| Then | `^a window of (\w+)'s summaries moved$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| Then | `^no datagram of envelopes was sent before a pushed message queued ahead of it$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| When | `^(.+) milliseconds? pass(?:es)?$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| When | `^(\w+)'s node ticks$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| When | `^(\w+)'s responses to (\w+) leave (?:her\|his\|its) queue(?: (.+) times)?$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| Then | `^(\w+) (keeps\|keeps no) pacing state for (\w+)$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+
+A count or duration is a whole number, a limit of the sync schedule by its
+name in the code (`MAX_SYNC_RESPONSE`, `MAX_IN_TRANSIT`, `PAGE_RANGES`,
+`PAGE_SUBSCRIPTIONS`, `PAGES_PER_SYNC`, `IN_TRANSIT_MS`,
+`SEND_TIMEOUT_MS`), or these joined by `×`, `÷`, `+` and `-`.
+`stay connected` runs both nodes as a daemon's driver does: per-peer send
+queues, a round in each direction every two seconds, each send ending once
+the receiver has read it or at the send timeout if it reads nothing, and
+responses continued as a queue drains. The `Then` steps after it read what
+crossed the connection. `responses leave` tells the node its queue for the
+peer drained, dropping what earlier drains queued. See
+[sync pacing](sim/sync/pacing.feature) and
+[large entries](sim/sync/pacing-large-entries.feature).
+
 ## Send and read chat in channels or direct conversations
 
 | Keyword | Step or matcher | Binding |

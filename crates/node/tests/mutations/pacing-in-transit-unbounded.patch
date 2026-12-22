@@ -1,0 +1,20 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -321,7 +321,7 @@
+     /// Entries in transit passed over, or none sent at all while the
+     /// bound is reached.
+     fn pacing(&mut self) -> Pacing<'_> {
+-        if self.sent.len() >= MAX_IN_TRANSIT {
++        if false {
+             Pacing::WitnessesOnly
+         } else {
+             Pacing::InTransit(&mut self.sent)
+@@ -330,7 +330,7 @@
+ 
+     /// Whether no further entries are sent until some leave.
+     fn full(&self) -> bool {
+-        self.sent.len() >= MAX_IN_TRANSIT
++        false
+     }
+ 
+     /// Records the position of entries `missing_for` added.
