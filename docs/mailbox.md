@@ -38,6 +38,7 @@ Mailbox peer connections prefer hybrid key exchange. Add
    An explicit channel list limits which groups the mailbox serves.
 2. From the writer's daemon, run `airc mailbox register CHANNEL MAILBOX_ADDR KEY`.
    Use the address and peer authentication key printed by `mailbox run`.
+   A registration carries the first four direct addresses and relays.
    Members learn the registration through channel sync. For automatic
    dialing, a daemon uses relay URLs from its own relay configuration.
    An explicitly added address can supply a direct route. The registered
