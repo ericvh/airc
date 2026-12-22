@@ -108,10 +108,12 @@ entries are signed. The daemon decides which requests form one event.
   misses it keeps entries that are runs of one, which stay valid. Catch-up
   and relay serve each entry in the form the replica holds.
 - **Storage.** A late run is a journal record, so it needs a new journal
-  version, 41. Replay applies the record as receipt does. Afterwards, the
+  version, 42. Version 41 carries route hints
+  ([ADR 0094](0094-route-hints-in-introduced-contacts.md)), decided on
+  2026-12-22. Replay applies the record as receipt does. Afterwards, the
   entries' rows name the new run and hold their paths. The run row of each
   run of one is deleted along with the last row that names it. The upgrade
-  from journal 40 changes no row.
+  from journal 41 changes no row.
 - **Grouped writes.** A request may write entries while the node is
   handling another event. Such requests wait for that event to end and are
   then handled together as the next event, with at most as many entries
