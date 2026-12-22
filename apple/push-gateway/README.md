@@ -8,11 +8,14 @@ their Apple developer team. [Decision](../../docs/adr/0095-content-free-push.md)
 
 Create an APNs key under **Certificates, Identifiers & Profiles → Keys** on
 Apple's developer site and copy the `.p8` file to the gateway's host. Keep
-it out of the repository.
+it out of the repository. [A key works in one environment](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns):
+sandbox for builds run from Xcode, production for TestFlight and the App
+Store. Give either or both.
 
 ```sh
 cargo build --release --locked --manifest-path apple/push-gateway/Cargo.toml
-airc-push-gateway --apns-key AuthKey_ABCDE12345.p8 --key-id ABCDE12345 \
+airc-push-gateway --development-key AuthKey_ABCDE12345.p8 --development-key-id ABCDE12345 \
+  --production-key AuthKey_FGHIJ67890.p8 --production-key-id FGHIJ67890 \
   --team-id TEAMID1234 --topic com.example.airc --handle-key handle.key
 ```
 
@@ -32,7 +35,7 @@ Then name its host in the application's `Signing.local.xcconfig`
 
 | Request | Body | Answer |
 |---|---|---|
-| `POST /v1/register` | `{"token": HEX, "environment": "development" or "production"}` | `{"handle": …}` |
+| `POST /v1/register` | `{"token": HEX, "environment": "development" or "production"}` | `{"handle": …}` · `404` no key for that environment |
 | `POST /v1/push` | `{"handle": …}` | `204` sent, or one was sent within 20 seconds · `410` the handle reaches no device · `502` ask again later |
 
 A handle holds the device token, sealed under the handle key, and works for

@@ -179,8 +179,8 @@ mailbox cannot tell them apart.
 The gateway learns when a device is notified and the mailbox's address. It
 learns no channel, sender or content. Registrations are kept in the
 mailbox's journal: up to 1,024 devices and four for one identity. A failed
-request is retried after 30 seconds, then at growing intervals up to an
-hour. [Decision](adr/0095-content-free-push.md)
+request is retried after 30 seconds, or after 15 minutes when the gateway
+answered that Apple did not take it, then at growing intervals up to an hour. [Decision](adr/0095-content-free-push.md)
 
 ## Monitor storage
 

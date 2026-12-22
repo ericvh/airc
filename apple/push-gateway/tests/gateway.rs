@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use airc_push_gateway::{Apns, Credentials, HandleKey, router};
+use airc_push_gateway::{Apns, Application, HandleKey, SigningKey, router};
 use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair,
     UnparsedPublicKey,
@@ -77,9 +77,13 @@ impl Setup {
             "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
             BASE64_STANDARD.encode(der.as_ref())
         );
-        let credentials =
-            Credentials::new(&p8, "KEY1234567", "TEAM123456", "org.example.airc").unwrap();
-        let apns = Apns::new(credentials, Some(server)).unwrap();
+        let application = Application {
+            team_id: "TEAM123456".into(),
+            topic: "org.example.airc".into(),
+            development: Some(SigningKey::new(&p8, "KEY1234567").unwrap()),
+            production: None,
+        };
+        let apns = Apns::new(application, Some(server)).unwrap();
         Self {
             apple,
             url: listen(router(HandleKey::new(&[3; 32]), apns)).await,
@@ -172,12 +176,15 @@ async fn a_mailbox_learns_whether_to_retry_or_forget_a_handle() {
 }
 
 #[tokio::test]
-async fn a_malformed_registration_is_refused() {
+async fn a_registration_the_gateway_cannot_serve_is_refused() {
     let setup = Setup::new().await;
+    let body = json!({ "token": "ab".repeat(32), "environment": "production" });
+    let status = setup.post("/v1/register", body).await.status();
+    assert_eq!(status, 404, "it has no key for production");
     for body in [
-        json!({ "token": "../../secret", "environment": "production" }),
+        json!({ "token": "../../secret", "environment": "development" }),
         json!({ "token": "ab".repeat(32), "environment": "elsewhere" }),
-        json!({ "token": "ab".repeat(4000), "environment": "production" }),
+        json!({ "token": "ab".repeat(4000), "environment": "development" }),
     ] {
         let status = setup.post("/v1/register", body).await.status();
         assert!(status.is_client_error(), "{status}");

@@ -33,6 +33,8 @@ const AWAY_AFTER_MS: u64 = 6_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_IN_FLIGHT: usize = 16;
 const FIRST_RETRY_MS: u64 = 30_000;
+/// Apple asks for this pause after it failed to take a notification.
+const REFUSED_RETRY_MS: u64 = 15 * 60 * 1000;
 const MAX_RETRY_MS: u64 = 60 * 60 * 1000;
 
 /// A registration as the journal keeps it.
@@ -73,6 +75,9 @@ enum Answer {
     Accepted,
     /// The handle no longer reaches a device.
     Gone,
+    /// The gateway answered that it could not notify the device now.
+    Refused,
+    /// The gateway did not answer.
     Failed,
 }
 
@@ -232,8 +237,13 @@ impl Devices {
                     failures: 0,
                 };
             }
-            Answer::Failed => {
-                let wait = FIRST_RETRY_MS
+            Answer::Refused | Answer::Failed => {
+                let first = if answer == Answer::Refused {
+                    REFUSED_RETRY_MS
+                } else {
+                    FIRST_RETRY_MS
+                };
+                let wait = first
                     .saturating_mul(1 << failures.min(16))
                     .min(MAX_RETRY_MS);
                 device.state = State::Retrying {
@@ -369,7 +379,7 @@ impl Pusher {
                     Ok(StatusCode::GONE | StatusCode::BAD_REQUEST) => Answer::Gone,
                     Ok(status) => {
                         tracing::warn!(%status, "the push gateway refused a request");
-                        Answer::Failed
+                        Answer::Refused
                     }
                     Err(error) => {
                         tracing::warn!(error = %error.without_url(), "the push gateway did not answer");
@@ -481,11 +491,14 @@ mod tests {
         assert!(!devices.answered(&peer(1), "a", Answer::Failed, 36_000));
         assert!(due(&mut devices, 95_000).is_empty());
         assert_eq!(due(&mut devices, 96_000), ["a"]);
+        assert!(!devices.answered(&peer(1), "a", Answer::Refused, 96_000));
+        assert!(due(&mut devices, 96_000 + 60 * 60 * 1000 - 1).is_empty());
+        assert_eq!(due(&mut devices, 96_000 + 60 * 60 * 1000), ["a"]);
         // It registered again while the old handle was tried.
         devices.register(request(1, 1, Some("b")), 96_000);
-        assert!(!devices.answered(&peer(1), "a", Answer::Gone, 96_100));
-        assert_eq!(due(&mut devices, 96_100), ["b"]);
-        assert!(devices.answered(&peer(1), "b", Answer::Gone, 96_200));
+        assert!(!devices.answered(&peer(1), "a", Answer::Gone, 3_700_100));
+        assert_eq!(due(&mut devices, 3_700_100), ["b"]);
+        assert!(devices.answered(&peer(1), "b", Answer::Gone, 3_700_200));
         assert!(devices.0.is_empty());
     }
 

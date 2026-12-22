@@ -234,7 +234,8 @@ pub struct Node {
     mailbox_stalled: bool,
     mailbox_reports: hashlink::LruCache<airc_crypto::Digest, mailboxes::MailboxReport>,
     /// Push registrations: the local device's, or those a mailbox received.
-    push: push::Push,
+    /// Boxed: a node is moved through many frames of a test thread.
+    push: Box<push::Push>,
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<OutboundDatagram>,
@@ -327,7 +328,7 @@ impl Node {
             mailbox_sync_offsets: BTreeMap::new(),
             mailbox_stalled: false,
             mailbox_reports: hashlink::LruCache::new(256),
-            push: push::Push::default(),
+            push: Box::default(),
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 mod apns;
 mod handle;
 
-pub use apns::{Apns, Credentials};
+pub use apns::{Apns, Application, SigningKey};
 pub use handle::HandleKey;
 
 /// Largest request body, in bytes.
@@ -149,6 +149,9 @@ async fn register(
     Json(request): Json<Register>,
 ) -> Result<Json<Registered>, StatusCode> {
     let token = handle::token_bytes(&request.token).ok_or(StatusCode::BAD_REQUEST)?;
+    if !gateway.apns.serves(request.environment) {
+        return Err(StatusCode::NOT_FOUND);
+    }
     let device = Device {
         environment: request.environment,
         token,
