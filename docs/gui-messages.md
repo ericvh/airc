@@ -77,7 +77,12 @@ bullets align with checklist markers. Quoted replies show `☐` or `☑`
 after the bullet and leave `[~]` and `[/]` as written.
 
 Tables preserve column alignment, wrap long cells and scroll horizontally
-when needed. Keys, fingerprints and hashes use a monospaced font.
+when needed. A column is numeric when the table has at least two body rows
+and every body cell is a number, such as `1,234`, `-2.5e3`, `98%` or
+`12 ms`, or a blank (empty, `-`, `—` or `n/a`). Its body cells use the
+monospaced font. Without an alignment in the source, the column and its
+header are right-aligned. The text of the cells stays as written.
+Keys, fingerprints and hashes use a monospaced font.
 
 ### Links
 
