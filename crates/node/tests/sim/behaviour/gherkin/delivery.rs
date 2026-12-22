@@ -19,18 +19,31 @@ fn direct_opened(s: &mut Scenario) {
     s.direct = Some(s.direct_open.take().unwrap().unwrap());
 }
 
-#[when(regex = r#"^(\w+) sends "(.*?)" directly to (\w+)$"#)]
-fn send_direct(s: &mut Scenario, author: String, text: String, recipient: String) {
+#[when(regex = r#"^(\w+) sends "(.*?)" directly to (\w+)(?: with a reference to (\w+))?$"#)]
+fn send_direct(
+    s: &mut Scenario,
+    author: String,
+    text: String,
+    recipient: String,
+    reference: String,
+) {
     let c = s.channel();
     let (peer, key) = &c.participants[&author];
     let (_, recipient) = &c.participants[&recipient];
     let kem = c.world.kems[recipient].clone();
     let now = c.world.now_ms;
     let idem = c.world.fresh();
+    let mut content = Content::text(&text);
+    if !reference.is_empty() {
+        content.mentions.push(Mention {
+            target: MentionTarget::Identity(c.participants[&reference].1.clone()),
+            span: None,
+        });
+    }
     let (channel, id) = c
         .world
         .node(peer)
-        .dm(key, recipient, Some(&kem), Content::text(&text), idem, now)
+        .dm(key, recipient, Some(&kem), content, idem, now)
         .unwrap();
     assert!(c.messages.insert(text, id).is_none());
     if let Some(opened) = &s.direct {
