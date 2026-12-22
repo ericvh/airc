@@ -447,7 +447,13 @@ fn sponsored_mailbox_delivery(relay: Option<&str>) {
     let ready = mailbox.start_with(&[], &writer_addr, &transport);
     let key = text(&ready, "peer_auth_key");
     let addr = if relay.is_none() {
-        loopback_address(&ready)
+        // A machine with several interfaces prints more addresses than a
+        // registration carries.
+        let mut endpoint = parse_peer_addr(&loopback_address(&ready)).unwrap();
+        endpoint
+            .direct
+            .extend((1..=5).map(|host| std::net::SocketAddr::from(([192, 0, 2, host], 9))));
+        airc_api::text::peer_addr(&endpoint)
     } else {
         text(&ready, "addr")
     };

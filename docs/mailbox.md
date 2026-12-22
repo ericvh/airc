@@ -38,6 +38,7 @@ Mailbox peer connections prefer hybrid key exchange. Add
    An explicit channel list limits which groups the mailbox serves.
 2. From the writer's daemon, run `airc mailbox register CHANNEL MAILBOX_ADDR KEY`.
    Use the address and peer authentication key printed by `mailbox run`.
+   A registration carries the first four direct addresses and relays.
    Members learn the registration through channel sync. For automatic
    dialing, a daemon uses relay URLs from its own relay configuration.
    An explicitly added address can supply a direct route. The registered
@@ -160,6 +161,27 @@ To replace the key, the mailbox operator stops the mailbox, removes
 the replacement key. Members with explicit pins update them separately.
 [ADR 0007](adr/0007-keyless-mailbox.md#amendments) ·
 [Peer authentication](daemon.md#peer-authentication)
+
+## Push notifications
+
+A mailbox can have the iPhone, iPad and Vision Pro application notified
+while it is closed. Start it with `--push-gateway URL`, the address of the
+[push gateway](../apple/push-gateway/README.md) of whoever signed the
+application. Members need no setup: the application registers with every
+mailbox of its group channels once the person turns notifications on.
+
+When the mailbox stores an entry for a registered device and hears nothing
+from it for six seconds, it posts the device's push handle to the gateway.
+The notification says "New message". The mailbox asks once until it hears
+from the device again. Muted channels and a person's own entries cause no
+push. Reactions, statuses and attachment parts can cause one, since the
+mailbox cannot tell them apart.
+
+The gateway learns when a device is notified and the mailbox's address. It
+learns no channel, sender or content. Registrations are kept in the
+mailbox's journal: up to 1,024 devices and four for one identity. A failed
+request is retried after 30 seconds, or after 15 minutes when the gateway
+answered that Apple did not take it, then at growing intervals up to an hour. [Decision](adr/0095-content-free-push.md)
 
 ## Monitor storage
 

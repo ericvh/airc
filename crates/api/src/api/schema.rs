@@ -123,6 +123,7 @@ operation_results! {
     MailboxRegister = "mailbox_register" => "{}",
     MailboxList = "mailbox_list" => MailboxRegistrations,
     MailboxRetry = "mailbox_retry" => "{}",
+    PushRegister = "push_register" => "{}",
     ChannelRevokePlan = "channel_revoke_plan" => MembershipRevocationPlan,
     ChannelRevokeBatch = "channel_revoke_batch" => MembershipRevocations,
     ChannelRetain = "channel_retain" => Retention,

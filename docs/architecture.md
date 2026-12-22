@@ -75,7 +75,7 @@ Dependencies between workspace crates, from each crate's `Cargo.toml`:
 | `airc-api` | `airc-crypto`, `airc-net`, `airc-proto`, `airc-state` |
 | `airc-daemon` | `airc-api`, `airc-web`, `airc-keys`, `airc-runtime`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
 | `airc-mcp` | `airc-api`, `airc-state` |
-| `airc-mailbox` | `airc-runtime`, `airc-state`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto`; `airc-testing` in tests |
+| `airc-mailbox` | `airc-runtime`, `airc-state`, `airc-store`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto`; `airc-testing` in tests |
 | `airc-browser` | `airc-conversation`, `airc-web`, `airc-crypto` |
 | `airc-conversation` | None |
 | `airc-web` | `airc-crypto` |

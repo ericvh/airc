@@ -24,6 +24,7 @@ The browser protocol crate `airc-web` uses the existing `base64`, `zeroize`,
 | `unicode-properties` 0.1.5 and `unicode-segmentation` 1.13.3 | `airc-proto` | Unicode emoji properties and grapheme boundaries for reactions | Nothing; new reaction validation |
 | Rust bindings to Core Foundation, Core Graphics, and Core Text | `airc-gui` on macOS | Rasterize native color emoji for reaction chips and the picker | Monochrome emoji in these controls |
 | `image` 0.25 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |
+| `reqwest` 0.13 (`json`, `rustls`) | `airc-mailbox` | Post push handles to the push gateway over TLS. iroh already uses it | Nothing; new push notifications |
 | `pulldown-cmark` 0.13 | `airc-gui` | Parse CommonMark and Markdown extensions for the chat UI | Hand-written Markdown parser |
 | `syntect` 5.3 (MIT, bundled grammars and pure-Rust regex) | `airc-gui` | Colour fenced code on a background worker | Monochrome code fences |
 | `url` 2.5 | `airc-gui`, `airc-state`, `airc-daemon` | Check canonical browser origins. Validate and construct desktop forge links; check relay URLs in `daemon.yaml`, `--relay`, and the desktop's network settings | String-built destinations |
@@ -70,6 +71,9 @@ The browser protocol crate `airc-web` uses the existing `base64`, `zeroize`,
 | `iroh` 1.6 | `airc-net` | Transport: QUIC, hole punching, relays. The [local source override](../vendor/iroh/AIRC.md) adds fixed-path dialing for tentative compact routes | — |
 | `noq` 1.6 with Rustls and AWS-LC | `airc-net` | Hybrid TLS provider and negotiated key exchange group from peer QUIC handshake data. Shares the version used by iroh | iroh’s ring preset, which offers classical groups |
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
+| `apple-native-keyring-store` 1 (`protected`) | [`apple/bridge`](../apple/bridge/Cargo.toml) on iOS and visionOS | Lets `keyring` compile there. The app keeps its passphrase in the Keychain itself | — |
+| `netdev` 0.48, `netwatch` 0.20 | `apple/bridge`, through iroh | [Copies patched for visionOS](../apple/vendor/README.md) | — |
+| `axum` 0.8, `reqwest` 0.13, `aws-lc-rs` 1, `base64`, `clap`, `tracing-subscriber` | [`apple/push-gateway`](../apple/push-gateway/Cargo.toml) | HTTP on both sides, the ES256 signature Apple requires, and AES-256-GCM push handles | — |
 | `serde`, `serde_json`, `thiserror` | several | Serialization and error types | — |
 | `postcard` 1 | `airc-proto`, `airc-net` | Canonical wire encoding; peer discovery replies | — |
 

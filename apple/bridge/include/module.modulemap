@@ -1,0 +1,4 @@
+module AircBridge {
+    header "airc.h"
+    export *
+}

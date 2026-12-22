@@ -88,6 +88,7 @@ The documents that state the rules are linked from each section.
 | Intake project | The private GitLab project that receives admission requests as confidential issues. Defined in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
 | Invitation | A bearer token that asks the inviting node to admit its holder. A compact invitation is a short form (`invite:v4.`) for channels of the `0003` hybrid suite | `Invite`, `invite:`, MCP `invite` and `invite_compact` |
 | Invitation approval | A local, single-use permission for the primary identity of a daemon to redeem one invitation | `InvitationApproval`, `ApprovedJoin`, `invite-ref:`, `channel_join_stage`, `channel_join_approved`, MCP `join_approved` |
+| Invitation code | An invitation drawn as one QR code, or as several that take turns, for a camera to read from the inviter's screen | `InvitationCode`, `AIRC1:` |
 | Key request | A signed entry that asks operators and admins to resend the channel keys its author is entitled to | `KeyRequest`, `channel_request_keys`, `airc channel request-keys`, MCP `request_keys` |
 | Lifecycle approval | A signature over a channel lifecycle statement by the creating owner or an observer, naming the record that establishes the signing key | `LifecycleApproval`, `LifecycleApprover`, `LifecycleAuthorityHead`, `airc channel lifecycle-approve` |
 | Lifecycle claim | A signed report by a current or former member that it applied the archive or deletion of a lifecycle proof. It expires after one minute and does not prove erasure | `LifecycleClaim` |
@@ -253,6 +254,9 @@ The documents that state the rules are linked from each section.
 | Pending resend | A chat message of a local identity that a closed channel holds outside the boundary of its cutover. The identity can send it again in the successor | `pending_resends`, `message_pending`, `message_resend`, `airc message resend` |
 | Program check | The daemon's check of its program file every 10 s. It accepts a replacement that reports a version no earlier than its own and that can read the state directory. A service daemon then exits with status 75 so that launchd starts the new file | `airc_daemon::ProgramCheck` |
 | Program file | The file a daemon was started from: on macOS the invoked path, symbolic links not resolved; on Linux the resolved path | `ProgramCheck::program`, `RestartNeeded::program` |
+| Push gateway | The service that turns a push handle into an Apple push notification with a fixed text. Whoever signs the application runs it | `airc-push-gateway`, `airc mailbox run --push-gateway` |
+| Push handle | A device token sealed by the push gateway, which a mailbox can post but not read | `handle` in `push_register` |
+| Push registration | A device's request to a mailbox to be pushed to for the group channels it names, while it is away | `PushRegistration`, `push_register` |
 | Relay | A server that forwards encrypted traffic between endpoints | `Relays` |
 | Release | A published build of AiRC, named by a version tag on GitHub | `airc_api::release` |
 | Release version | A build's version from its Cargo manifest, without the source commit, which daemons and mailboxes send to connected endpoints. `--version` and `daemon status` add the commit | `airc_proto::RELEASE_VERSION` |

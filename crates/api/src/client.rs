@@ -229,10 +229,21 @@ pub async fn call_helper(
 /// input without taking a line.
 type Connection = FramedRead<tokio::io::BufReader<local::Stream>, local::Lines>;
 
+fn framed(stream: local::Stream) -> Connection {
+    FramedRead::new(tokio::io::BufReader::new(stream), local::Lines::responses())
+}
+
+/// [`call`] over a connection that is already open, such as one to a daemon
+/// embedded in this process. The connection ends with the request.
+pub async fn call_on(stream: local::Stream, request: &Request) -> Result<serde_json::Value, Error> {
+    let answer = exchange(&mut framed(stream), request, None).await?;
+    async_response(answer, request.operation())
+}
+
 async fn async_connection(paths: &Paths) -> Result<Connection, Error> {
     local::connect(paths)
         .await
-        .map(|stream| FramedRead::new(tokio::io::BufReader::new(stream), local::Lines::responses()))
+        .map(framed)
         .map_err(|_| Error::NotRunning(paths.dir.clone()))
 }
 

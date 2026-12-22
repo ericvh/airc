@@ -148,6 +148,7 @@ requests! {
     MailboxRegister(channel) => [DaemonChannel(channel)] handle_mailbox_register;
     MailboxList => [Daemon] handle_mailbox_list;
     MailboxRetry(channel) => [DaemonChannel(channel)] handle_mailbox_retry;
+    PushRegister(_) => [Daemon, local] handle_push_register;
     ChannelRevokePlan(_) => [Daemon] handle_channel_revoke_plan;
     ChannelRevokeBatch(_) => [Daemon] handle_channel_revoke_batch;
     ChannelRetention(channel) => [Channel(channel)] handle_channel_retention;

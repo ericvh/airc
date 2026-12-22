@@ -724,6 +724,20 @@ accepts a report only from the registered endpoint after its connection
 proves the expected key. It displays the latest report to the local
 sponsor while that registration remains active.
 
+### Push registrations
+
+The push registration frame family `00 41 49 52 43 0c` uses version 1 and a
+32 KiB bound. A device sends it to a mailbox that is authorized for one of
+its group channels. It holds a push handle, or none to withdraw, and up to
+256 group channel IDs. The handle is 1 to 512 printable ASCII characters
+without spaces. The mailbox accepts a frame with a handle only from an
+endpoint with a live signed transport binding, and keeps the channels in
+which a bound identity is a current member. A frame replaces the endpoint's
+earlier one. The device repeats it in its first three sync rounds and then
+once a minute, because a mailbox drops a frame that arrives before the
+binding. Mailboxes do not forward it. An earlier node ignores it.
+[Content-free push](adr/0095-content-free-push.md)
+
 ## Peer authentication
 
 Peer QUIC connections negotiate one of two ALPN protocols. A dialer offers

@@ -110,3 +110,5 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0090](0090-signed-runs.md) | Sign runs of an author's entries once, under a Merkle root | Accepted |
 | [0092](0092-agent-chosen-turn-delivery.md) | Let an agent accept addressed arrivals during its turn | Accepted |
 | [0093](0093-time-proven-messages.md) | Prove when a particular message was written | Proposed |
+| [0094](0094-apple-mobile-client.md) | Run the daemon inside the iPhone, iPad and Vision Pro app | Proposed |
+| [0095](0095-content-free-push.md) | Notify a device that is away through a content-free push | Proposed |

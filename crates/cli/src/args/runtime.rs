@@ -199,6 +199,12 @@ pub(crate) enum MailboxCommand {
         /// Listen for Prometheus scrapes on this address. Off by default.
         #[arg(long, value_name = "HOST:PORT")]
         metrics_listen: Option<std::net::SocketAddr>,
+        /// Ask the push gateway at this https URL to notify devices that
+        /// registered for pushes and are away. The gateway learns a
+        /// device's push handle and the time, and no channel or content.
+        /// Off by default.
+        #[arg(long, value_name = "URL")]
+        push_gateway: Option<String>,
         #[command(flatten)]
         transport: RunArgs,
     },

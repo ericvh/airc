@@ -36,7 +36,8 @@ struct Scenario {
     owner_history: Option<(OwnerId, [OwnerRecord; 2])>,
     bootstrap: Option<Bootstrap>,
     replica: Option<Box<Node>>,
-    authority: Option<MigrationAuthority>,
+    // On the heap, as the replica: a scenario moves through many frames.
+    authority: Option<Box<MigrationAuthority>>,
     open_error: Option<Error>,
     signing_release: Option<SigningRelease>,
     pin: Option<Result<(), Error>>,
@@ -136,7 +137,7 @@ impl Scenario {
 #[when("the operator opens the offline authority")]
 fn open(s: &mut Scenario) {
     assert!(s.authority.is_none(), "the authority is already open");
-    s.authority = Some(s.open_authority().unwrap());
+    s.authority = Some(Box::new(s.open_authority().unwrap()));
 }
 
 #[when("the operator closes the offline authority")]

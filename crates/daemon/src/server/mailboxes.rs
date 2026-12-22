@@ -8,6 +8,15 @@ use serde_json::{Value, json};
 
 use super::{Shared, api, channel, idem, identity_arg, now, result, text};
 
+/// As many addresses as a registration can carry. A machine with several
+/// interfaces prints more, and this daemon keeps them all as routes.
+fn first<T: Clone>(addresses: &[T]) -> Vec<T> {
+    let count = addresses
+        .len()
+        .min(airc_proto::limits::MAX_MAILBOX_ADDRESSES);
+    addresses[..count].to_vec()
+}
+
 impl Shared {
     pub(super) fn handle_mailbox_register(
         &self,
@@ -25,6 +34,22 @@ impl Shared {
         api::op::MailboxRetry { channel, addr }: api::op::MailboxRetry,
     ) -> Result<Value, api::Error> {
         self.mailbox_retry(&channel, &addr)
+    }
+
+    pub(super) fn handle_push_register(
+        &self,
+        api::op::PushRegister { handle }: api::op::PushRegister,
+    ) -> Result<Value, api::Error> {
+        if handle
+            .as_deref()
+            .is_some_and(|handle| !airc_proto::PushRegistration::valid_handle(handle))
+        {
+            return Err(api::Error::argument("push handle"));
+        }
+        let mut core = self.core();
+        let muted = self.muted_channels(&core);
+        core.node.set_push(handle, muted);
+        Ok(json!({}))
     }
 
     pub(super) fn handle_channel_revoke_plan(
@@ -75,8 +100,8 @@ impl Shared {
                     .ok_or_else(|| api::Error::argument("mailbox peer authentication key"))?;
                 Ok::<_, api::Error>(MailboxAddress {
                     peer_auth_key,
-                    relays: addr.relays.clone(),
-                    direct: addr.direct.clone(),
+                    relays: first(&addr.relays),
+                    direct: first(&addr.direct),
                 })
             })
             .transpose()?;

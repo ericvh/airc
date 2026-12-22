@@ -584,6 +584,12 @@ impl Node {
             }
             return;
         }
+        if airc_proto::PushRegistration::recognizes(&datagram.bytes) {
+            if let Ok(frame) = airc_proto::PushRegistration::from_bytes(&datagram.bytes) {
+                self.receive_push_registration(&datagram.from, frame, now_ms);
+            }
+            return;
+        }
         let Ok(wire) = Wire::from_bytes(&datagram.bytes) else {
             if datagram
                 .bytes
@@ -900,6 +906,7 @@ impl Node {
             self.send_bytes(from, report.to_bytes()?);
         }
         self.send_mailbox_registrations(from, &identities);
+        self.send_push_registration(from, now_ms);
         for (source, proof) in offers {
             self.offer_cutovers(from, &source, proof);
         }

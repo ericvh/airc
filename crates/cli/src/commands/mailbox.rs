@@ -23,18 +23,17 @@ pub(super) fn execute(
             peer,
             max_storage,
             metrics_listen,
+            push_gateway,
             transport,
         } => {
-            let paths = session.paths.clone();
-            return run_mailbox(
-                paths,
-                channel,
-                peer,
+            let service = Service {
+                channels: channel,
+                peers: peer,
                 max_storage,
                 metrics_listen,
-                transport,
-                mode,
-            );
+                push_gateway,
+            };
+            return run_mailbox(session.paths.clone(), service, transport, mode);
         }
         MailboxCommand::Status => return status(&session.paths),
         MailboxCommand::Allow(scope) => (scope, true),
@@ -201,15 +200,28 @@ fn status(paths: &Paths) -> Result<CommandOutput, Failure> {
     Ok(CommandOutput::Buffered(Output::single(value, plain, text)))
 }
 
-fn run_mailbox(
-    paths: Paths,
+/// What `mailbox run` serves, as given on the command line.
+struct Service {
     channels: Vec<String>,
     peers: Vec<String>,
     max_storage: u64,
     metrics_listen: Option<std::net::SocketAddr>,
+    push_gateway: Option<String>,
+}
+
+fn run_mailbox(
+    paths: Paths,
+    service: Service,
     args: RunArgs,
     mode: Mode,
 ) -> Result<CommandOutput, Failure> {
+    let Service {
+        channels,
+        peers,
+        max_storage,
+        metrics_listen,
+        push_gateway,
+    } = service;
     let channels = channels
         .iter()
         .map(|token| {
@@ -235,6 +247,7 @@ fn run_mailbox(
         require_hybrid,
         max_storage,
         metrics_listen,
+        push_gateway,
     };
     super::init_service_diagnostics();
     let runtime = tokio::runtime::Builder::new_multi_thread()
