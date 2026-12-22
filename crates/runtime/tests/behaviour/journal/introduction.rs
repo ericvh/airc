@@ -78,6 +78,7 @@ fn start(w: &mut Disk) {
                 first: &identity("Charlie").1,
                 second: &identity("Bob").1,
                 expires_ms: 100,
+                route_hints: false,
             },
             1,
         )
@@ -265,6 +266,7 @@ fn same_start(w: &mut Disk, at: u64) {
         first: &identity("Charlie").1,
         second: &identity("Bob").1,
         expires_ms: 100,
+        route_hints: false,
     };
     let result = journal
         .coordinate_introduction(&mut t.node, &t.handle, start, at)
@@ -353,6 +355,7 @@ fn changed(w: &mut Disk) {
             first: &identity(first).1,
             second: &identity(second).1,
             expires_ms,
+            route_hints: false,
         };
         let result = journal
             .coordinate_introduction(&mut t.node, &t.handle, action, 20)
@@ -458,6 +461,7 @@ fn own_rows(w: &mut Disk) {
         first: &c,
         second: &b,
         expires_ms: 100,
+        route_hints: false,
     };
     assert!(
         journal

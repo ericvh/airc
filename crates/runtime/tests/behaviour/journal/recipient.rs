@@ -1,5 +1,7 @@
 //! Protocol evidence is passed explicitly between independent journals.
 //! Only the eventual DM uses the node's normal synchronisation protocol.
+#[path = "recipient/hints.rs"]
+mod hints;
 #[path = "recipient/receipt.rs"]
 mod receipt;
 
@@ -151,6 +153,7 @@ impl Side {
                 trusted_introducer: &signing("Alice", self.key.suite).1,
                 contact,
                 permission,
+                route_hints: &[],
             },
             4,
         )
@@ -297,11 +300,12 @@ pub(super) struct Exchange {
     bob: Side,
     charlie: Side,
     cedar: Side,
+    hints: hints::Held,
 }
 
 #[given("Charlie saves a private request from Alice")]
 fn saved(w: &mut Disk) {
-    start(w, Classic::ID);
+    start(w, Classic::ID, false);
 }
 
 #[given(regex = r"^Charlie saves a (Classic|Post-Quantum|Hybrid) request from Alice$")]
@@ -314,10 +318,11 @@ fn suite_request(w: &mut Disk, suite: String) {
             "Hybrid" => Hybrid::ID,
             _ => unreachable!(),
         },
+        false,
     );
 }
 
-fn start(w: &mut Disk, suite: SuiteId) {
+fn start(w: &mut Disk, suite: SuiteId, route_hints: bool) {
     let mut alice = Side::new("Alice", suite);
     let mut charlie = Side::new("Charlie", suite);
     let bob = Side::new("Bob", suite);
@@ -336,6 +341,7 @@ fn start(w: &mut Disk, suite: SuiteId) {
                 first: &charlie.key,
                 second: &bob.key,
                 expires_ms: 100,
+                route_hints,
             },
             1,
         )
@@ -352,6 +358,7 @@ fn start(w: &mut Disk, suite: SuiteId) {
         bob,
         charlie,
         cedar: Side::new("Cedar", suite),
+        hints: hints::Held::default(),
     }));
 }
 
@@ -412,7 +419,7 @@ fn closed(w: &mut Disk) {
 fn wrong_key(w: &mut Disk) {
     let e = w.exchange.as_mut().unwrap();
     assert!(
-        matches!(e.charlie.act(Response::Accept {trusted_introducer:&e.bob.key, contact:ContactChoice::Primary,permission:None},3), Err(error) if error == airc_proto::Error::Invalid("introducer not trusted for this request").into())
+        matches!(e.charlie.act(Response::Accept {trusted_introducer:&e.bob.key, contact:ContactChoice::Primary,permission:None,route_hints:&[]},3), Err(error) if error == airc_proto::Error::Invalid("introducer not trusted for this request").into())
     );
 }
 
@@ -455,6 +462,7 @@ fn fails(w: &mut Disk) {
             trusted_introducer: &signing("Alice", c.key.suite).1,
             contact: ContactChoice::Primary,
             permission: None,
+            route_hints: &[],
         },
         3,
     );
@@ -732,7 +740,7 @@ fn relay(w: &mut Disk) {
         for (side, packet) in [(&mut e.bob, &left), (&mut e.charlie, &right)] {
             let before = side.peer.take();
             side.restart();
-            let Status::Received { identity, peer } =
+            let Status::Received { identity, peer, .. } =
                 side.act(Response::Deliver(packet), 22).unwrap()
             else {
                 panic!("no contact")
@@ -761,13 +769,14 @@ fn lost_handoff(w: &mut Disk) {
     e.cedar.restart();
     e.charlie.restart();
     e.bob.restart();
-    let Status::Received { identity, peer } = e.charlie.act(Response::RecoverContact, 24).unwrap()
+    let Status::Received { identity, peer, .. } =
+        e.charlie.act(Response::RecoverContact, 24).unwrap()
     else {
         panic!("lost contact for Cedar")
     };
     assert_eq!(identity, e.cedar.key);
     e.cedar.peer = Some(*peer);
-    let Status::Received { identity, peer } = e.bob.act(Response::RecoverContact, 24).unwrap()
+    let Status::Received { identity, peer, .. } = e.bob.act(Response::RecoverContact, 24).unwrap()
     else {
         panic!("lost contact for Bob")
     };

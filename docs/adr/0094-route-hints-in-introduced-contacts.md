@@ -67,7 +67,11 @@ for that exchange.
 - The recipient's node verifies the hints as part of the signed contact and
   records them with the contact, then dials through them. The hints are
   claims. The peer is still authenticated by its endpoint key and peer
-  authentication.
+  authentication. The daemon dials only through hinted relays it is
+  configured with itself, as it dials mailbox routes: a hint does not make
+  it connect to a host its owner did not choose. One side's hints
+  therefore suffice when the other side is configured with the same relay,
+  the case of a dedicated relay.
 
 **Compatibility.** The introducer decides. Each recipient's capability
 advertisement states whether it supports route hints, and the introducer
@@ -118,3 +122,29 @@ Required before release:
 - A mixed-version run with a build that predates the new version: the
   exchange either uses the previous version or expires without releasing
   a contact.
+
+Stage 2 (node, journal and daemon) covers these with scenarios:
+
+- [Node](../../crates/node/tests/features/sim/introductions/advertisement.feature):
+  an advertisement sends capability version 2 then version 1.
+- [Journal](../../crates/runtime/tests/features/journal/recording/route-hints.feature):
+  hints are released only with consent and under version 2 requests, for
+  primary and private identities, and are ignored under version 1; the
+  received hints persist across a restart of both recipients and into a
+  private identity's installed contact; an agent cannot share them; a
+  retried acceptance cannot change them. Without hints the coordinator
+  and recipient rows are byte for byte the rows the build before route
+  hints wrote, and that build's rows at journal version 40 upgrade
+  unchanged and recover their contacts.
+- [Daemon](../../crates/daemon/tests/features/route-hints/route-hints.feature):
+  the shared hints are the configured relays that a contact can carry,
+  none on the public relays or without relays; the introducer allows
+  version 2 only when both recipients' current routes stated support,
+  including one old recipient and a downgrade at the same endpoint; a
+  dial uses only configured hinted relays, while the endpoint claim is
+  current and no other address is known.
+
+The local API, CLI, MCP and desktop do not yet carry the consent, so a
+daemon accepts without hints. Dialing through hints end to end, and the
+startup scan that installs them, are not exercised: they need the
+consent in the API and a self-hosted relay.

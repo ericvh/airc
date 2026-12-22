@@ -164,6 +164,10 @@ const FEATURES: &[Features] = &[
         "daemon-introduction",
         &["--test", "introduction", "scenarios"],
     ),
+    daemon(
+        "daemon-route-hints",
+        &["--test", "route_hints", "scenarios"],
+    ),
     daemon("daemon-backup", &["--test", "backup", "scenarios"]),
     daemon(
         "daemon-helper-keys",

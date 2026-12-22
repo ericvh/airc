@@ -498,7 +498,7 @@ impl Shared {
                     "no introduced contact for this identity",
                 )
             })?;
-        let peer = core
+        let (peer, _) = core
             .node
             .open_private_contact(&self.main, &row)
             .map_err(|_| api::Error::internal("cannot verify the private contact"))?;

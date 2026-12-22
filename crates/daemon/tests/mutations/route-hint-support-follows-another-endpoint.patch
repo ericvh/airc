@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -452,7 +452,7 @@
+             cap.route.not_after_ms
+         } else {
+             prior
+-                .filter(|(held, _)| held.route.node_id == cap.route.node_id && held.kem == cap.kem)
++                .filter(|(held, _)| held.kem == cap.kem)
+                 .map_or(0, |(_, until)| *until)
+         };
+         self.routes

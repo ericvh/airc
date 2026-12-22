@@ -93,6 +93,7 @@ impl Party {
                 trusted_introducer: &request.request().introducer,
                 contact,
                 permission: None,
+                route_hints: &[],
             },
         ) else {
             panic!("no decision")
@@ -237,6 +238,7 @@ fn requested(s: &mut Scenario) {
             first: &charlie.key,
             second: &bob.key,
             expires_ms: now_ms() + 600_000,
+            route_hints: false,
         },
     ) else {
         panic!("no first request")
@@ -310,6 +312,7 @@ fn pending(s: &mut Scenario) {
         trusted_introducer: &t.bob.key,
         contact: s.private.as_ref().unwrap().choice(),
         permission: None,
+        route_hints: &[],
     };
     assert!(
         t.charlie
@@ -435,6 +438,7 @@ fn no_replacement(s: &mut Scenario) {
         trusted_introducer: &t.alice.key,
         contact: ContactChoice::Primary,
         permission: None,
+        route_hints: &[],
     };
     assert!(
         t.charlie
@@ -505,6 +509,7 @@ fn exchange(s: &mut Scenario) {
     let Status::Received {
         identity,
         peer: to_cedar,
+        ..
     } = t.bob.respond(&second, Response::Deliver(&left))
     else {
         panic!("missing private contact")
@@ -513,6 +518,7 @@ fn exchange(s: &mut Scenario) {
     let Status::Received {
         identity,
         peer: to_bob,
+        ..
     } = t.charlie.respond(&t.first, Response::Deliver(&right))
     else {
         panic!("missing primary contact")

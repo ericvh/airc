@@ -1,11 +1,11 @@
 --- a/crates/proto/src/introduction/contact.rs
 +++ b/crates/proto/src/introduction/contact.rs
-@@ -90,7 +90,7 @@
-         }
-         check_max(
-             "route hints",
--            limits::MAX_ROUTE_HINTS,
-+            usize::MAX,
-             self.route_hints.len(),
-         )?;
-         for (i, hint) in self.route_hints.iter().enumerate() {
+@@ -91,7 +91,7 @@
+     /// that the list may be empty: at most [`limits::MAX_ROUTE_HINTS`],
+     /// distinct, each as [`HintedContact::check_hint`] checks it.
+     pub fn check_hints(route_hints: &[String]) -> Result<()> {
+-        check_max("route hints", limits::MAX_ROUTE_HINTS, route_hints.len())?;
++        check_max("route hints", usize::MAX, route_hints.len())?;
+         for (i, hint) in route_hints.iter().enumerate() {
+             Self::check_hint(hint)?;
+             if route_hints[..i].contains(hint) {

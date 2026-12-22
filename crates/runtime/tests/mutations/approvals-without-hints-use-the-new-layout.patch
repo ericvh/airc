@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/introduction/recipient.rs
++++ b/crates/node/src/node/introduction/recipient.rs
+@@ -288,7 +288,7 @@
+     // byte for byte.
+     fn stored(self) -> Self {
+         match self {
+-            Self::Accepted(approval) if approval.has_route_hints() => Self::Hinted(approval),
++            Self::Accepted(approval) => Self::Hinted(approval),
+             other => other,
+         }
+     }

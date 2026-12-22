@@ -1,7 +1,5 @@
 //! Local-only operations. Owner approval never crosses the introduction route.
-use super::{
-    Core, RecipientRequest, Response, ResponseStatus, Shared, api, node_error, now, result, text,
-};
+use super::{Core, RecipientRequest, ResponseStatus, Shared, api, node_error, now, result, text};
 use airc_proto::{Signed, decode_strict, encode, introduction::Permission};
 use secrecy::SecretString;
 use serde_json::Value;
@@ -121,15 +119,15 @@ impl Shared {
         )
         .map_err(|e| failure(core, e))?;
         if let Some((trusted, proof)) = consent {
-            let action = Response::Accept {
-                trusted_introducer: &trusted,
-                contact: participant.choice(),
-                permission: proof.as_ref(),
-            };
-            if !matches!(
-                self.respond(core, handle, action)?,
-                ResponseStatus::Decision(_)
-            ) {
+            let status = self.accept(
+                core,
+                handle,
+                &trusted,
+                participant.choice(),
+                proof.as_ref(),
+                false,
+            )?;
+            if !matches!(status, ResponseStatus::Decision(_)) {
                 return Err(api::Error::invalid("introduction no longer available"));
             }
         }

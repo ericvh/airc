@@ -177,3 +177,23 @@ with a link to the Rust binding for each runner.
 | Then | `a new request from Dana can still be considered` | [Runtime](../behaviour/journal/recipient.rs) |
 | When | `Charlie blocks Alice while the sealed contact is being saved` | [Runtime](../behaviour/journal/recipient.rs) |
 | Then | `the blocked recipient cannot release a contact after restart` | [Runtime](../behaviour/journal/recipient.rs) |
+
+## Share route hints in an introduction
+
+Route hints and Shares take `none` or a quoted list of relay URLs.
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^Alice introduces Charlie then Bob in requests of version (1\|2)$` | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| When | `the recipients accept with these choices:` (Recipient, Identity, Shares) | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| When | `both recipients exchange their contacts` | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| When | `both recipients restart and recover the contacts they received` | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| Then | `these relays were released:` (Sender, Relay version) | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| Then | `the recipients hold these contacts:` (Recipient, Contact of, Route hints) | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| Then | `^Cedar's installed contact keeps the route hints (.+)$` | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| Then | `Charlie cannot share route hints even with his owner's permission` | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| Then | `^Charlie's retried acceptance must share (.+)$` | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| Then | `the journals hold the rows the previous build wrote for this exchange` | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| Given | `the journals that the previous build wrote for this exchange at version 40` | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| When | `the recipients and Alice open their journals` | [Runtime](../behaviour/journal/recipient/hints.rs) |
+| Then | `each journal is at the current version with its rows unchanged and a copy of version 40` | [Runtime](../behaviour/journal/recipient/hints.rs) |

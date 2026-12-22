@@ -1,0 +1,226 @@
+//! Route hints of introduced contacts: which a daemon shares, when an
+//! introducer allows them, and when a daemon dials through them (ADR 0094).
+
+use airc_crypto::{KemPublicKey, OsEntropy, PublicKey, Registry, suites::Classic};
+use airc_daemon::introduction::{IntroductionRoutes, hinted_route, shared_route_hints};
+use airc_net::{PeerAddr, PeerId, Relays};
+use airc_proto::introduction::{Contact, delivery::Capability};
+use airc_proto::{TransportBinding, TransportKind, limits::MAX_ROUTE_HINTS};
+use cucumber::arguments::quoted;
+use cucumber::{World, given, then, when};
+use std::collections::BTreeMap;
+
+const NOW: u64 = 1_000_000;
+const ROUTE_MS: u64 = airc_node::introduction::ROUTE_MS;
+
+#[derive(World)]
+#[world(init = Self::new)]
+struct Scenario {
+    relays: Relays,
+    identities: BTreeMap<String, (PublicKey, KemPublicKey)>,
+    routes: IntroductionRoutes,
+    now: u64,
+    hints: Vec<String>,
+    claim: u64,
+    known: bool,
+}
+
+impl std::fmt::Debug for Scenario {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scenario")
+            .field("relays", &self.relays)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Scenario {
+    fn new() -> Self {
+        Self {
+            relays: Relays::Public,
+            identities: BTreeMap::new(),
+            routes: IntroductionRoutes::default(),
+            now: NOW,
+            hints: Vec::new(),
+            claim: NOW + ROUTE_MS,
+            known: false,
+        }
+    }
+
+    fn identity(&mut self, name: &str) -> (PublicKey, KemPublicKey) {
+        self.identities
+            .entry(name.to_owned())
+            .or_insert_with(|| {
+                let suite = Registry::default();
+                let suite = suite.get(Classic::ID).unwrap();
+                let (_, public) = suite.sig_keygen(&mut OsEntropy).unwrap();
+                let (_, kem) = suite.kem_keygen(&mut OsEntropy).unwrap();
+                (public, kem)
+            })
+            .clone()
+    }
+
+    fn capability(&mut self, name: &str, endpoint: &str, version: &str) -> Capability {
+        let (identity, kem) = self.identity(name);
+        Capability {
+            route: TransportBinding {
+                identity,
+                transport: TransportKind::Iroh,
+                node_id: endpoint.as_bytes().to_vec(),
+                not_after_ms: self.now + ROUTE_MS,
+            },
+            kem,
+            route_hints: match version {
+                "1" => false,
+                "2" => true,
+                other => panic!("a capability has version 1 or 2, not {other:?}"),
+            },
+        }
+    }
+}
+
+/// `none`, or a quoted list.
+fn list(value: &str) -> Vec<String> {
+    if value == "none" {
+        return Vec::new();
+    }
+    let items = quoted(value);
+    assert!(!items.is_empty(), "write none for an empty list");
+    items.into_iter().map(str::to_owned).collect()
+}
+
+/// `the public relays`, `no relays`, or `the relays` and a quoted list.
+fn relays(value: &str) -> Relays {
+    match value {
+        "the public relays" => Relays::Public,
+        "no relays" => Relays::Disabled,
+        _ => Relays::Custom(list(
+            value
+                .strip_prefix("the relays ")
+                .unwrap_or_else(|| panic!("name the relays: {value:?}")),
+        )),
+    }
+}
+
+#[given(regex = r"^the daemon uses (the public relays|no relays|the relays .+)$")]
+fn uses(s: &mut Scenario, value: String) {
+    s.relays = relays(&value);
+}
+
+fn numbered(count: usize) -> Vec<String> {
+    (0..count)
+        .map(|i| format!("https://relay-{i}.example.org"))
+        .collect()
+}
+
+#[given("the daemon uses one relay more than a contact can carry")]
+fn too_many(s: &mut Scenario) {
+    s.relays = Relays::Custom(numbered(MAX_ROUTE_HINTS + 1));
+}
+
+#[then(regex = r"^a consenting participant shares (none|.+)$")]
+fn shares(s: &mut Scenario, value: String) {
+    let expected = if value == "the first relays, as many as a contact can carry" {
+        numbered(MAX_ROUTE_HINTS)
+    } else {
+        list(&value)
+    };
+    assert_eq!(shared_route_hints(&s.relays), expected);
+}
+
+fn advertise(s: &mut Scenario, name: &str, endpoint: &str, what: &str) {
+    let versions: &[&str] = match what {
+        "nothing" => &[],
+        "capability 1" => &["1"],
+        "capabilities 2 then 1" => &["2", "1"],
+        "capabilities 1 then 2" => &["1", "2"],
+        other => panic!("unknown advertisement {other:?}"),
+    };
+    for version in versions {
+        let cap = s.capability(name, endpoint, version);
+        s.routes.observe(cap);
+    }
+}
+
+#[given(
+    regex = r"^(Charlie|Bob) advertises (nothing|capability 1|capabilities 2 then 1|capabilities 1 then 2)$"
+)]
+fn advertises(s: &mut Scenario, name: String, what: String) {
+    s.identity(&name);
+    advertise(s, &name, &name, &what);
+}
+
+#[when(
+    "an earlier build at Charlie's endpoint renews his route with capability 1 until his capability 2 has ended"
+)]
+fn downgrade(s: &mut Scenario) {
+    let ended = s.now + ROUTE_MS;
+    s.now = ended - 1;
+    advertise(s, "Charlie", "Charlie", "capability 1");
+    advertise(s, "Bob", "Bob", "capabilities 2 then 1");
+    s.now = ended;
+    s.routes.expire(s.now);
+    let charlie = s.identity("Charlie").0;
+    assert!(s.routes.get(&charlie).is_some());
+}
+
+#[when("Charlie advertises capability 1 from another endpoint")]
+fn moved(s: &mut Scenario) {
+    advertise(s, "Charlie", "Charlie's new endpoint", "capability 1");
+}
+
+#[then(regex = r"^Alice issues requests of version (1|2) to Charlie and Bob$")]
+fn requests(s: &mut Scenario, version: u8) {
+    let charlie = s.identity("Charlie").0;
+    let bob = s.identity("Bob").0;
+    assert_eq!(
+        s.routes.allow_route_hints([&charlie, &bob], s.now),
+        version == 2
+    );
+}
+
+#[given(regex = r"^an introduced contact carries the route hints (.+)$")]
+fn carries(s: &mut Scenario, value: String) {
+    s.hints = list(&value);
+}
+
+#[given(regex = r"^its endpoint claim is (current|expired)$")]
+fn claim(s: &mut Scenario, state: String) {
+    s.claim = if state == "current" { s.now + 1 } else { s.now };
+}
+
+#[given(regex = r"^the daemon knows (no address|an address) for its endpoint$")]
+fn known(s: &mut Scenario, value: String) {
+    s.known = value == "an address";
+}
+
+#[then(regex = r"^the daemon dials the contact through (no route|the relays .+)$")]
+fn dials(s: &mut Scenario, value: String) {
+    let (identity, kem) = s.identity("Bob");
+    let contact = Contact {
+        route: TransportBinding {
+            identity,
+            transport: TransportKind::Iroh,
+            node_id: vec![7; 32],
+            not_after_ms: s.claim,
+        },
+        kem_key: kem.clone(),
+        exchange: kem,
+    };
+    let expected = (value != "no route").then(|| PeerAddr {
+        peer: PeerId(vec![7; 32]),
+        relays: list(value.strip_prefix("the relays ").unwrap()),
+        direct: Vec::new(),
+    });
+    assert_eq!(
+        hinted_route(&contact, &s.hints, &s.relays, s.known, s.now),
+        expected
+    );
+}
+
+#[test]
+fn scenarios() {
+    cucumber::Features::<Scenario>::new("AIRC_DAEMON_SCENARIO", FEATURES).run_blocking();
+}
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/route-hints");
+cucumber::step_usage_test!(Scenario, FEATURES);

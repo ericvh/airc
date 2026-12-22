@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/introduction/handoff.rs
++++ b/crates/node/src/node/introduction/handoff.rs
+@@ -62,7 +62,7 @@
+             self.registry.get(actor.suite)?,
+             &self.handoff_key(actor)?,
+             &self.handoff_context(actor)?,
+-            &encode_contact(peer, route_hints)?,
++            &encode_contact(peer, &[])?,
+             &mut *self.entropy,
+         )?;
+         Ok(encode(&sealed)?)

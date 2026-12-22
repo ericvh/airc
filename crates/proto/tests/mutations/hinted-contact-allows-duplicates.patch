@@ -1,11 +1,11 @@
 --- a/crates/proto/src/introduction/contact.rs
 +++ b/crates/proto/src/introduction/contact.rs
-@@ -99,7 +99,7 @@
-                 AddressFault::Scheme => Error::Invalid("route hint is not HTTP or HTTPS"),
-                 AddressFault::Shape => Error::Invalid("route hint is not a plain relay address"),
-             })?;
--            if self.route_hints[..i].contains(hint) {
-+            if i > self.route_hints.len() && self.route_hints[..i].contains(hint) {
+@@ -94,7 +94,7 @@
+         check_max("route hints", limits::MAX_ROUTE_HINTS, route_hints.len())?;
+         for (i, hint) in route_hints.iter().enumerate() {
+             Self::check_hint(hint)?;
+-            if route_hints[..i].contains(hint) {
++            if i > route_hints.len() && route_hints[..i].contains(hint) {
                  return Err(Error::Invalid("duplicate route hint"));
              }
          }

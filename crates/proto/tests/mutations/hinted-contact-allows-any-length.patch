@@ -1,11 +1,11 @@
 --- a/crates/proto/src/introduction/contact.rs
 +++ b/crates/proto/src/introduction/contact.rs
-@@ -94,7 +94,7 @@
-             self.route_hints.len(),
-         )?;
-         for (i, hint) in self.route_hints.iter().enumerate() {
--            check_max("route hint", limits::MAX_ROUTE_HINT_BYTES, hint.len())?;
-+            check_max("route hint", usize::MAX, hint.len())?;
-             crate::text::http_address(hint).map_err(|fault| match fault {
-                 AddressFault::Scheme => Error::Invalid("route hint is not HTTP or HTTPS"),
-                 AddressFault::Shape => Error::Invalid("route hint is not a plain relay address"),
+@@ -80,7 +80,7 @@
+     /// [`limits::MAX_ROUTE_HINT_BYTES`], an `http` or `https` URL in lower
+     /// case with a host and without user information, query or fragment.
+     pub fn check_hint(hint: &str) -> Result<()> {
+-        check_max("route hint", limits::MAX_ROUTE_HINT_BYTES, hint.len())?;
++        check_max("route hint", usize::MAX, hint.len())?;
+         crate::text::http_address(hint).map_err(|fault| match fault {
+             AddressFault::Scheme => Error::Invalid("route hint is not HTTP or HTTPS"),
+             AddressFault::Shape => Error::Invalid("route hint is not a plain relay address"),

@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -382,7 +382,7 @@
+     };
+     let mut hints: Vec<String> = Vec::new();
+     for url in urls {
+-        if hints.len() < airc_proto::limits::MAX_ROUTE_HINTS
++        if hints.len() < usize::MAX
+             && !hints.contains(url)
+             && HintedContact::check_hint(url).is_ok()
+         {

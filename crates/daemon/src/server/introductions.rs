@@ -220,10 +220,17 @@ impl Shared {
             .seal_introduction_delivery(&self.main, &key, &handle.journal_key())
             .map_err(node_error)?;
         self.write_introduction_row(core, &key, &index)?;
+        // Version 2 only when both recipients can open a contact with
+        // route hints; an earlier build would drop the request.
+        let route_hints = core
+            .introductions
+            .routes
+            .allow_route_hints([&first, &second], at);
         let action = Action::Start {
             first: &first,
             second: &second,
             expires_ms: at.saturating_add(delivery::DAY),
+            route_hints,
         };
         let saved = core
             .journal
@@ -376,14 +383,13 @@ impl Shared {
             let trusted = text::parse_identity(&trust_introducer)
                 .ok_or_else(|| api::Error::argument("introducer identity"))?;
             answered(matches!(
-                self.respond(
+                self.accept(
                     core,
                     handle,
-                    Response::Accept {
-                        trusted_introducer: &trusted,
-                        contact: ContactChoice::Primary,
-                        permission: permission.as_ref()
-                    }
+                    &trusted,
+                    ContactChoice::Primary,
+                    permission.as_ref(),
+                    false,
                 )?,
                 ResponseStatus::Decision(_)
             ))
@@ -427,6 +433,38 @@ impl Shared {
             self.introduction_result(core, saved)?;
             answered(true)
         })
+    }
+
+    /// Accepts an introduction request with the chosen contact. With
+    /// `share_route_hints`, the participant's consent for this exchange,
+    /// the contact carries this daemon's [route hints](crate::introduction::shared_route_hints)
+    /// when the request allows them (ADR 0094). An agent shares none: its
+    /// owner's permission does not cover them.
+    pub(super) fn accept(
+        &self,
+        core: &mut Core,
+        handle: &RecipientRequest,
+        trusted: &airc_crypto::PublicKey,
+        contact: ContactChoice<'_>,
+        permission: Option<&airc_proto::Signed<airc_proto::introduction::Permission>>,
+        share_route_hints: bool,
+    ) -> Result<ResponseStatus, api::Error> {
+        let agent = core.identity.kind == Some(airc_proto::ParticipantKind::Agent);
+        let route_hints = if share_route_hints && !agent && handle.request().route_hints {
+            crate::introduction::shared_route_hints(&self.relays)
+        } else {
+            Vec::new()
+        };
+        self.respond(
+            core,
+            handle,
+            Response::Accept {
+                trusted_introducer: trusted,
+                contact,
+                permission,
+                route_hints: &route_hints,
+            },
+        )
     }
 
     /// Recovers the introduction request `reference` names and applies

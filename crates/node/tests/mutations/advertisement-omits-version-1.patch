@@ -1,0 +1,10 @@
+--- a/crates/node/src/node/introduction/transport.rs
++++ b/crates/node/src/node/introduction/transport.rs
+@@ -71,7 +71,6 @@
+         cap.route_hints = false;
+         let plain = Frame::advertise(&cap, &local.secret, &self.registry)?;
+         self.send_bytes(peer, hinted);
+-        self.send_bytes(peer, plain);
+         Ok(())
+     }
+ 

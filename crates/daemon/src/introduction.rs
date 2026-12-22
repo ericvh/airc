@@ -1,16 +1,21 @@
 //! Local private identities for ADR 0078. No provisioned directory contains
 //! the request, the primary identity or a delegation from it.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::iroh::endpoint_of;
+use airc_net::{PeerAddr, PeerId, Relays};
 use airc_node::Node;
 use airc_node::introduction::{
     ContactChoice, PrivateIdentity, RecipientRequest, Response, ResponseStatus,
 };
-use airc_proto::{IdemKey, TransportKind, introduction::Contact};
+use airc_proto::{
+    IdemKey, TransportKind,
+    introduction::{Contact, HintedContact, delivery::Capability},
+};
 use airc_state::{Paths, files, io_at};
 use secrecy::{ExposeSecret, SecretString};
 
@@ -234,7 +239,7 @@ pub fn provision_private_identity(
 }
 
 enum Handoff {
-    Delivered(Box<Contact>),
+    Delivered(Box<Contact>, Vec<String>),
     InstalledOnly { expires_ms: u64 },
 }
 
@@ -276,7 +281,11 @@ fn verified_handoff(
         }
         _ => return Err(ProvisionError::Unavailable),
     };
-    let ResponseStatus::Received { identity, peer } = journal
+    let ResponseStatus::Received {
+        identity,
+        peer,
+        route_hints,
+    } = journal
         .respond_to_introduction(primary, &request, Response::RecoverContact, now_ms)
         .map_err(ProvisionError::Journal)??
     else {
@@ -285,7 +294,7 @@ fn verified_handoff(
     if identity != saved.identity {
         return Err(ProvisionError::Identity);
     }
-    Ok((saved, Handoff::Delivered(peer)))
+    Ok((saved, Handoff::Delivered(peer, route_hints)))
 }
 
 /// Install the authenticated contact before the private daemon's first start.
@@ -310,29 +319,29 @@ pub fn install_private_handoff(
         check_path(&target, false)?;
         None
     } else {
-        let Handoff::Delivered(peer) = &handoff else {
+        let Handoff::Delivered(peer, route_hints) = &handoff else {
             return Err(ProvisionError::Unavailable);
         };
         check_pending(&paths)?;
         check_blank_profile(&paths)?;
-        Some(peer)
+        Some((peer, route_hints))
     };
     let mut private = PrivateParticipant::load_pinned(paths, lock, &saved, passphrase, now_ms)?;
     let key = private.node.private_contact_selector(&saved.identity)?;
-    if let Some(peer) = to_install {
+    if let Some((peer, route_hints)) = to_install {
         let row = private
             .node
-            .seal_private_contact(&saved.identity, peer, now_ms)?;
+            .seal_private_contact(&saved.identity, peer, route_hints, now_ms)?;
         publish_journal(root, &target, &key, &row)?;
     }
     let row = airc_store::read_private(&target, &key)
         .map_err(airc_state::Error::from)?
         .ok_or(ProvisionError::Identity)?;
-    let contact = private.node.open_private_contact(&saved.identity, &row)?;
+    let (contact, hints) = private.node.open_private_contact(&saved.identity, &row)?;
     // Expiry erased the primary's copy. Only the reserved private
     // identity can authenticate its one installed contact slot.
     let matches = match handoff {
-        Handoff::Delivered(peer) => contact == *peer,
+        Handoff::Delivered(peer, route_hints) => contact == *peer && hints == route_hints,
         Handoff::InstalledOnly { expires_ms } => contact.route.not_after_ms == expires_ms,
     };
     if !matches {
@@ -359,4 +368,139 @@ fn publish_journal(root: &Path, to: &Path, key: &[u8], row: &[u8]) -> Result<(),
         .persist_noclobber(to)
         .map_err(|e| io_at(to)(e.error))?;
     Ok(())
+}
+
+/// The route hints a daemon shares when its participant consents
+/// (ADR 0094): the relays it is configured with, in their configured
+/// order, without duplicates and without those a contact cannot carry, at
+/// most [`MAX_ROUTE_HINTS`](airc_proto::limits::MAX_ROUTE_HINTS). None on
+/// the public relays, which discovery covers, and none without relays:
+/// a socket address is never a hint.
+pub fn shared_route_hints(relays: &Relays) -> Vec<String> {
+    let Relays::Custom(urls) = relays else {
+        return Vec::new();
+    };
+    let mut hints: Vec<String> = Vec::new();
+    for url in urls {
+        if hints.len() < airc_proto::limits::MAX_ROUTE_HINTS
+            && !hints.contains(url)
+            && HintedContact::check_hint(url).is_ok()
+        {
+            hints.push(url.clone());
+        }
+    }
+    hints
+}
+
+/// The route to install for an introduced contact so that a dial can
+/// reach it through the route hints it carried (ADR 0094), or none. A
+/// hint is used only while the contact's endpoint claim is current, only
+/// when no address for its endpoint is known, which an explicit peer
+/// address or an earlier hint supplies, and only for a relay this daemon
+/// is configured with: a dial reaches only hosts the owner chose, as
+/// [`Transport::set_mailbox_routes`](airc_net::iroh::Transport::set_mailbox_routes)
+/// does for mailbox routes. Discovery still runs beside the route. The
+/// route holds relays only, and the peer is still authenticated by its
+/// endpoint key and peer authentication.
+pub fn hinted_route(
+    peer: &Contact,
+    route_hints: &[String],
+    configured: &Relays,
+    known: bool,
+    now_ms: u64,
+) -> Option<PeerAddr> {
+    let Relays::Custom(urls) = configured else {
+        return None;
+    };
+    let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+    let relays: Vec<String> = route_hints
+        .iter()
+        .filter(|hint| urls.iter().any(|url| same(url, hint)))
+        .cloned()
+        .collect();
+    (!known
+        && !relays.is_empty()
+        && peer.route.transport == TransportKind::Iroh
+        && peer.route.not_after_ms > now_ms)
+        .then(|| PeerAddr {
+            peer: PeerId(peer.route.node_id.clone()),
+            relays,
+            direct: Vec::new(),
+        })
+}
+
+/// The capabilities a daemon holds for introductions, one per identity,
+/// and whether each identity advertised route-hint support (ADR 0094). A
+/// supporting daemon advertises version 2 then version 1; the later one
+/// becomes the route, and the support lasts as long as the version 2
+/// capability does. Held in memory: a restart learns them again.
+#[derive(Default)]
+pub struct IntroductionRoutes {
+    routes: BTreeMap<PublicKey, (Capability, u64)>,
+}
+
+impl IntroductionRoutes {
+    /// Records a verified capability. Returns whether it is the first
+    /// from its identity or renews the route by more than three seconds,
+    /// the cue to advertise in reply.
+    pub fn observe(&mut self, cap: Capability) -> bool {
+        let prior = self.routes.get(&cap.route.identity);
+        let first = prior.is_none_or(|(held, _)| {
+            cap.route.not_after_ms > held.route.not_after_ms.saturating_add(3_000)
+        });
+        let hinted_until = if cap.route_hints {
+            cap.route.not_after_ms
+        } else {
+            prior
+                .filter(|(held, _)| held.route.node_id == cap.route.node_id && held.kem == cap.kem)
+                .map_or(0, |(_, until)| *until)
+        };
+        self.routes
+            .insert(cap.route.identity.clone(), (cap, hinted_until));
+        first
+    }
+
+    /// The route to an identity, if one is held.
+    pub fn get(&self, identity: &PublicKey) -> Option<&Capability> {
+        self.routes.get(identity).map(|(cap, _)| cap)
+    }
+
+    /// Whether a route to an identity is held.
+    pub fn contains(&self, identity: &PublicKey) -> bool {
+        self.routes.contains_key(identity)
+    }
+
+    /// The number of routes held.
+    pub fn len(&self) -> usize {
+        self.routes.len()
+    }
+
+    /// Whether no route is held.
+    pub fn is_empty(&self) -> bool {
+        self.routes.is_empty()
+    }
+
+    /// The routes held.
+    pub fn routes(&self) -> impl Iterator<Item = &Capability> {
+        self.routes.values().map(|(cap, _)| cap)
+    }
+
+    /// Drops the routes that ended at `at`.
+    pub fn expire(&mut self, at: u64) {
+        self.routes
+            .retain(|_, (cap, _)| cap.route.not_after_ms > at);
+    }
+
+    /// Whether an identity's current route came with route-hint support.
+    pub fn route_hints(&self, identity: &PublicKey, at: u64) -> bool {
+        self.routes
+            .get(identity)
+            .is_some_and(|(cap, until)| cap.route.not_after_ms > at && *until > at)
+    }
+
+    /// Whether an introducer issues version 2 requests to this pair: only
+    /// when both recipients advertised route-hint support.
+    pub fn allow_route_hints(&self, pair: [&PublicKey; 2], at: u64) -> bool {
+        pair.iter().all(|identity| self.route_hints(identity, at))
+    }
 }

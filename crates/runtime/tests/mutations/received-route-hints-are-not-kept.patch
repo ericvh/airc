@@ -1,0 +1,10 @@
+--- a/crates/node/src/node/introduction/recipient.rs
++++ b/crates/node/src/node/introduction/recipient.rs
+@@ -894,7 +894,6 @@
+                         return Err(Invalid("opposite introduction contact is local").into());
+                     }
+                     d.received = Some(contact.clone());
+-                    d.route_hints.clone_from(&route_hints);
+                     (contact, route_hints)
+                 } else {
+                     let contact = d

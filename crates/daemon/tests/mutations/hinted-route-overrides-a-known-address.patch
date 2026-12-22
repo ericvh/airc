@@ -1,0 +1,12 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -418,8 +418,7 @@
+         .filter(|hint| urls.iter().any(|url| same(url, hint)))
+         .cloned()
+         .collect();
+-    (!known
+-        && !relays.is_empty()
++    (!relays.is_empty()
+         && peer.route.transport == TransportKind::Iroh
+         && peer.route.not_after_ms > now_ms)
+         .then(|| PeerAddr {
