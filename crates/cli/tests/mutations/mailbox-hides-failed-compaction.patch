@@ -1,0 +1,10 @@
+--- a/crates/mailbox/src/lib.rs
++++ b/crates/mailbox/src/lib.rs
+@@ -372,7 +372,6 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
+     let stored = node.take_stored();
+     journal.append(&stored)?;
+     journal.checkpoint(&mut node)?;
+-    journal.compact_or_warn();
+     transport.close().await;
+     Ok(())
+ }

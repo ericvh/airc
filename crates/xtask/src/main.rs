@@ -136,6 +136,12 @@ const FEATURES: &[Features] = &[
         test: &["--test", "behaviour", "scenarios"],
     },
     Features {
+        name: "mailbox",
+        selector: "AIRC_MAILBOX_SCENARIO",
+        package: "airc-mailbox",
+        test: &["--lib", "storage::behaviour::scenarios"],
+    },
+    Features {
         name: "runtime-journal",
         selector: "AIRC_RUNTIME_SCENARIO",
         package: "airc-runtime",

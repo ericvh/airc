@@ -137,7 +137,8 @@ hand and leaves the secrets out.
 Tokio entry points, and the step-argument parsing that more than one
 test target uses (`arguments::names`, `arguments::quoted`,
 `arguments::rows`). The
-CLI, Crypto, Daemon, Keys, MCP, Node, Protocol, Runtime, State and Store runners use it.
+CLI, Crypto, Daemon, Keys, Mailbox, MCP, Node, Protocol, Runtime, State
+and Store runners use it.
 Step definitions, scenario state, fixtures,
 boundary observations, and domain assertions stay in their owning
 crates. A helper moves into `airc-testing` once a second test target
@@ -921,43 +922,77 @@ Canonical encoding, migration, and the other native Protocol cases remain.
 ### Mailbox
 
 [ADR 0049](adr/0049-mailbox-behaviour-tests.md), started on 2026-12-19
-with offline delivery. The remaining mailbox tests stay in Rust.
+with offline delivery and completed for its 10 tests on 2026-12-22.
 
-- **Native baseline.** At `44855deb` on Linux, `cargo test --locked -p airc-mailbox`
-  passed 4 tests in 0.04 s. `cargo test --locked -p airc-cli --test cli mailbox`
-  passed 9 tests and ignored 4 in 21.67 s, including
-  `mailbox_delivers_across_restarts_with_the_members_offline_in_turn`.
-- **First family.** `tests/features/mailbox/offline-delivery.feature`:
-  members who are offline in turn exchange messages across a mailbox
-  restart. The restart keeps the endpoint. The mailbox directory has no
-  `keys.json`. The binding for *the mailbox holds the header and body*
-  opens the exported envelope and requires its body, as the Node step
-  does. The native helper still checks only that the entry exists.
+- **Native baseline.** At `8a7d0ea2` on Linux with Rust 1.100.1,
+  `cargo test --locked -p airc-mailbox` passed 5 tests in 0.06 s.
+  `cargo test --locked -p airc-cli --test cli mailbox` passed 9 tests and
+  ignored 4 in 22.21 s.
+- **Classification.** All 10 tests of the ADR are scenarios. The metrics
+  exporter test, 3 later process tests, and the 4 ignored process tests
+  stay in Rust. The ADR does not classify them.
+- **Features.** `offline-delivery.feature`, `status.feature`,
+  `storage-ceiling.feature`, `compaction.feature` and
+  `retraction.feature` under `crates/cli/tests/features/mailbox/`;
+  `channels/retention.feature` beside them;
+  `crates/mailbox/tests/features/ceiling.feature`, whose bindings run in
+  `src/storage/behaviour.rs`.
 - **Second case.** *A restarted mailbox keeps a stored message while both
-  members are offline* uses only the first family's steps.
-- **Kept native tests.** The native restart test stays until every
-  assertion of this family is mapped and later families land. Status
-  output modes of the peer-authentication test belong to `status.feature`.
-  The ignored self-hosted-relay test is not part of this slice.
-- **Failure output.** The expected held entry `"Wrong entry"` failed at
-  `tests/features/mailbox/offline-delivery.feature:21:7`, matched at
-  `tests/cli/behaviour/gherkin/mailbox.rs`, with
-  `actual held messages: ["Alice was here"]; expected the header and body of "Wrong entry"`.
-  An empty tag selection failed.
-- **Size.** Feature 47 lines; mailbox bindings 229 lines. The native
-  restart test is 44 lines and stays.
-- **Run time.** The first scenario passed in 5.49 s. The two mailbox
-  scenarios and the other CLI scenarios passed together: 57 scenarios
-  and 450 steps in 65.89 s.
+  members are offline* uses only the steps of the first scenario.
+- **New cases.** One byte below the ceiling, exactly nine tenths of it,
+  and the write-ahead log in the measured size. Status files that are
+  malformed or of version 0. Key files of version 0, endpoint keys of
+  another version, and empty keys. `mailbox run` refuses a key file of
+  another version, and a refusal leaves the file as it was. A stalled
+  mailbox stores a revocation, a role change, and a mailbox
+  authorization. A retracted message keeps its header.
+- **Mutations.** Three patches in `crates/mailbox/tests/mutations` and
+  eight in `crates/cli/tests/mutations` each failed at the `Then` that
+  states the rule, with two exceptions. *Replaces a key file of another
+  version* also makes `mailbox run` start, so those rows fail at the
+  30-second limit of the command. *Stores at the maximum* also fails the
+  `Given` that makes a stall. Each CLI patch ran with the tag of its
+  feature.
+- **Failure output.** The expected held entry `"Wrong report"` failed at
+  `tests/features/mailbox/storage-ceiling.feature:36:7`, matched at
+  `tests/cli/behaviour/gherkin/mailbox.rs`, with the messages of the
+  scenario and `expected "Wrong report"`. A kept body reports
+  `it has the header and the body`. With `--all` in place of the retention
+  time, `channels/retention.feature:43:7` failed because Bob reads
+  "Earlier report".
+- **Limits.** *The mailbox does not store … in 5 seconds* cannot detect a
+  mailbox that stores the message later. The erasure step cannot find a
+  part of a ciphertext shorter than 16 bytes. The retention scenario
+  checks that Bob reads the later message and not the earlier one; the
+  native test compared the full list. The compaction scenario is tagged
+  `@unix`, because the fixture kills the mailbox on other hosts.
+- **Open question.** The [mailbox reference](mailbox.md#mailbox-state-directory)
+  says that a file of another version is refused and the mailbox does not
+  start. `mailbox status` refuses such a status file, but `mailbox run`
+  replaces it with version 1. No scenario states either result for
+  `mailbox run`.
+- **Size.** The features have 386 lines and the bindings have 1,103,
+  offline delivery included. The migration removed about 420 lines of Rust tests.
+- **Run time.** By tag: status 2.62 s, storage ceiling 23.47 s,
+  compaction 1.80 s, retraction 5.33 s, peer authentication 7.08 s,
+  retention 2.92 s. The `cli` target passed 120 tests in 120.45 s, with
+  87 scenarios and 811 steps in its runner.
 
 | Native assertion | Now |
 |---|---|
-| Alice sends while Bob is not online; the mailbox stores the entry | `offline-delivery.feature`: *the mailbox holds the header and body of "Alice was here"* |
-| Restart keeps the mailbox endpoint | *the restarted mailbox keeps the endpoint* |
-| Bob joins while Alice is offline and reads Alice's message | *Bob reads these messages: "Alice was here"* |
-| Bob sends; the mailbox stores the entry | *the mailbox holds the header and body of "Bob was here"* |
-| Alice returns and reads both messages | *Alice reads these messages: "Alice was here", "Bob was here"* |
-| The mailbox directory has no `keys.json` | *the mailbox directory has no keys.json* |
+| Members offline in turn exchange messages across a restart that keeps the endpoint, with no `keys.json` | `offline-delivery.feature`, first rule |
+| Status before the first run reports a suite `0003` key, not running, 0 bytes, in text and plain output | `status.feature`: *The operator reads the keys two times* and *A mailbox that never ran* |
+| Members who require peer authentication pin the key, report `authenticated` with that key, and exchange messages across a restart that keeps the endpoint and the key; status reports `running` | `offline-delivery.feature`: *Members who pin the mailbox key* |
+| Keys are created once, read back, of suite `0003`, with format version 1 | `status.feature`, first rule |
+| A key file of another version or length is refused | `status.feature`, third rule |
+| A status file of another version is refused; an absent one gives no ceiling | `status.feature`, fourth rule and *A mailbox that never ran* |
+| The ceiling stalls at the maximum, resumes below nine tenths, and records both | `ceiling.feature` |
+| A stalled mailbox refuses new entries of two groups, serves a held entry, logs the warning, and stores the refused entries after a restart | `storage-ceiling.feature`: *Members of two channels use a stalled mailbox* |
+| A stalled mailbox stores a retraction and a grant | `storage-ceiling.feature`: control-entry outline |
+| Status and metrics report the ceiling, the stall, and the first commit; metrics name no channel and no address | `storage-ceiling.feature`: *The operator reads the storage state* |
+| Busy compaction is logged; the checkpoint and the message stay | `compaction.feature` |
+| A retracted body leaves the database and its write-ahead log | `retraction.feature` |
+| Retention keeps the grant epoch across a restart, and a fetched message at position 0 does not enter history | `channels/retention.feature` |
 
 ### Local API
 

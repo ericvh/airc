@@ -424,6 +424,7 @@ dependencies = [
  "airc-proto",
  "airc-runtime",
  "airc-state",
+ "airc-testing",
  "httparse",
  "serde",
  "serde_json",

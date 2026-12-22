@@ -261,6 +261,38 @@ fn remember_field(s: &mut Scenario, actor: String, field: String, name: String) 
     s.process.remember(name, value);
 }
 
+/// The result field as text: a string as it is, another value as JSON.
+#[then(regex = r#"^the result field "([^"]+)" is "([^"]+)"$"#)]
+fn result_field(s: &mut Scenario, field: String, expected: String) {
+    let expected = s.process.resolve(&expected);
+    let last = s.process.last();
+    let value = &last.value["result"][&field];
+    let actual = value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned);
+    assert_eq!(
+        actual, expected,
+        "{} {:?}: result field {field}",
+        last.actor, last.args
+    );
+}
+
+#[then(regex = r#"^(\w+) remembers the time of the entry (\S+) in (\S+) as "([^"]+)"$"#)]
+fn remember_time(s: &mut Scenario, actor: String, entry: String, channel: String, name: String) {
+    let entry = s.process.resolve(&entry);
+    let channel = channel_token(&s.process, &channel);
+    let read = s.process.party(&actor).json(&["message", "read", &channel]);
+    let time = read["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == entry.as_str())
+        .unwrap_or_else(|| panic!("{actor} does not read {entry}: {read}"))["timestamp_ms"]
+        .as_u64()
+        .unwrap();
+    s.process.remember(name, time.to_string());
+}
+
 fn channel_token(state: &State, channel: &str) -> String {
     state.resolve(channel)
 }
