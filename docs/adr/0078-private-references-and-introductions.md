@@ -503,6 +503,56 @@ arrives before the upgrade. Repeat with a path to the earlier executable.
 AIRC_TEST_BEFORE_INTRODUCTIONS=/path/to/airc cargo test --locked -p airc-cli --test mcp introduced_contact -- --include-ignored
 ```
 
+A field run on 2026-12-22 used release 0.5.1 with the hybrid suite, three
+daemons behind separate NAT routers and a dedicated relay on one Debian host
+([network test](../network-test.md#three-nats-on-one-linux-host)). The
+introduction completed with both approvals and both handoffs, and the
+introducer reported `Delivered` after 9.8 s. The introduced pair exchanged a
+DM, which the introducer could not read. The pair first needed a manually
+added peer address, because the contact carries no route
+([#124](https://github.com/hugoferreira/airc/issues/124),
+[ADR 0094](0094-route-hints-in-introduced-contacts.md)). All traffic was
+relayed, so the run did not exercise hole punching.
+
+A `tcpdump` capture on Charlie's router compared three rounds of 30-second
+windows. Packets per window were 171 to 228 for idle, for an ordinary DM
+from Alice to Bob, and for a DM from Alice to Bob naming Charlie without a
+shared group. Bob's copies of that DM carried no mention. After a group with
+all three existed, Bob's copies carried Charlie's identity key. Charlie's
+windows then matched idle windows in that state. The capture counts packets
+and bytes, and cannot inspect the encrypted bodies.
+
+With `netem` loss on every router interface, the introduction reached
+`Delivered` after 9.8 s at 10 % per interface (about 19 % end to end) and
+after 23.1 s at 20 % (about 36 %). At 30 % (about 51 %) Charlie's approval
+did not reach Alice within 600 s, Bob received no request, and neither
+recipient received a contact. After the loss was removed the exchange
+completed with both handoffs. At 40 % (about 64 %) the first request did not
+arrive within 600 s. No run left one leg delivered while the other stayed
+pending. Repeat with `scripts/field/loss.sh` and `scripts/field/legs.sh`.
+
+The same topology ran the Linux desktop on a virtual display with Mesa
+software rendering, driven by `xdotool`.
+- **Item 1.** Without a shared group, Alice's reference to Charlie appeared
+  as plain text on both desktops. Bob's decoded copy had no mention, and
+  Charlie's Activity stayed empty. With a shared group, Bob's desktop
+  highlighted the new reference and the earlier one stayed plain.
+- **Item 2.** With Charlie's daemon stopped, the introduction suggestion
+  appeared only on Alice's desktop. "Just mention" dismissed it, and the
+  dismissal held after Alice's desktop and daemon restarted.
+- **Item 3.** Charlie declined from his desktop. Alice's desktop showed "An
+  introduction was declined." and Bob received nothing.
+- **Item 4.** "Accept with primary identity" stayed disabled until each
+  recipient ticked the trust checkbox. After both accepted, Bob sent a DM
+  from the desktop and Charlie read it.
+
+The composer suggested Charlie only after the desktop had opened a channel
+holding his card ([#123](https://github.com/hugoferreira/airc/issues/123)).
+Two message toolbar icons rendered as missing glyphs
+([#125](https://github.com/hugoferreira/airc/issues/125)). The run did not
+cover the macOS package, private identity choices, agent permission,
+blocking, withdrawal, expiry or reversal of the pair.
+
 Use this checklist for further desktop and network verification.
 
 1. Compare ordinary DMs and references with and without a shared group.
