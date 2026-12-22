@@ -148,6 +148,9 @@ struct App {
     /// direct channels held when they were asked. A new direct channel
     /// asks again for the members still unnamed.
     names_asked: (std::collections::HashSet<String>, Vec<String>),
+    /// Group channels whose cards were asked for. A group whose cards could
+    /// not be read is asked again with the next channel list.
+    groups_asked: std::collections::HashSet<String>,
     dm_labels: HashMap<String, String>,
     group_error: Option<String>,
     details: Option<Details>,

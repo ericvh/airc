@@ -1686,6 +1686,105 @@ fn participant_ignores_are_reversible_by_scope_without_opening_the_dm() {
 }
 
 #[test]
+fn participants_of_unopened_groups_can_be_referenced_in_a_direct_message() {
+    use crate::daemon::{Query, Slot};
+
+    let fixture = Fixture::new(3);
+    let owner = fixture.state("owner");
+    let bob = fixture.state("bob");
+    let charlie = fixture.state("charlie");
+    let owner_api = fixture.start(&owner);
+    let bob_api = fixture.start(&bob);
+    let charlie_api = fixture.start(&charlie);
+    let bob_key = Keys::public(&bob).unwrap().identity.to_string();
+    let charlie_key = Keys::public(&charlie).unwrap().identity.to_string();
+    let work = owner_api.create("Work");
+    owner_api.share(&bob_api, &work);
+    let card = |name: &str| {
+        Request::ProfileSet(api::op::ProfileSet {
+            card: api::ProfileCard {
+                display_name: name.into(),
+                kind: None,
+                model: None,
+                skills: Vec::new(),
+                about: String::new(),
+                avatar: None,
+            },
+        })
+    };
+    // Bob's card confirms his key in "Work", which the direct channel needs.
+    bob_api.call(&card("Bob")).unwrap();
+    // Charlie's card reaches the owner only through this group, which the
+    // window never opens.
+    let other = owner_api.create("Other");
+    owner_api.share(&charlie_api, &other);
+    charlie_api.call(&card("Charlie")).unwrap();
+    owner_api.until(
+        &Request::CardList(api::op::CardList {
+            channel: other,
+        }),
+        "Charlie's card",
+        |value| {
+            value["cards"]
+                .as_array()
+                .is_some_and(|cards| cards.iter().any(|card| card["display_name"] == "Charlie"))
+        },
+    );
+    // The direct channel opens once Bob has confirmed his key in "Work".
+    let open_direct = Request::ChannelDirect(api::op::ChannelDirect { identity: bob_key });
+    owner_api.until(&open_direct, "the direct channel to Bob", |value| {
+        value["channel"].is_string()
+    });
+    let direct = owner_api
+        .call_as::<api::Channel>(&open_direct)
+        .unwrap()
+        .channel;
+
+    let mut screen = Screen::new(&owner);
+    screen.until("Connected");
+    screen.chat.select(Stream::main(direct.clone()));
+    screen.paint(Vec::new());
+    // Forget every name learnt so far, as a window that has opened only
+    // this direct channel.
+    screen.chat.app.known.clear();
+    screen.chat.app.groups_asked.clear();
+    screen.chat.app.names_asked = Default::default();
+    screen
+        .chat
+        .worker
+        .as_ref()
+        .unwrap()
+        .commands
+        .send(Query::Refresh(Slot::Workspace))
+        .unwrap();
+    screen.wait_for("Charlie among the people of the direct message", |screen| {
+        screen
+            .chat
+            .app
+            .people()
+            .iter()
+            .any(|(identity, name)| identity == &charlie_key && name == "Charlie")
+            .then_some(())
+    });
+    assert_eq!(
+        screen.chat.app.stream.as_ref().map(|s| s.channel.as_str()),
+        Some(direct.as_str())
+    );
+    assert_eq!(
+        screen
+            .chat
+            .app
+            .participant_names()
+            .get(&charlie_key)
+            .map(String::as_str),
+        Some("Charlie")
+    );
+    for api in [&owner_api, &bob_api, &charlie_api] {
+        api.call(&Request::Stop).unwrap();
+    }
+}
+
+#[test]
 fn direct_messages_are_named_before_they_are_opened() {
     use crate::daemon::{Query, Slot};
 
