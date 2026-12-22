@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -586,7 +586,7 @@
+                 Some(held) if held.hinted_until > at => {}
+                 Some(held) => {
+                     undecided = true;
+-                    until = until.min(held.first_seen.saturating_add(ROUTE_HINT_WAIT_MS));
++                    until = until.min(held.first_seen);
+                 }
+                 None => undecided = true,
+             }

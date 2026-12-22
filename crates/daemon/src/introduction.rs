@@ -466,45 +466,65 @@ impl HintedPeers {
 }
 
 /// How long an introducer that starts an introduction waits for a
-/// recipient's first capability before it fixes the request version
-/// (ADR 0094). Shorter than a desktop call may take, so the start still
-/// answers within one.
+/// recipient's first capability before it fixes the request version, and
+/// how long a route without route-hint support must have been held before
+/// it decides version 1 (ADR 0094). Shorter than a desktop call may take,
+/// so the start still answers within one.
 pub const ROUTE_HINT_WAIT_MS: u64 = 4_000;
+
+/// A capability held for an identity.
+struct Held {
+    cap: Capability,
+    /// Until when the route's daemon stated route-hint support: the end of
+    /// its latest version 2 capability, or 0.
+    hinted_until: u64,
+    /// When a capability from the route's daemon, the same endpoint and
+    /// KEM key, was first observed.
+    first_seen: u64,
+}
 
 /// The capabilities a daemon holds for introductions, one per identity,
 /// and whether each identity advertised route-hint support (ADR 0094). A
-/// supporting daemon advertises version 2 then version 1; the later one
-/// becomes the route, and the support lasts as long as the version 2
-/// capability does. Held in memory: a restart learns them again.
+/// supporting daemon advertises version 2 then version 1 as two datagrams
+/// that can arrive in either order; the later one becomes the route, and
+/// the support lasts as long as the version 2 capability does. Held in
+/// memory: a restart learns them again.
 #[derive(Default)]
 pub struct IntroductionRoutes {
-    routes: BTreeMap<PublicKey, (Capability, u64)>,
+    routes: BTreeMap<PublicKey, Held>,
 }
 
 impl IntroductionRoutes {
-    /// Records a verified capability. Returns whether it is the first
-    /// from its identity or renews the route by more than three seconds,
-    /// the cue to advertise in reply.
-    pub fn observe(&mut self, cap: Capability) -> bool {
+    /// Records a capability verified at `at`. Returns whether it is the
+    /// first from its identity or renews the route by more than three
+    /// seconds, the cue to advertise in reply.
+    pub fn observe(&mut self, cap: Capability, at: u64) -> bool {
         let prior = self.routes.get(&cap.route.identity);
-        let first = prior.is_none_or(|(held, _)| {
-            cap.route.not_after_ms > held.route.not_after_ms.saturating_add(3_000)
+        let first = prior.is_none_or(|held| {
+            cap.route.not_after_ms > held.cap.route.not_after_ms.saturating_add(3_000)
         });
+        let same = prior
+            .filter(|held| held.cap.route.node_id == cap.route.node_id && held.cap.kem == cap.kem);
         let hinted_until = if cap.route_hints {
             cap.route.not_after_ms
         } else {
-            prior
-                .filter(|(held, _)| held.route.node_id == cap.route.node_id && held.kem == cap.kem)
-                .map_or(0, |(_, until)| *until)
+            same.map_or(0, |held| held.hinted_until)
         };
-        self.routes
-            .insert(cap.route.identity.clone(), (cap, hinted_until));
+        let first_seen = same.map_or(at, |held| held.first_seen);
+        self.routes.insert(
+            cap.route.identity.clone(),
+            Held {
+                cap,
+                hinted_until,
+                first_seen,
+            },
+        );
         first
     }
 
     /// The route to an identity, if one is held.
     pub fn get(&self, identity: &PublicKey) -> Option<&Capability> {
-        self.routes.get(identity).map(|(cap, _)| cap)
+        self.routes.get(identity).map(|held| &held.cap)
     }
 
     /// Whether a route to an identity is held.
@@ -524,20 +544,20 @@ impl IntroductionRoutes {
 
     /// The routes held.
     pub fn routes(&self) -> impl Iterator<Item = &Capability> {
-        self.routes.values().map(|(cap, _)| cap)
+        self.routes.values().map(|held| &held.cap)
     }
 
     /// Drops the routes that ended at `at`.
     pub fn expire(&mut self, at: u64) {
         self.routes
-            .retain(|_, (cap, _)| cap.route.not_after_ms > at);
+            .retain(|_, held| held.cap.route.not_after_ms > at);
     }
 
     /// Whether an identity's current route came with route-hint support.
     pub fn route_hints(&self, identity: &PublicKey, at: u64) -> bool {
         self.routes
             .get(identity)
-            .is_some_and(|(cap, until)| cap.route.not_after_ms > at && *until > at)
+            .is_some_and(|held| held.cap.route.not_after_ms > at && held.hinted_until > at)
     }
 
     /// Whether an introducer issues version 2 requests to this pair: only
@@ -546,20 +566,31 @@ impl IntroductionRoutes {
         pair.iter().all(|identity| self.route_hints(identity, at))
     }
 
-    /// Whether an introducer that started at `since` still waits at `at`
-    /// before it fixes the request version: while a recipient has no
-    /// current route, every current route came with route-hint support,
-    /// and [`ROUTE_HINT_WAIT_MS`] has not passed. A current route without
-    /// support already decides version 1, so it ends the wait.
-    pub fn awaits_route_hints(&self, pair: [&PublicKey; 2], since: u64, at: u64) -> bool {
-        let current = |identity: &PublicKey| {
-            self.get(identity)
-                .is_some_and(|cap| cap.route.not_after_ms > at)
-        };
-        at < since.saturating_add(ROUTE_HINT_WAIT_MS)
-            && pair.iter().any(|identity| !current(identity))
-            && pair
-                .iter()
-                .all(|identity| !current(identity) || self.route_hints(identity, at))
+    /// Until when an introducer that started at `since` waits, as of `at`,
+    /// before it fixes the request version; `None` once it stops. It waits
+    /// while a recipient is undecided: it has no current route, or its
+    /// current route without route-hint support was first observed less
+    /// than [`ROUTE_HINT_WAIT_MS`] ago, since the version 2 capability of
+    /// the same advertisement can still follow. A route without support
+    /// held that long decides version 1 and ends the wait. The wait never
+    /// lasts past `since` plus [`ROUTE_HINT_WAIT_MS`].
+    pub fn route_hint_wait(&self, pair: [&PublicKey; 2], since: u64, at: u64) -> Option<u64> {
+        let mut until = since.saturating_add(ROUTE_HINT_WAIT_MS);
+        let mut undecided = false;
+        for identity in pair {
+            match self
+                .routes
+                .get(identity)
+                .filter(|held| held.cap.route.not_after_ms > at)
+            {
+                Some(held) if held.hinted_until > at => {}
+                Some(held) => {
+                    undecided = true;
+                    until = until.min(held.first_seen.saturating_add(ROUTE_HINT_WAIT_MS));
+                }
+                None => undecided = true,
+            }
+        }
+        (undecided && at < until).then_some(until)
     }
 }

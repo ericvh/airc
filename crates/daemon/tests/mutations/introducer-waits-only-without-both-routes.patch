@@ -1,11 +1,11 @@
 --- a/crates/daemon/src/introduction.rs
 +++ b/crates/daemon/src/introduction.rs
-@@ -557,7 +557,7 @@
-                 .is_some_and(|cap| cap.route.not_after_ms > at)
-         };
-         at < since.saturating_add(ROUTE_HINT_WAIT_MS)
--            && pair.iter().any(|identity| !current(identity))
-+            && pair.iter().all(|identity| !current(identity))
-             && pair
-                 .iter()
-                 .all(|identity| !current(identity) || self.route_hints(identity, at))
+@@ -588,7 +588,7 @@
+                     undecided = true;
+                     until = until.min(held.first_seen.saturating_add(ROUTE_HINT_WAIT_MS));
+                 }
+-                None => undecided = true,
++                None => {}
+             }
+         }
+         (undecided && at < until).then_some(until)

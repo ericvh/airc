@@ -1,11 +1,11 @@
 --- a/crates/daemon/src/introduction.rs
 +++ b/crates/daemon/src/introduction.rs
-@@ -495,7 +495,7 @@
+@@ -557,7 +557,7 @@
      pub fn route_hints(&self, identity: &PublicKey, at: u64) -> bool {
          self.routes
              .get(identity)
--            .is_some_and(|(cap, until)| cap.route.not_after_ms > at && *until > at)
-+            .is_some_and(|(cap, until)| cap.route.not_after_ms > at && *until > 0)
+-            .is_some_and(|held| held.cap.route.not_after_ms > at && held.hinted_until > at)
++            .is_some_and(|held| held.cap.route.not_after_ms > at && held.hinted_until > 0)
      }
  
      /// Whether an introducer issues version 2 requests to this pair: only

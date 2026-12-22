@@ -176,8 +176,8 @@ impl Shared {
     }
 
     /// Waits, without holding the daemon state, until the request version
-    /// for the pair is known: until both recipients' first capabilities
-    /// arrive, or [`ROUTE_HINT_WAIT_MS`] passes (ADR 0094).
+    /// for the pair is known: until both recipients' capabilities decide
+    /// it, or [`ROUTE_HINT_WAIT_MS`] passes (ADR 0094).
     async fn await_route_hints(
         &self,
         first: &PublicKey,
@@ -192,16 +192,19 @@ impl Shared {
             .subscribe();
         waiting::until(seen, || {
             let mut core = self.introduction_core()?;
-            let waits = Instant::now() < deadline
-                && self.introducible(&mut core, first, second)
-                && core
-                    .introductions
-                    .routes
-                    .awaits_route_hints([first, second], since, now());
-            Ok(if waits {
-                Wait::Until(deadline)
-            } else {
-                Wait::Ready(())
+            let at = now();
+            let until = (Instant::now() < deadline && self.introducible(&mut core, first, second))
+                .then(|| {
+                    core.introductions
+                        .routes
+                        .route_hint_wait([first, second], since, at)
+                })
+                .flatten();
+            Ok(match until {
+                Some(until) => {
+                    Wait::Until(deadline.min(Instant::now() + Duration::from_millis(until - at)))
+                }
+                None => Wait::Ready(()),
             })
         })
         .await

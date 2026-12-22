@@ -147,21 +147,22 @@ fn advertise(s: &mut Scenario, name: &str, endpoint: &str, what: &str) {
     let versions: &[&str] = match what {
         "nothing" => &[],
         "capability 1" => &["1"],
+        "capability 2" => &["2"],
         "capabilities 2 then 1" => &["2", "1"],
         "capabilities 1 then 2" => &["1", "2"],
         other => panic!("unknown advertisement {other:?}"),
     };
     for version in versions {
         let cap = s.capability(name, endpoint, version);
-        s.routes.observe(cap);
+        s.routes.observe(cap, s.now);
     }
 }
 
 #[given(
-    regex = r"^(Charlie|Bob) advertises (nothing|capability 1|capabilities 2 then 1|capabilities 1 then 2)$"
+    regex = r"^(Charlie|Bob) advertises (nothing|capability [12]|capabilities 2 then 1|capabilities 1 then 2)$"
 )]
 #[when(
-    regex = r"^(Charlie|Bob) advertises (nothing|capability 1|capabilities 2 then 1|capabilities 1 then 2)$"
+    regex = r"^(Charlie|Bob) advertises (nothing|capability [12]|capabilities 2 then 1|capabilities 1 then 2)$"
 )]
 fn advertises(s: &mut Scenario, name: String, what: String) {
     s.identity(&name);
@@ -178,7 +179,9 @@ fn pair(s: &mut Scenario) -> [PublicKey; 2] {
 fn settle(s: &mut Scenario) {
     let [charlie, bob] = pair(s);
     if let Some((since, version @ None)) = &mut s.start
-        && !s.routes.awaits_route_hints([&charlie, &bob], *since, s.now)
+        && s.routes
+            .route_hint_wait([&charlie, &bob], *since, s.now)
+            .is_none()
     {
         *version = Some(s.routes.allow_route_hints([&charlie, &bob], s.now));
     }
@@ -197,13 +200,25 @@ fn waited(s: &mut Scenario, how: String) {
     settle(s);
 }
 
-#[then("Alice waits for route-hint support")]
-fn waits(s: &mut Scenario) {
-    assert!(
-        matches!(s.start, Some((_, None))),
-        "Alice fixed the version: {:?}",
-        s.start
-    );
+/// Time passes after an advertisement: as long as the wait, or a
+/// millisecond less.
+#[given(regex = r"^a wait for route-hint support (has passed|has almost passed)$")]
+fn passes(s: &mut Scenario, how: String) {
+    s.now += ROUTE_HINT_WAIT_MS - u64::from(how == "has almost passed");
+}
+
+#[then(regex = r"^Alice waits for route-hint support( for a millisecond)?$")]
+fn waits(s: &mut Scenario, millisecond: String) {
+    let Some((since, None)) = s.start else {
+        panic!("Alice fixed the version: {:?}", s.start);
+    };
+    if !millisecond.is_empty() {
+        let [charlie, bob] = pair(s);
+        assert_eq!(
+            s.routes.route_hint_wait([&charlie, &bob], since, s.now),
+            Some(s.now + 1)
+        );
+    }
 }
 
 #[when(
@@ -220,19 +235,24 @@ fn downgrade(s: &mut Scenario) {
     assert!(s.routes.get(&charlie).is_some());
 }
 
+#[given("Charlie advertises capability 1 from another endpoint")]
 #[when("Charlie advertises capability 1 from another endpoint")]
 fn moved(s: &mut Scenario) {
     advertise(s, "Charlie", "Charlie's new endpoint", "capability 1");
 }
 
-/// Without a start step, the version an introduction started now fixes
-/// at once.
+/// The version Alice fixed for the introduction she started, or without
+/// a start step, the version she allows for the pair now.
 #[then(regex = r"^Alice issues requests of version (1|2) to Charlie and Bob$")]
 fn requests(s: &mut Scenario, version: u8) {
-    if s.start.is_none() {
-        starts(s);
-    }
-    assert_eq!(s.start.and_then(|(_, fixed)| fixed), Some(version == 2));
+    let fixed = match s.start {
+        Some((_, fixed)) => fixed,
+        None => {
+            let [charlie, bob] = pair(s);
+            Some(s.routes.allow_route_hints([&charlie, &bob], s.now))
+        }
+    };
+    assert_eq!(fixed, Some(version == 2));
 }
 
 #[given(regex = r"^an introduced contact carries the route hints (.+)$")]

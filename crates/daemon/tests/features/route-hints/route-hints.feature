@@ -55,9 +55,11 @@ Feature: Route hints of introduced contacts in the daemon
   Rule: An introducer without a route to a recipient waits for its capabilities, up to a bound
 
     Alice fixes the request version when she stops waiting, and it stays
-    fixed for the exchange. She waits up to ROUTE_HINT_WAIT_MS while she
-    holds no route to a recipient. A current route without support decides
-    version 1 at once.
+    fixed for the exchange. She waits up to ROUTE_HINT_WAIT_MS while a
+    recipient is undecided: she holds no route to it, or she first observed
+    its route without support less than ROUTE_HINT_WAIT_MS ago, since a
+    supporting daemon's capability 2 can arrive after its capability 1. A
+    route without support held that long decides version 1 at once.
 
     Scenario Outline: Alice starts when Charlie has advertised <charlie> and Bob <bob>
       Given Charlie advertises <charlie>
@@ -70,8 +72,9 @@ Feature: Route hints of introduced contacts in the daemon
         | nothing               | nothing               | waits for route-hint support                    |
         | capabilities 2 then 1 | nothing               | waits for route-hint support                    |
         | nothing               | capabilities 2 then 1 | waits for route-hint support                    |
-        | capability 1          | nothing               | issues requests of version 1 to Charlie and Bob |
-        | nothing               | capability 1          | issues requests of version 1 to Charlie and Bob |
+        | capability 1          | nothing               | waits for route-hint support                    |
+        | nothing               | capability 1          | waits for route-hint support                    |
+        | capability 1          | capabilities 2 then 1 | waits for route-hint support                    |
 
     Scenario: Capabilities that arrive before the wait ends allow version 2
       Given Charlie advertises capabilities 2 then 1
@@ -85,6 +88,49 @@ Feature: Route hints of introduced contacts in the daemon
       When Alice starts introducing Charlie and Bob
       And the wait for route-hint support ends
       Then Alice issues requests of version 1 to Charlie and Bob
+
+    Scenario: Capability 2 that arrives after capability 1 allows version 2
+      Given Bob advertises capabilities 2 then 1
+      And Charlie advertises capability 1
+      When Alice starts introducing Charlie and Bob
+      And the wait for route-hint support has almost ended
+      And Charlie advertises capability 2
+      Then Alice issues requests of version 2 to Charlie and Bob
+
+    Scenario: Alice issues version 1 when capability 2 does not follow capability 1
+      Given Bob advertises capabilities 2 then 1
+      And Charlie advertises capability 1
+      When Alice starts introducing Charlie and Bob
+      And the wait for route-hint support ends
+      Then Alice issues requests of version 1 to Charlie and Bob
+
+    Scenario Outline: Alice starts when a wait for route-hint support <held> since Charlie's capability 1
+      Given Charlie advertises capability 1
+      And a wait for route-hint support <held>
+      And Bob advertises capabilities 2 then 1
+      When Alice starts introducing Charlie and Bob
+      Then Alice <outcome>
+
+      Examples:
+        | held              | outcome                                         |
+        | has passed        | issues requests of version 1 to Charlie and Bob |
+        | has almost passed | waits for route-hint support for a millisecond  |
+
+    Scenario: A renewed route without support does not restart the wait
+      Given Charlie advertises capability 1
+      And a wait for route-hint support has passed
+      And Charlie advertises capability 1
+      And Bob advertises capabilities 2 then 1
+      When Alice starts introducing Charlie and Bob
+      Then Alice issues requests of version 1 to Charlie and Bob
+
+    Scenario: A route without support from another endpoint restarts the wait
+      Given Charlie advertises capability 1
+      And a wait for route-hint support has passed
+      And Charlie advertises capability 1 from another endpoint
+      And Bob advertises capabilities 2 then 1
+      When Alice starts introducing Charlie and Bob
+      Then Alice waits for route-hint support
 
     Scenario: Capabilities that arrive after the wait ends do not change the version
       Given Charlie advertises capabilities 2 then 1

@@ -1,12 +1,11 @@
 --- a/crates/daemon/src/introduction.rs
 +++ b/crates/daemon/src/introduction.rs
-@@ -556,8 +556,7 @@
-             self.get(identity)
-                 .is_some_and(|cap| cap.route.not_after_ms > at)
-         };
--        at < since.saturating_add(ROUTE_HINT_WAIT_MS)
--            && pair.iter().any(|identity| !current(identity))
-+        pair.iter().any(|identity| !current(identity))
-             && pair
-                 .iter()
-                 .all(|identity| !current(identity) || self.route_hints(identity, at))
+@@ -575,7 +575,7 @@
+     /// held that long decides version 1 and ends the wait. The wait never
+     /// lasts past `since` plus [`ROUTE_HINT_WAIT_MS`].
+     pub fn route_hint_wait(&self, pair: [&PublicKey; 2], since: u64, at: u64) -> Option<u64> {
+-        let mut until = since.saturating_add(ROUTE_HINT_WAIT_MS);
++        let mut until = u64::MAX;
+         let mut undecided = false;
+         for identity in pair {
+             match self

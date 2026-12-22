@@ -422,13 +422,14 @@ quoted list. Route hints are `none` or a quoted list.
 | Given | `^the daemon uses (the public relays\|no relays\|the relays .+)$` | [Route hints](../route_hints.rs) |
 | Given | `the daemon uses one relay more than a contact can carry` | [Route hints](../route_hints.rs) |
 | Then | `^a consenting participant shares (none\|.+)$` | [Route hints](../route_hints.rs) |
-| Given, When | `^(Charlie\|Bob) advertises (nothing\|capability 1\|capabilities 2 then 1\|capabilities 1 then 2)$` | [Route hints](../route_hints.rs) |
+| Given, When | `^(Charlie\|Bob) advertises (nothing\|capability [12]\|capabilities 2 then 1\|capabilities 1 then 2)$` | [Route hints](../route_hints.rs) |
 | When | `an earlier build at Charlie's endpoint renews his route with capability 1 until his capability 2 has ended` | [Route hints](../route_hints.rs) |
-| When | `Charlie advertises capability 1 from another endpoint` | [Route hints](../route_hints.rs) |
+| Given, When | `Charlie advertises capability 1 from another endpoint` | [Route hints](../route_hints.rs) |
 | Then | `^Alice issues requests of version (1\|2) to Charlie and Bob$` | [Route hints](../route_hints.rs) |
 | When | `Alice starts introducing Charlie and Bob` | [Route hints](../route_hints.rs) |
 | When | `^the wait for route-hint support (has almost ended\|ends)$` | [Route hints](../route_hints.rs) |
-| Then | `Alice waits for route-hint support` | [Route hints](../route_hints.rs) |
+| Given | `^a wait for route-hint support (has passed\|has almost passed)$` | [Route hints](../route_hints.rs) |
+| Then | `^Alice waits for route-hint support( for a millisecond)?$` | [Route hints](../route_hints.rs) |
 | Given | `^an introduced contact carries the route hints (.+)$` | [Route hints](../route_hints.rs) |
 | Given | `^its endpoint claim is (current\|expired)$` | [Route hints](../route_hints.rs) |
 | Given | `^the daemon knows (no address\|an address) for its endpoint$` | [Route hints](../route_hints.rs) |

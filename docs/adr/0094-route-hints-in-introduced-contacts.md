@@ -6,7 +6,8 @@ Proposed on 2026-12-22. Accepted on 2026-12-22 with the consent rule below:
 an introducee shares route hints only when they agree to, in the accept
 step. Amended on 2026-12-22 after the field run: the introducer waits, up
 to a bound, for capabilities it has not yet received before it fixes the
-request version. Not implemented. Raised by the field run of
+request version, and for a version 2 capability that can follow a version
+1 capability out of order. Not implemented. Raised by the field run of
 [ADR 0078](0078-private-references-and-introductions.md) recorded in
 [#69](https://github.com/hugoferreira/airc/issues/69) and
 [#124](https://github.com/hugoferreira/airc/issues/124).
@@ -84,14 +85,20 @@ each recipient releases a version 1 contact, as today.
 The introducer fixes the version when the exchange starts, and it stays
 fixed. An introduction started just after the participants join can
 precede their capabilities: the field run introduced about a second after
-the joins and sent version 1 requests to two supporting recipients. So
-while the introducer holds no current route to a recipient, it waits up to
-`ROUTE_HINT_WAIT_MS` in `airc-daemon` for the capabilities before it
-fixes the version, and then falls back to version 1. A current route
-without support already decides version 1 and ends the wait. The wait does
-not hold the daemon state; each capability received wakes it. A supporting
-daemon sends version 2 before version 1, so a version 1 capability that
-arrives first, out of order, decides version 1. A recipient seals,
+the joins and sent version 1 requests to two supporting recipients. A
+supporting daemon sends version 2 then version 1 as two datagrams, and
+they can arrive in either order. So the introducer waits, up to
+`ROUTE_HINT_WAIT_MS` in `airc-daemon` from the start, while a recipient is
+undecided: it holds no current route to it, or it first observed that
+daemon's route without support, from the same endpoint and KEM key, less
+than `ROUTE_HINT_WAIT_MS` earlier. A route without support held that long
+decides version 1 and ends the wait at once; a renewal does not restart
+it. When the bound passes, the version is 1. The wait does not hold the
+daemon state; each capability received wakes it, and so does the moment a
+route without support becomes decisive. The settle period reuses the
+bound: the second advertisement can be lost or take another path, so no
+smaller gap is known, and only a recipient of an earlier build introduced
+within the bound of its first capability waits for it. A recipient seals,
 and opens, a contact with route hints only under a version 2 request, so
 an earlier build never receives one. An earlier build drops the version 2
 advertisement it cannot read; a supporting daemon also sends version 1.
@@ -155,9 +162,12 @@ Stage 2 (node, journal and daemon) covers these with scenarios:
   none on the public relays or without relays; the introducer allows
   version 2 only when both recipients' current routes stated support,
   including one old recipient and a downgrade at the same endpoint; it
-  waits for a recipient it holds no route to, ends the wait at once for a
-  current route without support, issues version 2 when capabilities arrive
-  before `ROUTE_HINT_WAIT_MS` and version 1 when the bound passes, and a
+  waits for a recipient it holds no route to, and for one whose route
+  without support it first observed less than `ROUTE_HINT_WAIT_MS` ago,
+  from that endpoint, a renewal not restarting the period; it ends the wait
+  at once for a route without support held that long; it issues version 2
+  when capabilities, or a capability 2 after capability 1, arrive before
+  `ROUTE_HINT_WAIT_MS` and version 1 when the bound passes, and a
   capability after the bound does not change the version; a
   dial uses only configured hinted relays, while the endpoint claim is
   current and no other address is known; the installed route makes the

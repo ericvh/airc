@@ -1,11 +1,11 @@
 --- a/crates/daemon/src/introduction.rs
 +++ b/crates/daemon/src/introduction.rs
-@@ -453,7 +453,7 @@
+@@ -508,7 +508,7 @@
+         let hinted_until = if cap.route_hints {
+             cap.route.not_after_ms
          } else {
-             prior
-                 .filter(|(held, _)| held.route.node_id == cap.route.node_id && held.kem == cap.kem)
--                .map_or(0, |(_, until)| *until)
-+                .map_or(0, |_| 0)
+-            same.map_or(0, |held| held.hinted_until)
++            same.map_or(0, |_| 0)
          };
-         self.routes
-             .insert(cap.route.identity.clone(), (cap, hinted_until));
+         let first_seen = same.map_or(at, |held| held.first_seen);
+         self.routes.insert(

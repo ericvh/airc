@@ -420,7 +420,7 @@ impl Shared {
             Ok(Frame::Advertise(cap)) => {
                 let state = &mut core.introductions;
                 if state.routes.len() < LIMIT || state.routes.contains(&cap.route.identity) {
-                    let reply = state.routes.observe(cap);
+                    let reply = state.routes.observe(cap, at);
                     state
                         .routes_seen
                         .send_modify(|seen| *seen = seen.wrapping_add(1));
