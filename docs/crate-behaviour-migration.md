@@ -1022,11 +1022,11 @@ with offline delivery and completed for its 10 tests on 2026-12-22.
   checks that Bob reads the later message and not the earlier one; the
   native test compared the full list. The compaction scenario is tagged
   `@unix`, because the fixture kills the mailbox on other hosts.
-- **Open question.** The [mailbox reference](mailbox.md#mailbox-state-directory)
+- **Product fix.** The [mailbox reference](mailbox.md#mailbox-state-directory)
   says that a file of another version is refused and the mailbox does not
-  start. `mailbox status` refuses such a status file, but `mailbox run`
-  replaces it with version 1. No scenario states either result for
-  `mailbox run`.
+  start. `mailbox run` replaced a status file of another version with
+  version 1. It now refuses the file and leaves it as it was; the status
+  file rows of `status.feature` state this for `mailbox run`.
 - **Size.** The features have 386 lines and the bindings have 1,103,
   offline delivery included. The migration removed about 420 lines of Rust tests.
 - **Run time.** By tag: status 2.62 s, storage ceiling 23.47 s,
