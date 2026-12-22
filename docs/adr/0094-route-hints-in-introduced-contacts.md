@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed on 2026-12-22. Not implemented. Raised by the field run of
+Proposed on 2026-12-22. Accepted on 2026-12-22 with the consent rule below:
+an introducee shares route hints only when they agree to, in the accept
+step. Not implemented. Raised by the field run of
 [ADR 0078](0078-private-references-and-introductions.md) recorded in
 [#69](https://github.com/hugoferreira/airc/issues/69) and
 [#124](https://github.com/hugoferreira/airc/issues/124).
@@ -37,18 +39,31 @@ identity that shares its primary's relay or address can be linked to it.
 ## Decision
 
 The contact relay carries optional route hints that the chosen identity
-selects and signs with the contact.
+signs with the contact. An introducee shares them only by explicit consent
+for that exchange.
 
 - A new contact version adds a bounded list of relay URLs to the signed
   statement. Each is an `http` or `https` URL with a host, under a named
   limit in `airc-proto`.
-- By default the list holds the relays the daemon is configured with. A
+- **Consent.** The accept step offers "Share my relays so the other
+  participant can reach me", unticked, beside the per-exchange trust choice.
+  It applies to this exchange only, like the trust choice. Without it the
+  list is empty and the contact is the same as today. The same rule holds
+  for primary and private identities, and for the CLI, MCP and desktop.
+  An agent needs the owner's permission for it, as for the accept itself.
+- **Content when consented.** The relays the daemon is configured with. A
   daemon on the public relays sends none, since discovery already covers
-  them.
+  them. The step shows the list before approval.
+- **Private identities.** The step also states that a relay shared with the
+  primary identity can link the two.
 - Direct socket addresses are never included.
-- A private identity sends route hints only when the person chooses them in
-  the accept step. The step states that a shared relay can link the private
-  identity to the primary.
+- **Each side decides independently.** One side's hints suffice for the pair
+  to connect: the other dials through them. Once connected, each side can
+  see which relay the other uses, so requiring both to agree would block
+  reachability without hiding the relay from the person you then talk to.
+  Consent controls whether you can be reached without an out-of-band
+  address. It does not hide your relay from the other participant after
+  you connect.
 - The recipient's node verifies the hints as part of the signed contact and
   records them with the contact, then dials through them. The hints are
   claims. The peer is still authenticated by its endpoint key and peer
@@ -58,19 +73,21 @@ selects and signs with the contact.
   the daemon offers the previous version while the recipient's capability
   advertisement predates route hints.
 
-The node owns the format and the checks. The daemon owns the default
-selection, the API carries the choice, and the CLI, MCP and desktop expose
+The node owns the format and the checks. The daemon owns the relay
+selection, the API carries the consent, and the CLI, MCP and desktop expose
 it in the accept step, in that order.
 
 ## Consequences
 
 - An introduced pair on a private relay can exchange its first DM without
-  an out-of-band address.
+  an out-of-band address when at least one of them consents. Without
+  consent from either, they still need one.
 - The introducer never sees the hints: they travel inside the sealed contact
   relay, as the contact does.
-- The recipient learns which relays the other side uses. A private
-  identity that chooses hints can be linked to its primary through a shared
-  private relay.
+- A participant who consents tells the other participant which relays they
+  use. A private identity that consents can be linked to its primary
+  through a shared private relay.
+- Nothing changes for a participant who does not consent.
 - Discovery that returns a different relay later takes precedence over a
   stale hint. A hint does not expire separately from the contact.
 
@@ -79,13 +96,18 @@ self-hosted relays.
 
 ## Verification
 
-Required before acceptance:
+Required before release:
 
 - Protocol scenarios: a contact with hints round-trips and verifies; a
   changed hint fails the signature; over-limit, malformed and non-HTTP URLs
   are refused; a version 1 relay is still read.
 - Node and runtime scenarios: the hints persist with the delivered contact
   across restart, and an absent list falls back to discovery.
+- Consent: without it the released contact carries no hints, for primary
+  and private identities. Consent on one side alone lets the pair connect.
+  An agent cannot consent without the owner's permission.
+- Desktop, CLI and MCP: the choice is unticked by default and shows the
+  relays it would share.
 - A field run with `scripts/field/intro.sh` without its `peer add` step:
   the introduced pair exchanges a DM through the dedicated relay.
 - A mixed-version run with a build that predates the new version: the
