@@ -70,6 +70,8 @@ The browser protocol crate `airc-web` uses the existing `base64`, `zeroize`,
 | `iroh` 1.6 | `airc-net` | Transport: QUIC, hole punching, relays. The [local source override](../vendor/iroh/AIRC.md) adds fixed-path dialing for tentative compact routes | — |
 | `noq` 1.6 with Rustls and AWS-LC | `airc-net` | Hybrid TLS provider and negotiated key exchange group from peer QUIC handshake data. Shares the version used by iroh | iroh’s ring preset, which offers classical groups |
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
+| `apple-native-keyring-store` 1 (`protected`) | [`apple/bridge`](../apple/bridge/Cargo.toml) on iOS and visionOS | Lets `keyring` compile there. The app keeps its passphrase in the Keychain itself | — |
+| `netdev` 0.48, `netwatch` 0.20 | `apple/bridge`, through iroh | [Copies patched for visionOS](../apple/vendor/README.md) | — |
 | `serde`, `serde_json`, `thiserror` | several | Serialization and error types | — |
 | `postcard` 1 | `airc-proto`, `airc-net` | Canonical wire encoding; peer discovery replies | — |
 

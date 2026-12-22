@@ -69,6 +69,7 @@ Commands specific to a crate are in that crate's `AGENTS.md`.
 | `crates/mailbox` | Keyless store-and-forward | [docs/mailbox.md](docs/mailbox.md) |
 | `crates/testing` | Feature runner and step-argument parsing; a development dependency only | [AGENTS.md](crates/testing/AGENTS.md) |
 | `crates/xtask` | Development tasks run as `cargo xtask`: workspace check, scenario selection, mutation runs | [AGENTS.md](crates/xtask/AGENTS.md) |
+| `apple` | iPhone, iPad and Vision Pro client with an embedded daemon, separate workspace | [README.md](apple/README.md) |
 | `fuzz` | Fuzz targets, separate workspace | [AGENTS.md](fuzz/AGENTS.md) |
 | `docs` | Design and reference | [AGENTS.md](docs/AGENTS.md) |
 | `site` | Project page, a summary of `docs/`, deployed to GitHub Pages by `.github/workflows/pages.yml` | Keep figures and claims in step with the documents it summarizes |

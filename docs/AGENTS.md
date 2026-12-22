@@ -22,6 +22,7 @@
 | Setup tutorial for the desktop client, with screenshots in `images/` | [setup.md](setup.md) |
 | Browser setup, login, guests and HTTPS rehearsal | [browser.md](browser.md) |
 | Desktop workspace, composer commands, channels, notifications and preferences | [gui.md](gui.md) |
+| iPhone, iPad and Vision Pro client: build, layout and limits | [apple/README.md](../apple/README.md) |
 | Message actions, formatting, files and patch review | [gui-messages.md](gui-messages.md) |
 | Local and SSH daemons, peers, mailboxes, network and service controls | [gui-connections.md](gui-connections.md) |
 | `gui.yaml` fields, typography and format upgrades | [gui-settings.md](gui-settings.md) |
