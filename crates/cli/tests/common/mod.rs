@@ -355,12 +355,14 @@ impl Party {
 
     /// Waits on the local API during setup, without spawning a CLI process for each probe.
     pub fn until_rpc(&self, request: &Request, ready: impl Fn(&Value) -> bool) {
-        let deadline = Instant::now() + WAIT;
         let last = RefCell::new(None);
         eventually(
             &format!("waiting for {request:?}"),
             || {
-                let value = self.call_before(request, deadline);
+                // Each call has its own deadline, so a condition that never
+                // holds fails here with the last answer, not as a stalled
+                // request.
+                let value = self.call_before(request, Instant::now() + WAIT);
                 let ready = value.as_ref().is_ok_and(&ready);
                 *last.borrow_mut() = Some(value);
                 ready
