@@ -11,6 +11,10 @@ catch-up results of
 [ADR 0084](0084-end-to-end-performance.md#catch-up-results). No step
 changes the wire format.
 
+A [proposed amendment](#proposed-amendment-a-send-ends-when-the-receiver-acknowledges-it)
+of 2026-12-22 ends a send when the receiver acknowledges it, not when
+QUIC accepts it.
+
 The first revision added a `More` frame so that the receiver could
 request the next response. Review found that design unsound, as listed
 under [Rejected designs](#rejected-designs).
@@ -256,6 +260,108 @@ refuses.
   to older peers are refused.
 - **Inferring "more" from 256 received entries.** It needs no frame, but
   has the same problems with dropped entries and page identity.
+
+## Proposed amendment: a send ends when the receiver acknowledges it
+
+Proposed on 2026-12-22 for [#134](https://github.com/hugoferreira/airc/issues/134).
+Not accepted.
+
+### Finding
+
+Step 1 bounds each peer to 64 KiB in flight, or one larger datagram,
+and counts a datagram in flight until its send ends. In 0.5.1 a send
+ended when QUIC accepted the bytes
+([`send_frame`](../../crates/net/src/iroh.rs)). QUIC accepts up to its
+send window, 10 MB by default, so the bound did not limit bytes on the
+link. Step 3's rule for waiting responses failed for the same reason:
+the queue emptied at once, so the receiver's summaries counted towards
+loss while the whole backlog was still in QUIC's buffers.
+
+Release daemons with stream tracing, the workload of
+[ADR 0084](0084-end-to-end-performance.md#catch-up-results) at 131,072
+bytes per second from Alice, one run:
+
+- Within 0.09 s of the first response, 47 bulk datagrams of 5.96 MB were
+  handed to QUIC, each send ending in under 1 ms. After the resend, up to
+  11.2 MB were unacknowledged on up to 84 streams. The limit of 16 streams,
+  set after the handshake, did not lower the 100 the transport parameters
+  had already granted.
+- QUIC shares the link between those streams in turn, and the receiver
+  reads streams in the order they were opened. Bob read the first bulk
+  datagram, 24 KB, at 7.9 s. A datagram of 11 KB was acknowledged at
+  4.5 s and still waited behind one of 54 KB that did not complete in the
+  window.
+- At 3.4 s Bob's second summary covering them made Alice mark all 1,453
+  entries in transit lost, before any of them arrived. Datagrams of the same sizes, in the
+  same order, followed 0.02 s later on 36 further streams and shared the
+  link with the first copies.
+
+The restarted mailbox gave the same pattern: loss declared at 3.9 s, the
+first bulk datagram read at 10.7 s.
+
+### Amended rule
+
+A send ends when the receiver has acknowledged every byte of the
+datagram's stream, or when the stream or its connection fails. The 64
+KiB bound and the exception for one larger datagram are unchanged; they
+now count bytes the receiver has not acknowledged. The simulator already
+ended sends when the bytes left the link.
+
+A peer that returns on a new connection does not acknowledge on the old
+one, which stays open until its idle timeout. A send that waits on a
+connection for which a newer one is now held therefore fails, and the
+transport's retry sends the datagram on the newer connection. Without
+this, one datagram in flight when Bob's link was cut held Alice's queue
+for Bob until the 30 s send timeout, and Bob's unlimited reconnection
+took 21.3 s from Alice and 19.3 s from the mailbox, one run each.
+
+### Results
+
+The workload, fixture, link and harness of the 0.5.1 runs in
+[ADR 0084](0084-end-to-end-performance.md#catch-up-results), with this
+rule built on 0.5.1. Medians of three alternating runs per source, range
+in brackets, 1-minute load 0.69–1.30:
+
+| Build | Source | First recent message readable | Recent messages readable at 30 s | Entries held at 30 s | Bytes to Bob in the window | Unlimited reconnect to all entries |
+|---|---|---:|---:|---:|---:|---:|
+| 0.5.1 | Alice, a member | 10.92 s (10.61–11.14) | 7 of 120 | 21 | 3.09 MB (3.07–3.20) | 8.1 s (8.0–10.0) |
+| Amended | Alice, a member | 1.27 s (1.08–1.33) | 120 of 120 | 794 (781–794) | 3.43 MB (3.43–3.44) | 6.1 s (6.0–8.0) |
+| 0.5.1 | Restarted mailbox | 11.65 s (11.14–12.18) | 7 of 120 | 21 | 3.51 MB (3.08–3.81) | 8.3 s (7.9–10.1) |
+| Amended | Restarted mailbox | 0.55 s (0.55–0.55) | 120 of 120 | 795 | 3.51 MB (3.50–3.51) | 8.0 s (5.8–8.0) |
+
+Bob verified all four attachments after every reconnect. In one run from
+Alice at 524,288 bytes per second, Bob received 1,453 envelopes and
+stored all 1,453, with no loss declared; 0.5.1 received 3,154 for the
+same 1,453. The last arrived 17.2 s after the first, about 0.35 MB/s on
+a link of 0.52 MB/s.
+
+The net scenario
+[`sends.feature`](../../crates/net/tests/features/transport/sends.feature)
+sends 262,144 bytes over a paced link of 131,072 bytes per second to the
+relay. Its send ended after 50 µs when sends ended at acceptance, and
+after the link's 1.99 s with this rule. The case of a peer that returns
+on a new connection is covered by the field runs only.
+
+With tracing, every bulk datagram was on the link alone, in the order the
+node queued it, and Bob read it about 40 ms before its acknowledgement
+arrived. No summary in the window marked an entry lost.
+
+### Consequences of the amendment
+
+- A peer's throughput is at most its bytes in flight per round trip:
+  64 KiB, or one larger datagram, per round trip and acknowledgement
+  delay. Most bulk datagrams here are 45 to 300 KB, so one is on the
+  link at a time. At 131,072 bytes per second the window carried at least
+  as many bytes as in the 0.5.1 runs. At 524,288 bytes per second the backlog arrived at about
+  two thirds of the link rate. On a link whose bandwidth-delay product
+  exceeds 64 KiB the bound caps throughput; the open check of a link with
+  latency under [Verification](#verification) applies to this rule.
+- A push or control frame waits for at most the datagram on the link.
+- Each send lasts one round trip longer, and a send to a peer that
+  stopped answering lasts until the connection's idle timeout or the
+  30 s send timeout, holding that peer's bound.
+- A datagram whose acknowledgement is lost with its connection may be
+  sent twice. The receiver drops entries it holds.
 
 ## Consequences
 

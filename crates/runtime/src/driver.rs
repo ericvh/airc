@@ -18,7 +18,8 @@ use airc_state as state;
 use crate::journal::Journal;
 
 /// Longest time one datagram may take to send: a dial's admission, at most
-/// `airc_net::iroh::ADMISSION_TIMEOUT` (20 s), and 10 s to write it.
+/// `airc_net::iroh::ADMISSION_TIMEOUT` (20 s), and 10 s to write it and
+/// have the receiver acknowledge it.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Bytes in flight to one peer through a [`PeerOutbox`], beyond a single
