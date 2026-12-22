@@ -1,11 +1,14 @@
 use super::*;
 use airc_node::AttachmentUpload;
 
-#[when(regex = r"^(\w+) sets the cutover boundary$")]
-fn draft(s: &mut Scenario, creator: String) {
+#[when(regex = r"^(\w+) sets the cutover boundary(?: known to (.+))?$")]
+fn draft(s: &mut Scenario, creator: String, members: String) {
     let c = s.channel();
     let (peer, owner) = &c.participants[&creator];
     let drafted = migration::DraftedCutover::new(&mut c.world, peer, owner, &c.id);
+    for member in names(&members).into_iter().filter(|name| !name.is_empty()) {
+        drafted.pin_on(&mut c.world, &c.participants[member].0);
+    }
     assert!(s.draft.replace((creator, drafted)).is_none());
 }
 

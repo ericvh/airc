@@ -831,6 +831,42 @@ scenarios use in-memory records and cannot verify managed file removal.
 Repeat with `cargo xtask scenario node resume_history_archive` and
 `cargo xtask scenario node deleted_source_archive`.
 
+The node scenarios cover archive cuts and succession as follows. The
+[archive scenarios](../../crates/node/tests/features/sim/lifecycle/archive.feature)
+report never-fetched positions as gaps, exclude another author's reply to an
+excluded entry, and verify a boundary after retention prunes a body. A
+[closing scenario](../../crates/node/tests/features/sim/lifecycle/closing.feature)
+leaves writes open while a recipient awaits history. In the
+[archive enforcement scenarios](../../crates/node/tests/features/sim/lifecycle/archive-enforcement.feature)
+late sends and edits stay outside the archive, and a writer that pruned a body
+selects the archive without awaiting history. Its first history request for
+the body prompts the owner to offer the proof. A second request returns the
+body. The selection survives checkpoint restart. Requiring a signed entry at
+every archive position fails this scenario and the boundary check after
+pruning. Repeat with `cargo xtask scenario node archive_pruned_body`.
+
+A reader that missed an entry inside a later cutover selects the archive. It
+then refuses the cutover with "migration history has a missing log position",
+also after reconnecting and synchronizing. The owner applies the same
+cutover and keeps the archive. Skipping source history validation on a closed
+group fails this scenario. Repeat with
+`cargo xtask scenario node unverifiable_late_cutover`.
+
+A deletion refuses a cutover that has yet to apply and keeps one already
+applied. After deletion a second member follows the successor, writes in it,
+and both members read the message. Source history delivery stays refused,
+also after checkpoint restart. Closing a successor whose source is deleted
+fails this scenario and the four other deletion scenarios. Repeat with
+`cargo xtask scenario node successor_admission_after_deletion`.
+
+A recovered device that recorded deletion before a legacy `HistoryKeys`
+delivery arrived holds the signed delivery after journal replay before purge.
+It still refuses source access. Repeat with
+`cargo xtask scenario node deleted_source_journal_replay`. Removing the
+suppression of key installation for a tombstone in the journal tail passes
+every node test, because the replayed deletion discards the opened source
+history. The node API does not expose that difference.
+
 The [CLI and MCP process test](../../crates/cli/tests/mcp/group_administration.rs)
 runs archive and deletion through real commands. The creating owner
 assembles an archive while a member is offline. On loopback the member
@@ -947,12 +983,6 @@ Verify these cases before release.
   observer replacement before and after the lifecycle proof. Check that
   accepted decisions persist and that a renewed proof brings other
   replicas to the same decision without changing the archive boundary.
-- Check archive cuts with never-fetched positions,
-  pruned bodies with retained structural records, cross-author exclusions,
-  and late entries. Apply deletion before and after cutover verification,
-  preserve verified succession, and report an unverifiable late cutover.
-  Exercise independent admission to the successor and legacy `HistoryKeys`
-  replay, including deliveries arriving after deletion.
 - Deliver proofs to an offline member, a recognized former holder at a
   new endpoint, and a keyless mailbox with the creating owner offline.
   Return a proof to an invitee through the issuer, and exercise expiry,
