@@ -124,6 +124,62 @@ AIRC_TEST_RELAY="http://${RELAY_LAN_IP}:3340" \
   mailbox_delivers_hybrid_history_through_a_self_hosted_relay -- --ignored
 ```
 
+## Three NATs on one Linux host
+
+`scripts/field/` places three daemons, Alice, Bob and Charlie, each on its
+own internal Docker network behind a NAT router container (`iptables
+MASQUERADE`). The routers and a dedicated iroh relay in `--dev` mode share an
+internal "wan" network with no route to the internet. The daemons run the
+hybrid suite with `--relay` set to that relay, so they use no public relay.
+Every container and network is named `airc-ft-*`. Loss rules apply only
+inside the router containers. The host needs Docker and `jq`.
+
+```sh
+docker build -f scripts/field/Dockerfile -t airc-fieldtest:local .
+scripts/field/ft.sh up
+scripts/field/intro.sh 600           # introduction and the DM that follows it
+scripts/field/ft.sh down; scripts/field/ft.sh up
+scripts/field/refs.sh 30 3           # Charlie's router during DM references
+scripts/field/loss.sh 600 0 10 20 30 40
+scripts/field/ft.sh down
+```
+
+Set `AIRC_FIELD_IMAGE` to use another tag. The image also holds `airc-gui`,
+Xvfb, `xdotool` and ImageMagick for desktop checks on a virtual display:
+`gui.sh NAME start|stop|shot FILE|click X Y|type TEXT|key KEYS` drives the
+desktop in a peer container. It focuses the window before input, because
+no window manager runs. `desktop-reset.sh` builds a fresh topology with
+names, the two groups and a DM from Alice to Bob, and starts three
+desktops. `desktop-reset2.sh` adds a DM from Alice to Charlie and opens both groups on
+Alice's desktop. `gui-ref.sh NAME Y PREFIX AFTER` sends a reference from the
+DM at sidebar position Y. `desktop-accept.sh NAME` accepts a pending
+introduction with the primary identity after ticking trust. Coordinates assume the 1280×800
+display and the 0.5.1 layout.
+
+- `intro.sh` follows the CLI test `live_exchange_needs_two_independent_trust_choices`.
+  It prints the time from the introduction request to each approval, both
+  handoffs, the introducer's `Delivered`, and a DM round trip between the
+  introduced pair. It also prints whether Alice can read their DM.
+- `refs.sh` alternates captures on Charlie's router (`tcpdump` on its wan
+  interface) over equal windows. The windows are idle, an ordinary DM from
+  Alice to Bob, and a DM from Alice to Bob with `--mention` of Charlie. It
+  repeats the reference windows after a group with all three exists, and
+  prints Bob's decoded mentions. Message bodies are encrypted, so the capture
+  counts packets and bytes and cannot inspect content.
+- `legs.sh LOSS LOSSY_S RECOVERY_S` records the introducer's status and
+  each recipient's request and handoff every 30 s, under loss and then
+  without it. `recover.sh` watches a stalled introduction after the loss is
+  removed.
+- `loss.sh` builds a fresh topology for each rate. It applies `netem` loss to
+  every router interface after both groups are joined, then runs `intro.sh`.
+  A one-way path crosses two routers' egress, so a rate p drops about
+  1 − (1 − p)² of packets end to end.
+
+In the runs recorded below, every packet at Charlie's router went to or from
+the relay, with none between routers. The topology has not exercised hole
+punching. Whether the `--dev` relay offers the address discovery that hole
+punching needs is not established.
+
 ## Results
 
 | Date | Variant | Result |
@@ -148,3 +204,6 @@ AIRC_TEST_RELAY="http://${RELAY_LAN_IP}:3340" \
 | 2026-12-10 | macOS participant daemons and Debian writer-sponsored mailbox, Debian-hosted relay, direct paths disabled | A member fetched pre-admission history with the other participants offline. The sponsor alone received authenticated group statistics, caught up after the mailbox restarted, and saw one copy after a member reconnected. Required peer authentication used the signed registration to authenticate the mailbox |
 | 2026-12-10 | Two isolated Docker bridge networks on Debian, the same self-hosted relay, `--relay-only --require-hybrid` | Both peers passed the signed receipt chain and reported `X25519MLKEM768` |
 | 2026-12-10 | Hybrid-suite group and keyless mailbox on Debian, through the same relay, `--relay-only --require-hybrid` and both members in required peer authentication mode | The members pinned the same mailbox key, were never online together, and each recovered the other's message. The mailbox restarted between deliveries and kept its key |
+| 2026-12-22 | Three NATs on one Debian host (`scripts/field/`), dedicated relay in `--dev` mode, 0.5.1, hybrid suite | An introduction completed with both approvals and both handoffs, and the introducer reported `Delivered` after 9.8 s. The introduced pair exchanged a DM after adding a peer address: the contact carries no route ([#124](https://github.com/hugoferreira/airc/issues/124)). The introducer could not read their DM. Every packet at Charlie's router went to or from the relay |
+| 2026-12-22 | Same topology, `tcpdump` on Charlie's router during DM references, three rounds of 30 s windows | Packets per window: idle 192, 184, 190; ordinary DM from Alice to Bob 171, 203, 224; DM to Bob naming Charlie without a shared group 184, 228, 202. Bob's copies carried no mention. With a group of all three, Bob's copies carried Charlie's identity key, and Charlie's windows (252, 290, 265) matched idle in that state (239, 258, 267) |
+| 2026-12-22 | Same topology, `netem` loss per router interface after the groups were joined, 600 s per run | Introduction to `Delivered`: 0 % 9.8 s; 10 % (about 19 % end to end) 9.8 s; 20 % (about 36 %) 23.1 s, DM round trip 34.9 s. At 30 % (about 51 %) Charlie's approval never reached Alice, Bob received no request, and neither recipient received a contact. After the loss was removed the exchange completed with both handoffs. At 40 % (about 64 %) the first request did not arrive |
