@@ -4,7 +4,7 @@ use super::{
     Core, IntroductionRecord, RecipientRequest, Response, ResponseStatus as Status, Shared, api,
     now,
 };
-use crate::introduction::{HintedPeers, IntroductionRoutes};
+use crate::introduction::{IntroducedPeers, IntroductionRoutes};
 use airc_crypto::{Digest, PublicKey};
 use airc_net::Datagram;
 use airc_node::introduction::{
@@ -29,8 +29,9 @@ struct Attempt {
 #[derive(Default)]
 pub(in crate::server) struct State {
     pub(in crate::server) routes: IntroductionRoutes,
-    /// Introduced contacts reached through their route hints.
-    pub(in crate::server) hinted: HintedPeers,
+    /// Endpoints of received introduced contacts, synced with while their
+    /// endpoint claims are current.
+    pub(in crate::server) introduced: IntroducedPeers,
     /// Counts the capabilities recorded in `routes`, which wakes a start
     /// waiting for route-hint support.
     pub(in crate::server) routes_seen: tokio::sync::watch::Sender<u64>,
@@ -139,15 +140,16 @@ impl Shared {
         };
         let stored = self.store_delivery(core, id, &contact).is_ok();
         if stored {
-            self.use_route_hints(core, &peer, &route_hints);
+            self.use_introduced_contact(core, &peer, &route_hints);
         }
         stored
     }
 
-    /// Lets a dial reach an introduced contact through the route hints it
-    /// carried, when no other address for it is known, and makes its
-    /// endpoint a sync target while the endpoint claim is current.
-    pub(in crate::server) fn use_route_hints(
+    /// Makes an introduced contact's endpoint a sync target while its
+    /// endpoint claim is current, and lets a dial reach it through the
+    /// route hints it carried when no other address for it is known.
+    /// Without a hinted route, discovery finds the address.
+    pub(in crate::server) fn use_introduced_contact(
         &self,
         core: &mut Core,
         peer: &Contact,
@@ -157,22 +159,23 @@ impl Shared {
         let known = self.transport.has_address(&endpoint);
         if let Some(route) =
             core.introductions
-                .hinted
-                .install(peer, route_hints, &self.relays, known, now())
+                .introduced
+                .receive(peer, route_hints, &self.relays, known, now())
         {
             let _ = self.transport.add_private_peer(&route);
         }
     }
 
-    /// Installs the route hints of the introduced contacts this daemon
-    /// holds: the primary identity's handoffs, and the contact installed
-    /// for a private identity. Run once at start.
-    pub(in crate::server) fn install_route_hints(&self, core: &mut Core) {
+    /// Uses the introduced contacts this daemon holds, as
+    /// [`Self::use_introduced_contact`] does: the primary identity's
+    /// handoffs, and the contact installed for a private identity. Run
+    /// once at start.
+    pub(in crate::server) fn use_introduced_contacts(&self, core: &mut Core) {
         if let Ok(key) = core.node.private_contact_selector(&self.main)
             && let Ok(Some(row)) = core.journal.private(&key)
             && let Ok((peer, route_hints)) = core.node.open_private_contact(&self.main, &row)
         {
-            self.use_route_hints(core, &peer, &route_hints);
+            self.use_introduced_contact(core, &peer, &route_hints);
         }
         let Ok(reader) = core.node.introduction_reader(&self.main) else {
             return;
@@ -199,7 +202,7 @@ impl Shared {
                 && bytes != PRIVATE
                 && let Ok((peer, route_hints)) = decode_contact(&bytes)
             {
-                self.use_route_hints(core, &peer, &route_hints);
+                self.use_introduced_contact(core, &peer, &route_hints);
             }
         }
     }

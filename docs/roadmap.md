@@ -589,11 +589,11 @@ finish before expiry. Delivery is independently retried on each leg and
 cannot guarantee simultaneous receipt. See [ADR 0078](adr/0078-private-references-and-introductions.md#verification)
 for the verification checklist.
 
-An introduced contact carries no route. Without discovery the pair needs an
-out-of-band peer address before its first DM.
-[ADR 0094](adr/0094-route-hints-in-introduced-contacts.md), accepted and not
-yet implemented, adds signed relay hints that an introducee shares only by
-consent.
+The daemon syncs with an introduced contact's endpoint while its endpoint
+claim is current. [ADR 0094](adr/0094-route-hints-in-introduced-contacts.md)
+adds signed relay hints that an introducee shares only by consent. Without
+hints the dial relies on discovery, and without discovery the pair needs
+an out-of-band peer address before its first DM.
 
 ### MCP message delivery
 

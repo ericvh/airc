@@ -276,7 +276,7 @@ impl Panel {
             }
         }
         if let Some(endpoint) = &handoff.endpoint {
-            ui.label("If you need a route, look up this endpoint or add the peer address in Settings → Peers.");
+            ui.label("AiRC connects to this endpoint until its claim expires, through discovery or a shared relay. If neither reaches it, add a peer address in Settings → Peers.");
             ui.monospace(literal(endpoint, false));
             if ui.button("Copy endpoint").clicked() {
                 ui.ctx().copy_text(endpoint.clone());

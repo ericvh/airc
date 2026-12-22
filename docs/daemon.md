@@ -405,11 +405,15 @@ carries none. The other participant then learns which relays you use.
   through those of them it is configured with itself, while the endpoint
   claim is current and no other address is known.
 
-For a delivered primary contact, use `airc message dm CONTACT TEXT`. A
-live endpoint is a lookup hint. Use `airc peer lookup ENDPOINT` and
-`airc peer add ADDRESS` if you need a route. If discovery is unavailable,
-exchange current addresses separately. The saved contact outlives its
-endpoint claim. Partial delivery can be retried until the deadline.
+For a delivered primary contact, use `airc message dm CONTACT TEXT`.
+While the contact's endpoint claim is current, the daemon syncs with its
+endpoint as with a saved peer, from the handoff and again after a
+restart. It reaches the endpoint through a hinted route, or through the
+configured discovery (`--dns-discovery`, `--discover-lan`). Without
+either, use `airc peer add ADDRESS` with an address exchanged separately.
+The saved contact outlives its endpoint claim; after the claim ends the
+daemon stops dialing the endpoint. Partial delivery can be retried until
+the deadline.
 
 Starting with `daemon run --restored` or detecting a restored journal
 closes outstanding introductions before serving. Start a new exchange
@@ -465,8 +469,11 @@ The local operation `contact_introduced` takes no arguments and returns
 `identity` and `contact` as strings. Text and `--plain` print the full
 contact token. `--json` includes both fields. `--quiet` checks availability.
 The command makes no connection, sends no message and can be repeated.
-It omits the time-limited endpoint claim. Obtain a current peer address
-separately before sending a DM. A missing contact returns `not_found`,
+It omits the time-limited endpoint claim. While that claim is current the
+private daemon syncs with the contact's endpoint, as the primary does for
+its handoffs. After it ends, or when neither a route hint nor discovery
+reaches the endpoint, obtain a current peer address separately before
+sending a DM. A missing contact returns `not_found`,
 an unreadable or unverifiable record returns `internal`, and helpers get
 `sub_identity`. Each exits with status 1.
 

@@ -1,10 +1,10 @@
 //! Route hints of introduced contacts: which a daemon shares, when an
-//! introducer allows them, and when a daemon dials and syncs through them
-//! (ADR 0094).
+//! introducer allows them, and when a daemon dials through them (ADR
+//! 0094); and when a daemon syncs with an introduced contact.
 
 use airc_crypto::{KemPublicKey, OsEntropy, PublicKey, Registry, suites::Classic};
 use airc_daemon::introduction::{
-    HintedPeers, IntroductionRoutes, ROUTE_HINT_WAIT_MS, shared_route_hints,
+    IntroducedPeers, IntroductionRoutes, ROUTE_HINT_WAIT_MS, shared_route_hints,
 };
 use airc_net::{PeerAddr, PeerId, Relays};
 use airc_proto::introduction::{Contact, delivery::Capability};
@@ -31,7 +31,7 @@ struct Scenario {
     /// Whether an address for the contact's endpoint is known apart from
     /// a hinted route.
     address: bool,
-    hinted: HintedPeers,
+    introduced: IntroducedPeers,
     /// Whether the transport holds a hinted route for the endpoint.
     installed: bool,
     route: Option<PeerAddr>,
@@ -56,7 +56,7 @@ impl Scenario {
             hints: Vec::new(),
             claim: NOW + ROUTE_MS,
             address: false,
-            hinted: HintedPeers::default(),
+            introduced: IntroducedPeers::default(),
             installed: false,
             route: None,
         }
@@ -271,8 +271,9 @@ fn known(s: &mut Scenario, value: String) {
 }
 
 /// The handoff of the contact, or the startup scan after a restart:
-/// installs the route the hints give, as the daemon installs it in the
-/// transport, which then knows an address for the endpoint.
+/// records the endpoint as a sync target and installs the route the hints
+/// give, as the daemon installs it in the transport, which then knows an
+/// address for the endpoint.
 fn receive(s: &mut Scenario) {
     let (identity, kem) = s.identity("Bob");
     let contact = Contact {
@@ -287,8 +288,8 @@ fn receive(s: &mut Scenario) {
     };
     let known = s.address || s.installed;
     s.route = s
-        .hinted
-        .install(&contact, &s.hints, &s.relays, known, s.now);
+        .introduced
+        .receive(&contact, &s.hints, &s.relays, known, s.now);
     s.installed |= s.route.is_some();
 }
 
@@ -307,7 +308,7 @@ fn restarts(s: &mut Scenario, ended: String) {
     if !ended.is_empty() {
         s.now = s.claim;
     }
-    s.hinted = HintedPeers::default();
+    s.introduced = IntroducedPeers::default();
     s.installed = false;
     receive(s);
 }
@@ -324,7 +325,7 @@ fn dials(s: &mut Scenario, value: String) {
 
 #[then(regex = r"^the contact is (a|not a) sync target$")]
 fn target(s: &mut Scenario, value: String) {
-    let targets: Vec<_> = s.hinted.targets(s.now).cloned().collect();
+    let targets: Vec<_> = s.introduced.targets(s.now).cloned().collect();
     let expected = match value.as_str() {
         "a" => vec![PeerId(vec![7; 32])],
         _ => Vec::new(),
