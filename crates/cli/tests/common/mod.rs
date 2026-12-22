@@ -122,6 +122,9 @@ pub fn daemon_tempdir_in(root: &Path, prefix: &str, state_subdir: &str) -> tempf
 pub struct Party {
     pub dir: PathBuf,
     daemon: Option<Child>,
+    /// The build of the daemon last started, whose client sends this
+    /// party's commands: an older daemon may refuse a newer client.
+    build: Option<PathBuf>,
     /// Removes the directory when the party is dropped.
     temporary: tempfile::TempDir,
 }
@@ -149,12 +152,14 @@ impl Party {
         Self {
             dir,
             daemon: None,
+            build: None,
             temporary,
         }
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        self.command_using(&assert_cmd::cargo::cargo_bin("airc"), args)
+        let current = assert_cmd::cargo::cargo_bin("airc");
+        self.command_using(self.build.as_deref().unwrap_or(&current), args)
     }
 
     fn command_using(&self, executable: &Path, args: &[&str]) -> Command {
@@ -224,6 +229,7 @@ impl Party {
         let mut command = self.command_using(executable, &args);
         command.envs(environment.iter().copied());
         self.start_daemon_command(command);
+        self.build = Some(executable.to_owned());
     }
 
     /// Starts a fixture process that serves this party's local daemon API.
