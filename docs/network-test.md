@@ -191,7 +191,10 @@ display and the 0.5.1 layout.
   traffic. The script then reads Bob's local API, reconnects Bob without
   shaping until it holds every fixture entry, and downloads and verifies
   each attachment. It waits while the host's 1-minute load is above
-  `--max-load`. `--log FILTER` sets `AIRC_LOG` and keeps the logs.
+  `--max-load`. `--log FILTER` sets `AIRC_LOG` and keeps the logs. Each
+  result line carries `received`, Bob's received bytes at each poll since
+  the window opened, and `received_95_s`, when they first reached 95% of
+  the window's bytes.
 
 ```sh
 scripts/field/ft.sh up
@@ -236,3 +239,4 @@ punching needs is not established.
 | 2026-12-22 | Same topology, `catchup.py`, ADR 0084 first workload, 0.5.1 release image, seed 84, Bob's router at 131,072 bytes per second each way, 40 ms delay, 64-packet queue, 30 s window from connection, three alternating runs per source | From Alice: first recent message readable at 10.92 s (10.61–11.14), 7 of 120 readable at cutoff in every run, 3.09 MB (3.07–3.20) to Bob. From the restarted mailbox alone: 11.65 s (11.14–12.18), 7 of 120 in every run, 3.51 MB (3.08–3.81). Connection took 5.0–5.2 s from daemon start. After an unlimited reconnect Bob held every entry within 7.9–10.1 s and verified all four attachments. The source re-queued the whole backlog 3–4 s after its first response. See [ADR 0084](adr/0084-end-to-end-performance.md#catch-up-results) |
 | 2026-12-22 | Same, from Alice, one run each at 262,144 and 524,288 bytes per second | First recent message readable at 4.96 s and 2.42 s, 120 of 120 at cutoff in both. At the higher rate every entry arrived within the window, and 54% of the 3,154 envelopes Bob received were repeats |
 | 2026-12-22 | As the 0.5.1 runs at 131,072 bytes per second, with sends that end when the receiver acknowledges them, built on 0.5.1 | From Alice: first recent message readable at 1.27 s (1.08–1.33), 120 of 120 at cutoff in every run, 794 entries held, 3.43 MB to Bob. From the restarted mailbox: 0.55 s, 120 of 120, 795 entries, 3.51 MB. Reconnect 6.0–8.0 s; all attachments verified. No loss declared in the window. See [ADR 0086](adr/0086-paced-catch-up.md#proposed-amendment-a-send-ends-when-the-receiver-acknowledges-it) |
+| 2026-12-22 | Same topology and workload, `dbf2482b` (sends end on acknowledgement), fresh seed, from Alice, one-way delay 0, 20, 50, 100 and 200 ms on Bob's router, queue 64 packets plus the delay line, 45 s window, three alternating runs at 1,048,576 bytes per second and two at 524,288 | Catch-up, first to last stored envelope, at 1,048,576 bytes per second: 6.53, 8.42, 11.90, 16.96 and 30.47 s, 91% to 20% of the link rate. At 524,288: 12.83 to 35.45 s, 93% to 35%. Each datagram adds about one round trip. Every run stored all 1,453 envelopes before the cutoff; one run received 4 repeats. 0.5.1 put 0.93–0.96 MB/s on the link at 200 ms. See [ADR 0086](adr/0086-paced-catch-up.md#link-with-latency) |
