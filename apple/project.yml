@@ -72,8 +72,27 @@ targets:
         BGTaskSchedulerPermittedIdentifiers:
           - io.github.hugoferreira.airc.refresh
         NSLocalNetworkUsageDescription: AiRC connects directly to the devices of people in your channels when they are on the same network.
+  AiRCUITests:
+    type: bundle.ui-testing
+    platform: auto
+    supportedDestinations: [iOS, visionOS]
+    sources:
+      - path: AiRCUITests
+        includes: ["*.swift"]
+    dependencies:
+      - target: AiRC
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(AIRC_BUNDLE_ID).uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2,7"
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        "EXCLUDED_ARCHS[sdk=xrsimulator*]": x86_64
 schemes:
   AiRC:
     build:
       targets:
         AiRC: all
+        AiRCUITests: [test]
+    test:
+      targets: [AiRCUITests]
