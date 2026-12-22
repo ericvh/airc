@@ -88,6 +88,7 @@ The documents that state the rules are linked from each section.
 | Intake project | The private GitLab project that receives admission requests as confidential issues. Defined in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
 | Invitation | A bearer token that asks the inviting node to admit its holder. A compact invitation is a short form (`invite:v4.`) for channels of the `0003` hybrid suite | `Invite`, `invite:`, MCP `invite` and `invite_compact` |
 | Invitation approval | A local, single-use permission for the primary identity of a daemon to redeem one invitation | `InvitationApproval`, `ApprovedJoin`, `invite-ref:`, `channel_join_stage`, `channel_join_approved`, MCP `join_approved` |
+| Invitation code | An invitation drawn as one QR code, or as several that take turns, for a camera to read from the inviter's screen | `InvitationCode`, `AIRC1:` |
 | Key request | A signed entry that asks operators and admins to resend the channel keys its author is entitled to | `KeyRequest`, `channel_request_keys`, `airc channel request-keys`, MCP `request_keys` |
 | Lifecycle approval | A signature over a channel lifecycle statement by the creating owner or an observer, naming the record that establishes the signing key | `LifecycleApproval`, `LifecycleApprover`, `LifecycleAuthorityHead`, `airc channel lifecycle-approve` |
 | Lifecycle claim | A signed report by a current or former member that it applied the archive or deletion of a lifecycle proof. It expires after one minute and does not prove erasure | `LifecycleClaim` |

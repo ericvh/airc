@@ -15,6 +15,7 @@ struct NewConversation: View {
     @State private var text = ""
     @State private var message = ""
     @State private var working = false
+    @State private var scanning = false
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -29,9 +30,14 @@ struct NewConversation: View {
             Form {
                 switch kind {
                 case .join:
+                    #if !os(visionOS)
+                        Section {
+                            Button("Scan QR Code", systemImage: "qrcode.viewfinder") { scanning = true }
+                        }
+                    #endif
                     token(
                         "Invitation",
-                        "Whoever invited you has to be online while you join. Copy the invitation on your Mac and paste it here."
+                        "Whoever invited you has to be online while you join. Paste the invitation they sent you."
                     )
                 case .channel:
                     Section {
@@ -67,6 +73,11 @@ struct NewConversation: View {
                 }
             }
         }
+        #if !os(visionOS)
+            .sheet(isPresented: $scanning) {
+                CodeScanner { text = $0 }
+            }
+        #endif
         // The height of the longest form on iPad and Vision Pro, rather than
         // a page that is mostly empty. iPhone uses the detents.
         .frame(minWidth: 320, idealWidth: 480, minHeight: 280, idealHeight: kind == .channel ? 280 : 460)

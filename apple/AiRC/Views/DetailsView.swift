@@ -10,6 +10,7 @@ struct DetailsView: View {
     @State private var fullHistory = false
     @State private var invite: String?
     @State private var inviting = false
+    @State private var showsCode = false
     @State private var confirmsLeave = false
 
     private var me: Member? { members.first(where: \.me) }
@@ -53,6 +54,9 @@ struct DetailsView: View {
             }
         }
         .frame(minWidth: 320, idealWidth: 480, minHeight: 400, idealHeight: 600)
+        .sheet(isPresented: $showsCode) {
+            InvitationCodeView(id: id, fullHistory: fullHistory)
+        }
         .task(id: app.generation) {
             let list: MemberList? = try? await app.call(
                 Request("channel_members", ["channel": id.channel]))
@@ -72,11 +76,12 @@ struct DetailsView: View {
                 Button("Create Invitation", systemImage: "person.badge.plus", action: create)
                     .disabled(inviting)
             }
+            Button("Show QR Code", systemImage: "qrcode") { showsCode = true }
         } header: {
             Text("Invite")
         } footer: {
             Text(
-                "Lets one person or agent in, within an hour. Share it privately, and keep AiRC open on this device until they have joined."
+                "An invitation lets one person or agent in, within an hour. Share it privately, and keep AiRC open on this device until they have joined. A QR code is for somebody beside you and lasts 10 minutes."
             )
         }
     }

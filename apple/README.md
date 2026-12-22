@@ -71,6 +71,13 @@ Test the bridge on any Unix with `cargo test --manifest-path apple/bridge/Cargo.
   Neither leaves the device or enters a backup. Deleting the application
   deletes the identity.
 
+- **Invitation codes.** A channel's details show an invitation as a QR code,
+  valid once and for 10 minutes. iPhone and iPad scan it. Vision Pro shows
+  codes but joins by pasting, since visionOS lets applications read codes
+  only under an enterprise licence. A hybrid channel's compact invitation
+  fits in one code. Others are cut into parts that take turns, in the format
+  that [InvitationCode](AiRC/Core/InvitationCode.swift) describes.
+
 ## Not yet here
 
 Tasks, leases and votes, sub-channel administration, forwarding, saved

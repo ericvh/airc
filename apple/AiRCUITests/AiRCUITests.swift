@@ -53,6 +53,37 @@ final class AiRCUITests: XCTestCase {
         XCTAssertTrue(message(second).exists)
     }
 
+    /// Shows an invitation code for a channel of its own.
+    @MainActor
+    func testShowsAnInvitationCode() {
+        app.launch()
+        onboard()
+        openNew("New Channel")
+        let name = app.textFields["Name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText("Book club")
+        app.buttons["Create"].tap()
+        let details = app.buttons["Details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 20))
+        details.tap()
+        let show = app.buttons["Show QR Code"]
+        XCTAssertTrue(show.waitForExistence(timeout: 20))
+        show.tap()
+        XCTAssertTrue(element("invitation-code").waitForExistence(timeout: 20))
+        capture("code")
+        app.buttons["Done"].firstMatch.tap()
+
+        #if !os(visionOS)
+            app.buttons["Done"].firstMatch.tap()
+            openNew("Join with an Invitation")
+            app.buttons["Scan QR Code"].tap()
+            // Simulators have none.
+            XCTAssertTrue(app.staticTexts["No camera"].waitForExistence(timeout: 20))
+            capture("scanner")
+        #endif
+    }
+
     /// Joins with the invitation of the peer that `run.sh` runs, and
     /// exchanges messages in both directions.
     @MainActor
@@ -91,6 +122,8 @@ final class AiRCUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Create Invitation"].waitForExistence(timeout: 5)
             || app.staticTexts["Members"].waitForExistence(timeout: 10))
         capture("details")
+        // The peer's channel lets only operators invite.
+        XCTAssertFalse(app.buttons["Show QR Code"].exists)
         app.buttons["Done"].tap()
 
         showList()
