@@ -1,0 +1,11 @@
+--- a/crates/proto/src/migration/bootstrap.rs
++++ b/crates/proto/src/migration/bootstrap.rs
+@@ -178,7 +178,7 @@ impl MigrationBootstrap {
+             .approvals
+             .iter()
+             .map(|approval| &approval.anchor)
+-            .eq(approvers.keys().copied())
++            .all(|anchor| approvers.contains_key(anchor))
+         {
+             return Err(Error::Invalid(
+                 "migration bootstrap requires every original anchor",

@@ -1,0 +1,11 @@
+--- a/crates/proto/src/migration.rs
++++ b/crates/proto/src/migration.rs
+@@ -458,7 +458,7 @@ impl MigrationCertificate {
+         self.check_votes()?;
+         self.check_size()?;
+         self.proposal.check_policy(pin, policy, registry)?;
+-        if self.votes.len() < usize::from(policy.threshold) {
++        if self.votes.is_empty() {
+             return Err(Error::Invalid("missing channel migration quorum"));
+         }
+         let input = self.proposal.signing_input(registry)?;
