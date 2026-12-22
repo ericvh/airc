@@ -546,12 +546,36 @@ software rendering, driven by `xdotool`.
   recipient ticked the trust checkbox. After both accepted, Bob sent a DM
   from the desktop and Charlie read it.
 
+A second desktop pass the same day covered the remaining choices.
+- **Reversal of the pair.** "Just mention" in Bob's DM suppressed the
+  suggestion for a reference to Bob in Charlie's DM. Without the dismissal,
+  that reversed reference showed "Introduce Bob to Charlie?".
+- **Completed introduction.** After the introduction completed, a new
+  reference to Charlie in Bob's DM showed no suggestion.
+- **Explicit request.** "Introduce to…" in Bob's participant pane, with
+  Charlie's identity pasted and his daemon stopped, completed after his
+  daemon returned and both accepted.
+- **Dismiss silently.** Bob's request closed, and Alice stayed at "Waiting
+  for first participant" with no notice.
+- **Withdraw.** After Charlie approved, his "Withdraw" closed Bob's pending
+  request. Charlie's desktop showed "Refusal confirmed (Closed)" and Alice's
+  status became `Withdrawn`.
+- **Block introducer.** After Charlie blocked Alice from the desktop, a
+  later request for Charlie and a fourth participant did not reach him in
+  90 s. The same request without a block reached him in 2 s.
+- **Private identity.** Charlie approved with a private identity in an
+  owner-only folder. After installation with `airc contact install-private`,
+  that identity had its own key and exchanged a DM with Bob. Alice and
+  Charlie's primary identity could not read that DM.
+
 The composer suggested Charlie only after the desktop had opened a channel
-holding his card ([#123](https://github.com/hugoferreira/airc/issues/123)).
-Two message toolbar icons rendered as missing glyphs
-([#125](https://github.com/hugoferreira/airc/issues/125)). The run did not
-cover the macOS package, private identity choices, agent permission,
-blocking, withdrawal, expiry or reversal of the pair.
+holding his card. The "Introduce to…" chooser listed only participants of
+the open channel, and the introductions window showed Charlie as a bare key
+([#123](https://github.com/hugoferreira/airc/issues/123)). Two message
+toolbar icons rendered as missing glyphs
+([#125](https://github.com/hugoferreira/airc/issues/125)). The runs did not
+cover the macOS package, agent permission, which has no desktop control, or
+expiry, which needs 24 hours of wall clock; runtime scenarios cover expiry.
 
 Use this checklist for further desktop and network verification.
 

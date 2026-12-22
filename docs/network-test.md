@@ -150,8 +150,10 @@ Xvfb, `xdotool` and ImageMagick for desktop checks on a virtual display:
 desktop in a peer container. It focuses the window before input, because
 no window manager runs. `desktop-reset.sh` builds a fresh topology with
 names, the two groups and a DM from Alice to Bob, and starts three
-desktops. `desktop-accept.sh NAME` accepts a pending introduction with the
-primary identity after ticking trust. Coordinates assume the 1280×800
+desktops. `desktop-reset2.sh` adds a DM from Alice to Charlie and opens both groups on
+Alice's desktop. `gui-ref.sh NAME Y PREFIX AFTER` sends a reference from the
+DM at sidebar position Y. `desktop-accept.sh NAME` accepts a pending
+introduction with the primary identity after ticking trust. Coordinates assume the 1280×800
 display and the 0.5.1 layout.
 
 - `intro.sh` follows the CLI test `live_exchange_needs_two_independent_trust_choices`.

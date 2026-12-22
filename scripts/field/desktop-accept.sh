@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 p=$1
+# The desktop refreshes introductions periodically; let it list the request.
+sleep 10
+./gui.sh "$p" click 32 128; sleep 2
 ./gui.sh "$p" click 163 100; sleep 2
 docker exec "airc-ft-$p" env DISPLAY=:1 sh -c 'xdotool mousemove 250 300; for i in $(seq 30); do xdotool click 5; done'
 sleep 1

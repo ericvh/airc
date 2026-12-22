@@ -586,8 +586,10 @@ dedicated relay, using `scripts/field/`. It covered the introduction, a
 packet capture during references, a loss series and the desktop checklist
 on the Linux build. An introduction stalled under about 51 % end-to-end loss
 without releasing either contact, and completed once the loss was removed.
-Outstanding: the macOS package, hole punching, which the relayed run did not
-exercise, and private identity choices on the desktop.
+A second desktop pass covered private identities, withdrawal, blocking,
+silent dismissal, reversal of the pair and the explicit request.
+Outstanding: the macOS package, and hole punching, which the relayed run did
+not exercise.
 A primary contact survives the delivery window. Private installation must
 finish before expiry. Delivery is independently retried on each leg and
 cannot guarantee simultaneous receipt. See [ADR 0078](adr/0078-private-references-and-introductions.md#verification)
