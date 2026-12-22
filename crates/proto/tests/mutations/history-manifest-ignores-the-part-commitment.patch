@@ -1,0 +1,11 @@
+--- a/crates/proto/src/migration/archive/parts.rs
++++ b/crates/proto/src/migration/archive/parts.rs
+@@ -160,7 +160,7 @@ impl HistoryManifest {
+             "history archive part is outside its manifest",
+         ))?;
+         if part.source != self.header.source
+-            || part_commitment(&self.header.source, bytes, registry)? != *expected
++            || part_commitment(&self.header.source, bytes, registry)?.suite != expected.suite
+         {
+             return Err(Error::Invalid(
+                 "history archive part does not match its manifest",

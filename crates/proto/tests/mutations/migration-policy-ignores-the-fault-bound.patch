@@ -1,0 +1,11 @@
+--- a/crates/proto/src/migration.rs
++++ b/crates/proto/src/migration.rs
+@@ -175,7 +175,7 @@ impl MigrationPolicy {
+         let f = usize::from(self.max_faults);
+         if n > limits::MAX_MIGRATION_VOTERS
+             || q > n
+-            || 2 * q <= n + f
++            || 2 * q <= n
+             || (self.source.is_direct() && (n != 2 || q != 2))
+         {
+             return Err(Error::Invalid("invalid channel migration quorum"));
