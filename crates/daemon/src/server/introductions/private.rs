@@ -100,11 +100,14 @@ impl Shared {
             Accept {
                 trust_introducer,
                 permission: proof,
+                share_route_hints,
             } => {
                 let trusted = text::parse_identity(&trust_introducer)
                     .filter(|k| k == &handle.request().introducer)
                     .ok_or_else(|| api::Error::argument("introducer identity"))?;
-                Some((trusted, permission(proof.as_deref())?))
+                // Before a private identity is reserved for a refused choice.
+                super::refuse_agent_route_hints(core, share_route_hints)?;
+                Some((trusted, permission(proof.as_deref())?, share_route_hints))
             }
             Prepare => None,
             Install => unreachable!(),
@@ -118,14 +121,14 @@ impl Shared {
             now(),
         )
         .map_err(|e| failure(core, e))?;
-        if let Some((trusted, proof)) = consent {
+        if let Some((trusted, proof, share_route_hints)) = consent {
             let status = self.accept(
                 core,
                 handle,
                 &trusted,
                 participant.choice(),
                 proof.as_ref(),
-                false,
+                share_route_hints,
             )?;
             if !matches!(status, ResponseStatus::Decision(_)) {
                 return Err(api::Error::invalid("introduction no longer available"));

@@ -521,6 +521,12 @@ pub struct IntroductionRequest {
     pub introducer: String,
     /// Exclusive deadline in Unix milliseconds.
     pub expires_ms: u64,
+    /// The route hints an acceptance with `share_route_hints` would share:
+    /// this daemon's configured relays. Empty when there are none to share:
+    /// on the public relays or without relays, for an agent, for an
+    /// approved request, or when the exchange does not allow route hints.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route_hints: Vec<String>,
 }
 
 /// A bounded scan of the primary identity's introduction requests.
@@ -601,6 +607,10 @@ pub struct IntroductionHandoff {
     /// Verified endpoint for that contact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    /// Relay URLs the other participant signed with that contact. The
+    /// daemon dials through those it is configured with itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route_hints: Vec<String>,
 }
 
 /// A bounded page of local exchange activity.
@@ -637,6 +647,11 @@ pub enum PrivateIntroduction {
         /// Signed owner permission for an agent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permission: Option<String>,
+        /// Consent to share this daemon's configured relays as route hints
+        /// with the other participant, for this exchange only. A relay
+        /// shared with the primary identity can link the two.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        share_route_hints: bool,
     },
     /// Install the peer's contact in the chosen private directory.
     Install,

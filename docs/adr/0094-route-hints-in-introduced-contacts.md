@@ -174,9 +174,39 @@ Stage 2 (node, journal and daemon) covers these with scenarios:
   endpoint a sync target, as a saved peer is, on handoff, after a repeated
   handoff and after the startup scan, until the endpoint claim ends.
 
-The local API, CLI, MCP and desktop do not yet carry the consent, so a
-daemon accepts without hints. Dialing through hints end to end, and the
-calls from the handoff and the startup scan into the route and the sync
-targets, are not exercised: they need the consent in the API and a
-self-hosted relay. The scenarios cover the wait's decision; no test runs
-the start request's wait on received capabilities in a daemon.
+Stage 3 (local API, CLI, MCP and desktop) carries the consent:
+
+- `introduction_accept` and the accept action of `introduction_private`
+  take `share_route_hints`, false when absent, so an earlier client keeps
+  today's behaviour. Each pending request lists, as `route_hints`, the
+  relays consent would share; a delivered contact lists the hints it
+  carried. On the public relays, without relays, or under a version 1
+  request, the list is empty and consent shares nothing without an error.
+  An agent's consent is refused with `invalid_argument`.
+- The CLI takes `--share-route-hints` on `contact accept`, with or without
+  `--private-root`. MCP lists `route_hints` on `introduction_requests`;
+  accepting stays outside MCP, so it has no consent parameter.
+- [CLI process tests](../../crates/cli/tests/mcp/introduced_contact.rs)
+  with live loopback daemons on `--relay`: consent on one side alone
+  delivers its relays to the other, for primary and private identities,
+  and the side that did not consent shares none; without relays nothing
+  is listed or shared; staged requests list the relays only under
+  version 2 and never for an agent, whose consent is refused.
+- [Desktop test](../../crates/gui/src/app/tests/revisions.rs): the choice
+  is unticked and lists the relays, the private path shows the warning,
+  only the ticked side's relays arrive, and without relays the step says
+  there is nothing to share.
+
+Dialing through hints end to end, and the calls from the handoff and the
+startup scan into the route and the sync targets, are not exercised: they
+need a self-hosted relay. The scenarios cover the wait's decision; no test
+runs the start request's wait on received capabilities in a daemon. The
+field run remains.
+
+**Open decision: agent consent.** An agent cannot share route hints in
+this stage: the owner's
+[`Permission`](../../crates/proto/src/introduction/consent.rs) names the
+owner, agent, request (with its introducer) and chosen contact but not
+route hints, so it cannot state the owner's consent to them. Allowing it
+needs a permission format that carries that consent, with an upgrade,
+and the owner's review of the relays in `contact permit`.

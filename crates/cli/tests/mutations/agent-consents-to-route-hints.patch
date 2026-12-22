@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/introductions.rs
++++ b/crates/daemon/src/server/introductions.rs
+@@ -519,7 +519,7 @@
+ /// Refuses an agent's consent to share route hints: its owner's
+ /// permission does not cover them (ADR 0094).
+ fn refuse_agent_route_hints(core: &Core, share_route_hints: bool) -> Result<(), api::Error> {
+-    if share_route_hints && agent(core) {
++    if share_route_hints && agent(core) && false {
+         return Err(api::Error::invalid(
+             "an agent cannot share route hints: its owner's permission does not cover them",
+         ));

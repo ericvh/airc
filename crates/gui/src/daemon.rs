@@ -1325,6 +1325,7 @@ fn introductions_follow_empty_pages_and_refresh_the_selected_range() {
                     introducer: "Alice".into(),
                     approved: false,
                     expires_ms: 42,
+                    route_hints: Vec::new(),
                 });
             }
             Ok(page)

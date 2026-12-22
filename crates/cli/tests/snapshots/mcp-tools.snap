@@ -2283,7 +2283,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Lists pending requests and withdrawable approvals for the primary identity. Records expiry locally. Continue with after set to next even on empty pages. Local references only. No consent or contact exchange. A dishonest introducer could substitute keys.",
+      "description": "Lists pending requests and withdrawable approvals for the primary identity. Records expiry locally. Continue with after set to next even on empty pages. Local references only. No consent or contact exchange. route_hints lists the relays an acceptance would share if the operator consents. A dishonest introducer could substitute keys.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

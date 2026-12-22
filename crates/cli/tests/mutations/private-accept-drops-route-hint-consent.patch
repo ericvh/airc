@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/introductions/private.rs
++++ b/crates/daemon/src/server/introductions/private.rs
+@@ -128,7 +128,7 @@
+                 &trusted,
+                 participant.choice(),
+                 proof.as_ref(),
+-                share_route_hints,
++                false,
+             )?;
+             if !matches!(status, ResponseStatus::Decision(_)) {
+                 return Err(api::Error::invalid("introduction no longer available"));

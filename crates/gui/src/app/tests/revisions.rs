@@ -816,6 +816,7 @@ fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
         let mut screen = Screen::new(paths);
         screen.click("Introductions (1)");
         screen.until("A dishonest introducer could substitute keys.");
+        screen.until("No relays to share.");
         screen.click("Accept with primary identity");
         assert_eq!(api.call(&list).unwrap()["requests"][0]["approved"], false);
         screen.click("Trust this introducer to confirm keys for this exchange only");
@@ -836,6 +837,112 @@ fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
     second.until("Copy endpoint");
     second.click("New direct message");
     second.until("New direct message");
+    for api in [&a, &b, &c] {
+        api.call(&Request::Stop).unwrap();
+    }
+}
+
+#[test]
+fn desktop_introduction_shares_relays_only_when_ticked() {
+    const RELAY: &str = "https://relay.invalid";
+    let fixture = Fixture::new(4);
+    let alice = fixture.state("alice");
+    let bob = fixture.state("bob");
+    let charlie = fixture.state("charlie");
+    let relays = || airc_net::Relays::Custom(vec![RELAY.to_owned()]);
+    let a = fixture.start(&alice);
+    let b = fixture.start_on(&bob, false, relays());
+    let c = fixture.start_on(&charlie, false, relays());
+    let key = |who: &super::fixture::FixtureApi<'_>| {
+        who.call_as::<api::Status>(&Request::Status)
+            .unwrap()
+            .identity
+    };
+    let (bob_key, charlie_key) = (key(&b), key(&c));
+    for (name, guest) in [("Bob", &b), ("Charlie", &c)] {
+        let group = a.create(name);
+        a.share(guest, &group);
+        let written = guest.send(&group, "joined", &[]);
+        a.until(
+            &Request::MessageHistory(api::op::MessageHistory {
+                channel: group,
+                sub: None,
+                before: None,
+                limit: Some(20),
+                include_ignored: false,
+            }),
+            "join converged",
+            |v| {
+                v["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|i| i["id"] == written)
+            },
+        );
+    }
+    let list = Request::IntroductionRequests(api::op::IntroductionRequests { after: None });
+    let start = Request::IntroductionStart(api::op::IntroductionStart {
+        first: charlie_key,
+        second: bob_key,
+    });
+    let activity = Request::IntroductionActivity(api::op::IntroductionActivity { after: None });
+    // A request reaches Charlie only after both recipients advertised
+    // support, so the exchange started after this refusal allows route
+    // hints.
+    a.call(&start).unwrap();
+    c.until(&list, "first request", |v| v["requests"][0].is_object());
+    let refused = c.call(&list).unwrap()["requests"][0]["request"].clone();
+    c.call(&Request::IntroductionDecline(
+        api::op::IntroductionDecline {
+            request: refused.as_str().unwrap().to_owned(),
+        },
+    ))
+    .unwrap();
+    a.until(&activity, "declined", |v| {
+        v["outgoing"][0]["status"] == "Declined"
+    });
+    a.call(&start).unwrap();
+    c.until(&list, "second request", |v| {
+        v["requests"][0].is_object() && v["requests"][0]["request"] != refused
+    });
+    // The private path warns that a shared relay can link the identities.
+    let mut private = Screen::new(&charlie);
+    private.click("Introductions (1)");
+    private.until(RELAY);
+    private.click("Share my relays so the other participant can reach me");
+    private.click("Accept with a private identity…");
+    private.until("A relay you also share with your primary identity can link the two identities.");
+    drop(private);
+    let accept = |paths: &airc_daemon::state::Paths, share: bool| {
+        let mut screen = Screen::new(paths);
+        screen.click("Introductions (1)");
+        screen.until("For this exchange only. The other participant receives these relays:");
+        screen.until(RELAY);
+        screen.click("Trust this introducer to confirm keys for this exchange only");
+        if share {
+            screen.click("Share my relays so the other participant can reach me");
+        }
+        screen.click("Accept with primary identity");
+        screen.wait_for("approved or already delivered", |s| {
+            let page = s.chat.app.workspace.as_ref()?.introductions.as_ref()?;
+            (page.requests.iter().any(|r| r.approved) || !page.handoffs.is_empty()).then_some(())
+        });
+        screen
+    };
+    let mut first = accept(&charlie, true);
+    // Bob leaves the choice unticked.
+    let mut second = accept(&bob, false);
+    second.until("Contact received");
+    second.until("The other participant shared these relays.");
+    first.until("Contact received");
+    let handoffs = |api: &super::fixture::FixtureApi<'_>| {
+        api.call_as::<api::IntroductionActivity>(&activity)
+            .unwrap()
+            .handoffs
+    };
+    assert_eq!(handoffs(&b)[0].route_hints, [RELAY]);
+    assert!(handoffs(&c)[0].route_hints.is_empty());
     for api in [&a, &b, &c] {
         api.call(&Request::Stop).unwrap();
     }

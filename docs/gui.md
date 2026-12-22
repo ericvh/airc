@@ -94,6 +94,18 @@ request alone. Each recipient must make that choice separately. You can
 decline, withdraw before release, dismiss silently or block the introducer.
 Check the receipt before assuming a withdrawal reached the introducer.
 
+Beside the trust checkbox, **Share my relays so the other participant can
+reach me** is unticked. Ticked, it shares the relays the window lists, this
+daemon's configured relays, as
+[route hints](adr/0094-route-hints-in-introduced-contacts.md) with the
+other participant, for this exchange only. It is disabled with an
+explanation when there is nothing to share: on the public relays, which
+discovery covers, without relays, or when a build in the exchange cannot
+carry route hints. It is disabled for an agent, whose owner's permission
+does not cover route hints. With a private identity, AiRC warns that a
+relay you also use for your primary identity can link the two. A received
+contact lists the relays the other participant shared.
+
 After both approvals, the other person learns your chosen signing and
 encryption keys and endpoint. Choose a private identity for independent
 keys and a blank profile. Keep the folder and separate passphrase.

@@ -73,10 +73,21 @@ impl Fixture {
         paths: &'a Paths,
         advertise_name: bool,
     ) -> FixtureApi<'a> {
+        self.start_on(paths, advertise_name, Relays::Disabled)
+    }
+
+    /// Starts a daemon configured with `relays`, which it need not reach:
+    /// the daemons of a fixture also connect over loopback.
+    pub(super) fn start_on<'a>(
+        &'a self,
+        paths: &'a Paths,
+        advertise_name: bool,
+        relays: Relays,
+    ) -> FixtureApi<'a> {
         let options = Options {
             paths: paths.clone(),
             local_registry: Some(self.root.path().join(airc_api::discovery::DIRECTORY)),
-            relays: Relays::Disabled,
+            relays,
             direct: true,
             require_hybrid: false,
             require_peer_auth: false,

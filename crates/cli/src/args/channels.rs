@@ -594,6 +594,14 @@ pub(crate) enum ContactCommand {
         /// Private passphrase file. Prompts twice if omitted.
         #[arg(long, requires = "private_root")]
         private_passphrase_file: Option<PathBuf>,
+        /// Share this daemon's configured relays with the other participant,
+        /// for this exchange only, so that it can reach you without
+        /// discovery. contact requests lists them. Nothing is shared on the
+        /// public relays or without relays. For a private identity, a relay
+        /// shared with the primary identity can link the two. Refused for
+        /// an agent.
+        #[arg(long)]
+        share_route_hints: bool,
     },
     /// Decline a request or withdraw local consent before contact release.
     Decline {
