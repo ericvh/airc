@@ -29,9 +29,9 @@ signature, and a replay that admits without decrypting, whose hybrid part
 needs a body format without the author's key in the associated data.
 Messages written one per request, as MCP `send` and the desktop write
 them, are still signed one by one:
-[ADR 0091](adr/0091-late-runs-and-grouped-writes.md) proposes signing
-late runs over them after they are sent, and grouping writes that arrive
-together.
+[ADR 0091](adr/0091-late-runs-and-grouped-writes.md), accepted and not
+yet implemented, signs late runs over them after they are sent and groups
+writes that arrive together.
 
 [Sync pacing](adr/0086-paced-catch-up.md) (0086) comes first: its steps
 are implemented and the checks before acceptance remain. Beyond 4,096
@@ -49,7 +49,7 @@ feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 36 proposals. The plan
+The [ADR index](adr/README.md) lists 35 proposals. The plan
 also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 

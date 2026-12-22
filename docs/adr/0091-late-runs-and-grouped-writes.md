@@ -2,10 +2,10 @@
 
 ## Status
 
-Proposed on 2026-12-14. Not implemented. Needs agreement first on writing
-single hybrid and post-quantum entries at envelope version 23. 0.4.0
-cannot read that version, so this is a further break for channels that
-still have 0.4.0 members. 0.5.0 reads it.
+Proposed on 2026-12-14. Accepted on 2026-12-22, with the break for mixed
+channels that writing single hybrid and post-quantum entries at envelope
+version 23 brings: 0.4.0 cannot read that version, 0.5.0 reads it. Not
+implemented.
 
 ## Context
 
