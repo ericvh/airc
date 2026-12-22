@@ -282,6 +282,44 @@ table, and reading 2.3–3.5 times, at under 1% of the time.
 A Time Machine backup or other system activity shares the cores during a
 run. Repeat each measurement and compare runs made in the same conditions.
 
+### Journal sync on macOS
+
+`fsync` on macOS leaves data in the drive's write cache. `PRAGMA fullfsync`
+makes SQLite sync with `F_FULLFSYNC`, which flushes that cache
+([#121](https://github.com/hugoferreira/airc/issues/121)). It adds about
+4 ms to each commit on the machine below.
+
+Apple M4 Max, internal SSD, APFS, macOS 27.3, rustc 1.100.1, release
+profile, on AC power. Other work ran throughout, with load averages of
+13–277, so the tail figures are noisy.
+
+`benchmark_full_sync` alternates the setting within one build. Entries are
+4 KiB. The ranges are the medians of three runs:
+
+| Operation | Without | With |
+|---|---:|---:|
+| Append of one entry | 82–85 µs | 4.2–4.3 ms |
+| Append of 64 entries in one commit | 0.59–0.63 ms | 6.2–6.6 ms |
+| Checkpoint | 0.13–0.15 ms | 4.3–4.7 ms |
+| Compaction | 0.98–1.02 ms | 12.7–13.3 ms |
+
+The remaining rows compare `e0e13846` with `420a374b`, three runs each in
+the order A/B/B/A/A/B:
+
+| Workload | Without | With |
+|---|---:|---:|
+| `message_send` through the local API, median | 0.16–0.20 ms | 4.0–4.2 ms |
+| `message_send`, 99th percentile | 0.6–5.0 ms | 16–61 ms |
+| 5,000 messages, one commit each, total | 0.47–0.82 s | 20.0–23.0 s |
+| Catch-up of 4,000 messages, two loopback daemons | 3.16–3.18 s | 3.17–3.45 s |
+
+Appends hold the caller's thread, so a daemon that commits once per event
+is limited to about 200–250 commits per second. Catch-up of 10 messages took
+1.63–1.80 s, and the script polls every 0.25 s, so the last row cannot
+resolve a small difference. Reads showed no consistent change. No
+measurement cut the power. External drives, battery power, iOS and a
+mailbox with many writers were not measured.
+
 ### Journal replay and writes
 
 The baseline was `f088c1ad` on an Apple M1 Pro, macOS 27.2.1, arm64,
