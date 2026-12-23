@@ -4,6 +4,9 @@
 
 Proposed on 2026-12-10. Implemented in the timeline and thread message
 renderer. [Desktop reference](../gui-messages.md#checklists-and-tables)
+On 2026-12-22 the owner confirmed the rule from the review of
+[#138](https://github.com/hugoferreira/airc/pull/138): a column with no
+number among its body cells is not numeric.
 
 ## Context
 

@@ -115,7 +115,13 @@ repeated envelope, and 8,000 messages catch up in two rounds instead of
 without it, the time the receiver's quota allows. Its remaining checks
 are an idle measurement, scenarios for moving windows and large entries,
 and release daemons over a controlled link, an iroh relay and a
-restarted mailbox. Follow with attachment
+restarted mailbox. The
+[amendment](adr/0086-paced-catch-up.md#amendment-a-send-ends-when-the-receiver-acknowledges-it)
+accepted on 2026-12-22 ends a send on acknowledgement, which brought a
+returning member over a relay at 131,072 bytes per second from 7 to 120
+of 120 recent messages read in 30 s. Its bound of 64 KiB in flight per
+peer caps throughput on a link with latency, the check still open in
+[#77](https://github.com/hugoferreira/airc/issues/77). Follow with attachment
 upload through verified retrieval on a second peer.
 
 [ADR 0085](adr/0085-continuous-history-scrolling.md) proposes continuous

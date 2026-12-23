@@ -11,9 +11,10 @@ catch-up results of
 [ADR 0084](0084-end-to-end-performance.md#catch-up-results). No step
 changes the wire format.
 
-A [proposed amendment](#proposed-amendment-a-send-ends-when-the-receiver-acknowledges-it)
-of 2026-12-22 ends a send when the receiver acknowledges it, not when
-QUIC accepts it.
+An [amendment](#amendment-a-send-ends-when-the-receiver-acknowledges-it),
+accepted on 2026-12-22 and implemented in
+[#140](https://github.com/hugoferreira/airc/pull/140), ends a send when
+the receiver acknowledges it, not when QUIC accepts it.
 
 The first revision added a `More` frame so that the receiver could
 request the next response. Review found that design unsound, as listed
@@ -261,10 +262,11 @@ refuses.
 - **Inferring "more" from 256 received entries.** It needs no frame, but
   has the same problems with dropped entries and page identity.
 
-## Proposed amendment: a send ends when the receiver acknowledges it
+## Amendment: a send ends when the receiver acknowledges it
 
 Proposed on 2026-12-22 for [#134](https://github.com/hugoferreira/airc/issues/134).
-Not accepted.
+Accepted on 2026-12-22. Implemented in
+[#140](https://github.com/hugoferreira/airc/pull/140).
 
 ### Finding
 

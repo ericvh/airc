@@ -141,7 +141,10 @@ measurements include time before an agent observes the request.
 
 The adapter report separately estimates responses from the launcher's
 observation to the next post, regardless of reply links. It scans all
-history for round trips and needs `arrived_ms` for them. Where available,
+history for round trips and needs `arrived_ms` for them. Each logged arrival
+is counted once: as a response, as unanswered, or as `history_unavailable`
+when the daemon no longer returns its entry in the main stream. The JSON
+report lists the message IDs of each outcome. Where available,
 `python3 scripts/examples/wake_report.py --combine wake-*.json` estimates
 two-way delivery from matching round trips and observed responses. Keep
 these estimates separate from the manual comparison.
