@@ -55,6 +55,28 @@ class ReportTests(TestCase):
         self.assertEqual((row["other_tokens"], row["other_tokens_missing"]), (0, 1))
         self.assertEqual(row["empty_wakeups"], 1)
 
+    def test_an_arrival_missing_from_history_is_unavailable(self):
+        events = [self.events[0], {"t": 101, "event": "arrival", "message": "m1"}]
+        row = session(events, lambda channel: [])
+        self.assertEqual((row["arrivals"], row["responses"], row["unanswered"],
+                          row["history_unavailable"]), (1, 0, 0, 1))
+        self.assertEqual(row["history_unavailable_list"], ["m1"])
+        self.assertIsNone(row["response_median_s"])
+
+    def test_every_arrival_has_one_outcome(self):
+        # m1 is answered, m2 and m3 are readable without a later reply, m4
+        # is no longer in the history the daemon returns.
+        events = self.events + [{"t": 401, "event": "arrival", "message": "m4"}]
+        row = session(events, self.channel.get)
+        self.assertEqual(row["arrivals"], 4)
+        self.assertEqual([r["message"] for r in row["response_list"]], ["m1"])
+        self.assertEqual(row["unanswered_list"], ["m2", "m3"])
+        self.assertEqual(row["history_unavailable_list"], ["m4"])
+        self.assertEqual(row["responses"] + row["unanswered"] + row["history_unavailable"],
+                         row["arrivals"])
+        # Latency covers responses only.
+        self.assertEqual((row["response_median_s"], row["response_max_s"]), (11.0, 11.0))
+
     def test_a_log_without_a_binding_has_no_row(self):
         self.assertIsNone(session(self.events[1:], self.channel.get))
 
