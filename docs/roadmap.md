@@ -58,7 +58,7 @@ similar impact, finish the work closest to verified completion first.
 | Order | ADR | Impact | Progress | Next milestone |
 |---|---|---|---|---|
 | 1 | [0075 Archive and deletion](adr/0075-owner-channel-archive-and-deletion.md) | **Critical**. Older copies can retain deleted content. | Clients distinguish proof receipt from signed archive and deletion claims. Neither establishes erasure. A [simulated partition](../crates/node/tests/features/sim/lifecycle/partition.feature) verified that a member and mailbox resolve competing archives and prefer deletion with the owner offline. A [former member](../crates/node/tests/features/sim/lifecycle/exchange.feature) at a new simulated endpoint received deletion from a restarted reader with the owner offline. With [key delivery before or after deletion](../crates/node/tests/features/sim/recovery/history.feature), a recovered device refused deleted source history and retained the signed successor delivery through incremental checkpoint replay. Deletion also stopped a multipart import after the first part. The device refused the manifest and all parts before and after journal replay. With both manifests missing, the [restarted daemon](../crates/daemon/tests/backup.rs) removed the deleted group’s intact part even when a damaged part sorted first. Backup resumed after repair and cleanup. With only live imports left, stopped backup identified a truncated part and created no destination until repair. Both running and stopped backups preserved the live group’s part byte for byte. Loopback checks covered archive backfill, restores on both sides of deletion and [mixed-version deletion](adr/0075-owner-channel-archive-and-deletion.md#verification) with either peer upgrading. Loopback tests verified recovery on both sides of tombstone commit and after the purge checkpoint. [Full and compact invitations](adr/0075-owner-channel-archive-and-deletion.md#proof-only-invitations) stayed pending with another holder online until the issuer returned. Deletion cleared join progress and stale records blocked backup. After deletion and restart, the issuer removed the expired compact verifier and served the proof through a second invitation. With the issuer offline, the invitee discarded the expired compact token and retained the pending archive across restart. A CLI backup racing deletion captured the open group or returned a retryable error. A [sponsored mailbox](adr/0075-owner-channel-archive-and-deletion.md#peer-delivery-and-durable-backfill) at its storage ceiling accepted deletion and delivered it after restart with the owner offline. [Daemon check](daemon.md#backup-and-restore) flags ambiguous temporary files for manual review. | The packaged CLI upgrade, authority cases, archive cuts and power loss have evidence in PRs [#114](https://github.com/hugoferreira/airc/pull/114), [#118](https://github.com/hugoferreira/airc/pull/118), [#117](https://github.com/hugoferreira/airc/pull/117), [#120](https://github.com/hugoferreira/airc/pull/120) and [#122](https://github.com/hugoferreira/airc/pull/122). Decide `fullfsync` on macOS ([#121](https://github.com/hugoferreira/airc/issues/121)). |
-| 2 | [0078 Private DM references](adr/0078-private-references-and-introductions.md) | **Critical**. Protect third-party identity keys in DMs. | The node filters keys on sends and edits. Both desktops highlighted signed references with the third participant offline. Revocation and ambiguous names kept new references plain. [Recipient journals](adr/0078-private-references-and-introductions.md#recipient-journal) recovered consent and contacts. The chosen identities exchanged simulated DMs in all three suites. A [provisioned private identity](adr/0078-private-references-and-introductions.md#private-identity-provisioning) recovered its peer contact from backup and exchanged DMs over loopback. | A field run across three NATs passed the introduction, reference capture, loss series and Linux desktop checklist ([evidence](adr/0078-private-references-and-introductions.md#verification)). Next: route hints ([ADR 0094](adr/0094-route-hints-in-introduced-contacts.md)), composer suggestions ([#123](https://github.com/hugoferreira/airc/issues/123)) and the macOS package. |
+| 2 | [0078 Private DM references](adr/0078-private-references-and-introductions.md) | **Critical**. Protect third-party identity keys in DMs. | The node filters keys on sends and edits. Both desktops highlighted signed references with the third participant offline. Revocation and ambiguous names kept new references plain. [Recipient journals](adr/0078-private-references-and-introductions.md#recipient-journal) recovered consent and contacts. The chosen identities exchanged simulated DMs in all three suites. A [provisioned private identity](adr/0078-private-references-and-introductions.md#private-identity-provisioning) recovered its peer contact from backup and exchanged DMs over loopback. | A field run across three NATs passed the introduction, reference capture, loss series and Linux desktop checklist ([evidence](adr/0078-private-references-and-introductions.md#verification)). Route hints ([ADR 0094](adr/0094-route-hints-in-introduced-contacts.md)) passed the same topology, and the composer suggests participants of unopened groups ([#128](https://github.com/hugoferreira/airc/pull/128)). Next: the macOS package. |
 | 3 | [0071 GitLab admission](adr/0071-company-gitlab-channel-admission.md) | **Medium**. Teams using GitLab need operator review. Ordinary grants and invitations remain available. | [PR #6](https://github.com/hugoferreira/airc/pull/6) includes a live rehearsal of the version 2 workflow at `341277f32b1c`. | Verify the integrated build with the changes to challenge replacement and final review before deployment. |
 
 A member running 0.3.0 was offline when the upgraded owner deleted the
@@ -117,16 +117,19 @@ transit and continues responses when a queue drains, without changing the
 wire format. In the simulator a returning member at 128 KiB/s receives no
 repeated envelope, and 8,000 messages catch up in two rounds instead of
 19. Release daemons over loopback took 344 s for 15,000 messages with or
-without it, the time the receiver's quota allows. Its remaining checks
-are an idle measurement, scenarios for moving windows and large entries,
-and release daemons over a controlled link, an iroh relay and a
-restarted mailbox. The
+without it, the time the receiver's quota allows. Node scenarios now cover moving
+windows, more than four pages and 128 subscriptions, entries over
+100 KiB, revocation, a stalled peer, and per-peer state that expires
+once no rule uses it ([#153](https://github.com/hugoferreira/airc/pull/153)).
+Its remaining checks are an idle measurement, the daemon and mailbox
+checks, and release daemons over an iroh relay and a restarted mailbox. The
 [amendment](adr/0086-paced-catch-up.md#amendment-a-send-ends-when-the-receiver-acknowledges-it)
 accepted on 2026-12-22 ends a send on acknowledgement, which brought a
 returning member over a relay at 131,072 bytes per second from 7 to 120
 of 120 recent messages read in 30 s. Its bound of 64 KiB in flight per
-peer caps throughput on a link with latency, the check still open in
-[#77](https://github.com/hugoferreira/airc/issues/77). Follow with attachment
+peer caps throughput on a link with latency: 20 % of a 1 MiB/s link at
+200 ms one-way delay. Whether the bound follows the bandwidth-delay
+product is open in [#154](https://github.com/hugoferreira/airc/issues/154). Follow with attachment
 upload through verified retrieval on a second peer.
 
 [ADR 0085](adr/0085-continuous-history-scrolling.md) proposes continuous
@@ -608,10 +611,14 @@ cannot guarantee simultaneous receipt. See [ADR 0078](adr/0078-private-reference
 for the verification checklist.
 
 The daemon syncs with an introduced contact's endpoint while its endpoint
-claim is current. [ADR 0094](adr/0094-route-hints-in-introduced-contacts.md)
-adds signed relay hints that an introducee shares only by consent. Without
-hints the dial relies on discovery, and without discovery the pair needs
-an out-of-band peer address before its first DM.
+claim is current ([#151](https://github.com/hugoferreira/airc/pull/151)).
+[ADR 0094](adr/0094-route-hints-in-introduced-contacts.md), implemented,
+adds signed relay hints that an introducee shares only by consent at the
+accept step; a recipient dials only through hinted relays it is
+configured with. In the field run across three NATs every consenting pair
+delivered its first DM over the relay within 0.2 s without a peer address.
+Without hints the dial relies on discovery, and without discovery the pair
+needs an out-of-band peer address before its first DM.
 
 ### MCP message delivery
 
