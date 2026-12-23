@@ -11,9 +11,10 @@ catch-up results of
 [ADR 0084](0084-end-to-end-performance.md#catch-up-results). No step
 changes the wire format.
 
-A [proposed amendment](#proposed-amendment-a-send-ends-when-the-receiver-acknowledges-it)
-of 2026-12-22 ends a send when the receiver acknowledges it, not when
-QUIC accepts it.
+An [amendment](#amendment-a-send-ends-when-the-receiver-acknowledges-it),
+accepted on 2026-12-22 and implemented in
+[#140](https://github.com/hugoferreira/airc/pull/140), ends a send when
+the receiver acknowledges it, not when QUIC accepts it.
 
 The first revision added a `More` frame so that the receiver could
 request the next response. Review found that design unsound, as listed
@@ -278,10 +279,11 @@ refuses.
 - **Inferring "more" from 256 received entries.** It needs no frame, but
   has the same problems with dropped entries and page identity.
 
-## Proposed amendment: a send ends when the receiver acknowledges it
+## Amendment: a send ends when the receiver acknowledges it
 
 Proposed on 2026-12-22 for [#134](https://github.com/hugoferreira/airc/issues/134).
-Not accepted.
+Accepted on 2026-12-22. Implemented in
+[#140](https://github.com/hugoferreira/airc/pull/140).
 
 ### Finding
 
@@ -363,6 +365,60 @@ With tracing, every bulk datagram was on the link alone, in the order the
 node queued it, and Bob read it about 40 ms before its acknowledgement
 arrived. No summary in the window marked an entry lost.
 
+### Link with latency
+
+The bound caps catch-up throughput on a link with latency. Nearly every
+bulk datagram exceeds 64 KiB, so the bound sends one datagram per round
+trip and the link idles while its acknowledgement returns.
+
+Release daemons at `dbf2482b`, the field topology and the workload of
+[ADR 0084](0084-end-to-end-performance.md#catch-up-results), freshly
+seeded with that build, source Alice. Bob's router adds the one-way delay
+in each direction, so the round trip is twice the delay plus the
+unshaped hops on one host. The netem queue is 64 packets plus the
+packets in the delay line. Catch-up time runs from the first to the last
+stored envelope at Bob, from its `airc_node::node::sync` debug log.
+Throughput is Bob's received bytes over that time. Medians of three
+alternating runs at 1,048,576 bytes per second and two at 524,288, range
+in brackets, 45 s window, 1-minute load 0.47–1.47:
+
+| One-way delay | 64 KiB per round trip | 1,048,576 B/s: catch-up | Throughput | 524,288 B/s: catch-up | Throughput |
+|---:|---:|---:|---:|---:|---:|
+| 0 | | 6.53 s (6.46–6.72) | 956 KB/s, 91% | 12.83 s (12.82–12.84) | 488 KB/s, 93% |
+| 20 ms | 1.64 MB/s | 8.42 s (8.39–8.45) | 758 KB/s, 72% | 14.79 s (14.77–14.81) | 432 KB/s, 82% |
+| 50 ms | 655 KB/s | 11.90 s (11.85–11.97) | 538 KB/s, 51% | 18.19 s (18.18–18.20) | 353 KB/s, 67% |
+| 100 ms | 328 KB/s | 16.96 s (16.75–17.01) | 380 KB/s, 36% | 24.71 s (24.63–24.80) | 261 KB/s, 50% |
+| 200 ms | 164 KB/s | 30.47 s (30.46–30.57) | 213 KB/s, 20% | 35.45 s (35.36–35.54) | 185 KB/s, 35% |
+
+Every run stored all 1,453 envelopes, held all 1,338 entries and all 120
+recent messages before the cutoff, and verified the four attachments
+after the reconnect. One run at 524,288 bytes per second and 200 ms
+received 4 repeated envelopes; the others none. The first recent message
+was readable at 1.03–1.36 s up to 100 ms and at 2.39–2.62 s at 200 ms.
+
+Catch-up time grows linearly with the round trip at both rates: it
+exceeds the time at zero delay by 47 to 60 round trips, against 45 to 47
+datagrams that carry envelopes. Each datagram therefore costs its transmission time plus
+one round trip, whatever the link's bandwidth-delay product. At 20 ms the
+product is 42 KB at 1,048,576 bytes per second, below 64 KiB, and the
+link still carried 72% of its rate. Throughput exceeds 64 KiB per round
+trip at 200 ms, and at 100 ms at the higher rate, because a datagram
+larger than 64 KiB is sent whole.
+
+QUIC congestion control does not explain the cap. The 0.5.1 build, whose sends end when QUIC accepts
+them, put 0.93–0.96 MB/s on the same link between 5 s and 10 s at 200 ms,
+two runs, and stored all 1,453 envelopes in 21.2 s and 27.6 s, against
+30.5 s with this rule. 0.5.1 received 3,154 envelopes for them (54%
+repeats), this rule 1,453.
+
+A bound that does not cap a single peer's throughput keeps sending while
+the bytes not yet acknowledged are under the link's bandwidth-delay
+product plus one datagram: at 1,048,576 bytes per second and a 400 ms
+round trip, about 420 KB plus the largest datagram, up to 300 KB here.
+
+Raw results, logs and the fixture are on the test host under
+`~/airc-catchup/latency/`.
+
 ### Consequences of the amendment
 
 - A peer's throughput is at most its bytes in flight per round trip:
@@ -370,9 +426,10 @@ arrived. No summary in the window marked an entry lost.
   delay. Most bulk datagrams here are 45 to 300 KB, so one is on the
   link at a time. At 131,072 bytes per second the window carried at least
   as many bytes as in the 0.5.1 runs. At 524,288 bytes per second the backlog arrived at about
-  two thirds of the link rate. On a link whose bandwidth-delay product
-  exceeds 64 KiB the bound caps throughput; the open check of a link with
-  latency under [Verification](#verification) applies to this rule.
+  two thirds of the link rate. On a link with latency the bound caps
+  throughput: each datagram adds a round trip, so at 1,048,576 bytes per
+  second a 100 ms round trip leaves 51% of the rate and 400 ms 20%, as
+  measured under [Link with latency](#link-with-latency).
 - A push or control frame waits for at most the datagram on the link.
 - Each send lasts one round trip longer, and a send to a peer that
   stopped answering lasts until the connection's idle timeout or the
@@ -469,11 +526,15 @@ Recorded:
   footprint 7.9 MB in both. The hub sent 8 sync frames in 24 s before and
   4 after, since counter-summaries to a peer it had just summarized are
   no longer sent.
+- A link with latency, with sends that end on acknowledgement: the bound
+  caps throughput, to 51% of 1,048,576 bytes per second at a 100 ms round
+  trip and 20% at 400 ms, as listed under
+  [Link with latency](#link-with-latency).
 
 Required before acceptance:
 
-- A link with latency on which a send ends only after the round trip, to
-  check that 64 KiB in flight does not cap throughput.
+- A decision on the cap measured on a link with latency: a bound that
+  follows the bandwidth-delay product, or the cap accepted.
 - Daemon and mailbox checks: push and fork latency during a bulk
   response, queue memory with a stalled peer, mailbox fairness between two
   members, and catch-up while ADR 0038 holds the sender's endpoint.

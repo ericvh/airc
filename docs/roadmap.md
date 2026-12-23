@@ -27,6 +27,11 @@ times classic, against 2). Their routes are under its
 sync batch's entries one at a time, a `Signed` that shares a run's
 signature, and a replay that admits without decrypting, whose hybrid part
 needs a body format without the author's key in the associated data.
+Messages written one per request, as MCP `send` and the desktop write
+them, are still signed one by one:
+[ADR 0091](adr/0091-late-runs-and-grouped-writes.md), accepted and not
+yet implemented, signs late runs over them after they are sent and groups
+writes that arrive together.
 
 [Sync pacing](adr/0086-paced-catch-up.md) (0086) comes first: its steps
 are implemented and the checks before acceptance remain. Beyond 4,096
@@ -115,7 +120,13 @@ repeated envelope, and 8,000 messages catch up in two rounds instead of
 without it, the time the receiver's quota allows. Its remaining checks
 are an idle measurement, scenarios for moving windows and large entries,
 and release daemons over a controlled link, an iroh relay and a
-restarted mailbox. Follow with attachment
+restarted mailbox. The
+[amendment](adr/0086-paced-catch-up.md#amendment-a-send-ends-when-the-receiver-acknowledges-it)
+accepted on 2026-12-22 ends a send on acknowledgement, which brought a
+returning member over a relay at 131,072 bytes per second from 7 to 120
+of 120 recent messages read in 30 s. Its bound of 64 KiB in flight per
+peer caps throughput on a link with latency, the check still open in
+[#77](https://github.com/hugoferreira/airc/issues/77). Follow with attachment
 upload through verified retrieval on a second peer.
 
 [ADR 0085](adr/0085-continuous-history-scrolling.md) proposes continuous
@@ -595,6 +606,12 @@ A primary contact survives the delivery window. Private installation must
 finish before expiry. Delivery is independently retried on each leg and
 cannot guarantee simultaneous receipt. See [ADR 0078](adr/0078-private-references-and-introductions.md#verification)
 for the verification checklist.
+
+An introduced contact carries no route. Without discovery the pair needs an
+out-of-band peer address before its first DM.
+[ADR 0094](adr/0094-route-hints-in-introduced-contacts.md), accepted and not
+yet implemented, adds signed relay hints that an introducee shares only by
+consent.
 
 ### MCP message delivery
 

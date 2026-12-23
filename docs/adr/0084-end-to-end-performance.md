@@ -170,7 +170,7 @@ probable effect is that both copies share the link and datagrams finish
 late and together, where the simulator delivers each datagram whole in
 send order. Stream tracing confirmed this, except that up to 84 streams,
 not 16, were open at once; the
-[proposed amendment of ADR 0086](0086-paced-catch-up.md#proposed-amendment-a-send-ends-when-the-receiver-acknowledges-it)
+[amendment of ADR 0086](0086-paced-catch-up.md#amendment-a-send-ends-when-the-receiver-acknowledges-it)
 records the trace and the runs with sends that end on acknowledgement. Single
 supplementary runs from Alice: at 262,144 bytes per second the first
 recent message was readable at 4.96 s and all 120 by the cutoff, with
