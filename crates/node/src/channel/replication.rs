@@ -533,11 +533,7 @@ impl Channel {
                 return false;
             }
             let ordinary = |this: &mut Self| {
-                this.entries[id]
-                    .envelope
-                    .sub
-                    .as_ref()
-                    .map_or(theirs.main, |sub| theirs.subscribed.contains(sub))
+                theirs.asks_for(this.entries[id].envelope.sub.as_ref())
                     && (readers.iter().any(|reader| this.sent_to(reader, id))
                         || seat.is_some_and(|content| this.sent_to_seat(content, id)))
             };

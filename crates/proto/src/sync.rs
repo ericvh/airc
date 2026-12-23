@@ -240,6 +240,13 @@ impl Summary {
             bare: Vec::new(),
         }
     }
+
+    /// Whether this page asks for entries of the sub-channel `sub`, or of
+    /// the main stream when there is none.
+    #[must_use]
+    pub fn asks_for(&self, sub: Option<&MsgId>) -> bool {
+        sub.map_or(self.main, |sub| self.subscribed.contains(sub))
+    }
 }
 
 /// Request to be admitted to a group channel, sent to the endpoint of a

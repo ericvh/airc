@@ -945,8 +945,11 @@ byte comes first, followed by the encoding.
   channel that may still be in transit, and fills with others
   ([ADR 0086](adr/0086-paced-catch-up.md)). An entry is offered again
   once the peer reports holding it, or once two of the peer's summaries
-  cover its position without reporting it; all of them are offered again
-  30 s after the oldest was sent. While 4,096 or more such entries are
+  ask for it without reporting it; all of them are offered again
+  30 s after the oldest was sent. A page asks for the entries of its
+  window in the streams it names, and a mailbox's page for all of them.
+  An entry pushed to a peer that already has entries in transit or an
+  unfinished page in the channel is passed over in the same way. While 4,096 or more such entries are
   remembered for a peer and channel, responses there carry no further
   entries. The conflicting envelopes that prove a fork are never passed
   over.

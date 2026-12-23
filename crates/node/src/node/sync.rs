@@ -234,8 +234,8 @@ const MAX_PENDING_PAGES: usize = 16;
 /// further entries are sent to it in that channel until some leave. One
 /// response can pass the bound by at most [`crate::MAX_SYNC_RESPONSE`].
 pub const MAX_IN_TRANSIT: usize = 4_096;
-/// Summaries of a peer that cover an entry's position without reporting
-/// it, after which the entry counts as lost and is offered again.
+/// Summaries of a peer that ask for an entry without reporting it, after
+/// which the entry counts as lost and is offered again.
 const LOST_AFTER_SUMMARIES: u8 = 2;
 
 /// A peer's summary page whose response was full or held back, answered
@@ -251,18 +251,40 @@ pub(super) struct KeptPage {
 }
 
 /// Entries sent to one peer in one channel that later responses to it pass
-/// over while they may still be in transit (ADR 0086). An entry leaves
-/// when the peer reports holding it, when [`LOST_AFTER_SUMMARIES`] of its
-/// summaries cover the entry's position without reporting it, or with
-/// every other entry [`IN_TRANSIT_MS`] after the oldest was sent.
+/// over while they may still be in transit (ADR 0086): those of responses,
+/// and those pushed while the peer catches up. An entry leaves when the
+/// peer reports holding it, when [`LOST_AFTER_SUMMARIES`] of its summaries
+/// ask for it without reporting it, or with every other entry
+/// [`IN_TRANSIT_MS`] after the oldest was sent.
 pub(super) struct InTransit {
     /// What `missing_for` passes over and adds to.
     sent: BTreeSet<MsgId>,
-    /// Position of each sent entry and the summaries since that covered it.
-    positions: BTreeMap<MsgId, (PublicKey, u64, u8)>,
+    /// Where each sent entry belongs and the summaries since that asked
+    /// for it.
+    positions: BTreeMap<MsgId, SentEntry>,
     /// When the oldest entry in `sent` was sent, or when `sent` was last
     /// found empty.
     since_ms: u64,
+}
+
+/// Where an entry in transit belongs, and how often the peer has asked for
+/// it since it was sent.
+struct SentEntry {
+    author: PublicKey,
+    seq: u64,
+    sub: Option<MsgId>,
+    asked: u8,
+}
+
+impl SentEntry {
+    fn new(envelope: &Envelope) -> Self {
+        Self {
+            author: envelope.author.clone(),
+            seq: envelope.seq,
+            sub: envelope.sub.clone(),
+            asked: 0,
+        }
+    }
 }
 
 impl InTransit {
@@ -283,7 +305,13 @@ impl InTransit {
 
     /// Prepares for a response to `summary`: drops entries the peer now
     /// holds or has lost, and all of them once the oldest is old.
-    fn prune(&mut self, summary: &Summary, now_ms: u64) -> Pruned {
+    ///
+    /// The pages of one round that split a peer's subscriptions share a
+    /// window, and each entry is asked for by one of them, so a round
+    /// counts once towards the loss of an entry. With `every_stream`, for a
+    /// mailbox, which is sent sub-channels it does not name, each page asks
+    /// for every entry of its window.
+    fn prune(&mut self, summary: &Summary, every_stream: bool, now_ms: u64) -> Pruned {
         let mut pruned = Pruned::default();
         if self.expired(now_ms) {
             pruned.expired = self.sent.len();
@@ -291,17 +319,23 @@ impl InTransit {
             self.positions.clear();
         }
         let sent = &mut self.sent;
-        self.positions.retain(|id, (author, seq, seen)| {
-            if !summary.window.contains(author, *seq) {
+        self.positions.retain(|id, entry| {
+            if !summary.window.contains(&entry.author, entry.seq) {
                 return true;
             }
             let held = summary
                 .have
                 .iter()
-                .find(|log| &log.author == author)
-                .is_some_and(|log| log.ranges.iter().any(|(a, b)| (*a..=*b).contains(seq)));
-            *seen += 1;
-            let keep = !held && *seen < LOST_AFTER_SUMMARIES;
+                .find(|log| log.author == entry.author)
+                .is_some_and(|log| {
+                    log.ranges
+                        .iter()
+                        .any(|(a, b)| (*a..=*b).contains(&entry.seq))
+                });
+            if every_stream || summary.asks_for(entry.sub.as_ref()) {
+                entry.asked += 1;
+            }
+            let keep = !held && entry.asked < LOST_AFTER_SUMMARIES;
             if !keep {
                 sent.remove(id);
                 if held {
@@ -339,10 +373,22 @@ impl InTransit {
             if !self.positions.contains_key(id)
                 && let Some(entry) = replica.entry(id)
             {
-                let envelope = &entry.envelope;
                 self.positions
-                    .insert(id.clone(), (envelope.author.clone(), envelope.seq, 0));
+                    .insert(id.clone(), SentEntry::new(&entry.envelope));
             }
+        }
+    }
+
+    /// Records an entry pushed at `now_ms`, unless the bound is reached.
+    fn pushed(&mut self, id: &MsgId, envelope: &Envelope, now_ms: u64) {
+        if self.full() {
+            return;
+        }
+        if self.sent.is_empty() {
+            self.since_ms = now_ms;
+        }
+        if self.sent.insert(id.clone()) {
+            self.positions.insert(id.clone(), SentEntry::new(envelope));
         }
     }
 }
@@ -859,7 +905,7 @@ impl Node {
                     .in_transit
                     .entry((from.clone(), summary.channel.clone()))
                     .or_insert_with(|| InTransit::new(now_ms));
-                pruned = transit.prune(summary, now_ms);
+                pruned = transit.prune(summary, mailbox.is_active(), now_ms);
                 transit.pacing()
             } else {
                 Pacing::Unpaced
@@ -1231,6 +1277,33 @@ impl Node {
                 }
             }
             if !readable.is_empty() {
+                // While the peer catches up, its summaries do not yet report
+                // a push it holds back, and later responses pass it over. A
+                // push to any other peer is not recorded: if it is lost, the
+                // peer's next summary brings it again.
+                let key = (peer.clone(), channel.clone());
+                let kept = self
+                    .pending_pages
+                    .get(peer)
+                    .is_some_and(|pages| pages.iter().any(|page| page.summary.channel == *channel));
+                let transit = if kept {
+                    Some(
+                        self.in_transit
+                            .entry(key)
+                            .or_insert_with(|| InTransit::new(now_ms)),
+                    )
+                } else {
+                    self.in_transit
+                        .get_mut(&key)
+                        .filter(|transit| !transit.expired(now_ms))
+                };
+                if let Some(transit) = transit {
+                    for &index in &positions {
+                        if let Some(entry) = replica.entry(&ids[index]) {
+                            transit.pushed(&ids[index], &entry.envelope, now_ms);
+                        }
+                    }
+                }
                 out.push((peer.clone(), positions, envelope_batches(readable)));
             }
         }

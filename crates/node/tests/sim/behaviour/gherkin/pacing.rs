@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::catch_up::{BYTES_PER_PEER, QUEUED_BYTES_PER_PEER, SEND_TIMEOUT_MS, SYNC_INTERVAL_MS};
-use airc_node::{SendClass, SendQueues};
+use airc_node::SendQueues;
 use airc_proto::LogWindow;
 use airc_proto::limits;
 
@@ -11,9 +11,8 @@ use airc_proto::limits;
 #[derive(Default)]
 pub(super) struct Traffic {
     /// Envelopes delivered to each node, by signed payload, with the number
-    /// of copies, and those of them that responses carried.
+    /// of copies.
     delivered: BTreeMap<PeerId, BTreeMap<Vec<u8>, usize>>,
-    answered: BTreeMap<PeerId, BTreeMap<Vec<u8>, usize>>,
     /// Envelopes each node queued for each peer: sender, then destination.
     queued: BTreeMap<(PeerId, PeerId), usize>,
     /// Pages each node summarized: window and subscriptions.
@@ -189,7 +188,6 @@ fn large_entry(s: &mut Scenario, holder: String, kib: usize) {
 /// A datagram queued by a node's driver, with the order it was queued in.
 struct Queued {
     order: u64,
-    class: SendClass,
     datagram: Datagram,
 }
 
@@ -197,7 +195,7 @@ struct Queued {
 enum Event {
     Round,
     Write,
-    Arrive(Datagram, SendClass),
+    Arrive(Datagram),
     /// A send from the first peer to the second of that many bytes ends.
     End(PeerId, PeerId, usize),
 }
@@ -266,7 +264,6 @@ impl Connection {
                 let bytes = outbound.datagram.bytes.len();
                 let queued = Queued {
                     order: self.sequence,
-                    class: outbound.class,
                     datagram: outbound.datagram,
                 };
                 items.push((other.clone(), outbound.class, bytes, queued));
@@ -295,25 +292,15 @@ impl Connection {
                 let took = self.rate.map_or(0, |rate| next.bytes as u64 * 1_000 / rate);
                 let done = (*busy).max(now) + took;
                 *busy = done;
-                self.at(done, Event::Arrive(datagram, next.packet.class));
+                self.at(done, Event::Arrive(datagram));
                 self.at(done, Event::End(peer.clone(), to, next.bytes));
             }
         }
     }
 
-    fn deliver(
-        &mut self,
-        world: &mut World,
-        datagram: Datagram,
-        class: SendClass,
-        traffic: &mut Traffic,
-    ) {
+    fn deliver(&mut self, world: &mut World, datagram: Datagram, traffic: &mut Traffic) {
         let now = world.now_ms;
         for payload in envelopes(&datagram) {
-            if class == SendClass::Bulk {
-                let answered = traffic.answered.entry(datagram.to.clone()).or_default();
-                *answered.entry(payload.clone()).or_default() += 1;
-            }
             let copies = traffic.delivered.entry(datagram.to.clone()).or_default();
             *copies.entry(payload).or_default() += 1;
         }
@@ -382,6 +369,10 @@ fn stay_connected(
         push: None,
         pushed: None,
     };
+    // What the nodes queued before the connection was for one that is gone.
+    for peer in &ends {
+        c.world.node(peer).take_outbox();
+    }
     connection.at(start, Event::Round);
     if !writer.is_empty() {
         connection.at(
@@ -411,8 +402,8 @@ fn stay_connected(
                 let pushed = c.world.nodes[peer].export(&c.id, &id).unwrap();
                 connection.pushed = Some(pushed.payload().to_vec());
             }
-            Event::Arrive(datagram, class) => {
-                connection.deliver(&mut c.world, datagram, class, &mut traffic);
+            Event::Arrive(datagram) => {
+                connection.deliver(&mut c.world, datagram, &mut traffic);
             }
             Event::End(sender, to, bytes) => {
                 connection
@@ -432,15 +423,10 @@ fn stay_connected(
     s.traffic = traffic;
 }
 
-#[then(regex = r"^(no envelope reached (\w+) twice|responses carried no envelope to (\w+) twice)$")]
-fn no_repeats(s: &mut Scenario, statement: String, any: String, answered: String) {
-    let receiver = if any.is_empty() { answered } else { any };
+#[then(regex = r"^no envelope reached (\w+) twice$")]
+fn no_repeats(s: &mut Scenario, receiver: String) {
     let peer = s.channel().participants[&receiver].0.clone();
-    let copies = if statement.starts_with("no envelope") {
-        s.traffic.delivered.get(&peer)
-    } else {
-        s.traffic.answered.get(&peer)
-    };
+    let copies = s.traffic.delivered.get(&peer);
     assert!(
         copies.is_some_and(|copies| !copies.is_empty()),
         "no envelope reached {receiver}"
