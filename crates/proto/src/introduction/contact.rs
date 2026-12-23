@@ -1,8 +1,17 @@
 //! The introducer attests to a one-use key. Only the chosen identity
 //! signs the contact and its endpoint. No primary delegation is included.
+//!
+//! Two versions of the chosen contact exist (ADR 0094). Version 1,
+//! [`Contact`], is the endpoint and keys. Version 2, [`HintedContact`],
+//! adds route hints: relay URLs signed with the rest. A contact without
+//! route hints is version 1, so version 2 always names at least one. The
+//! relay packet carries the version, 1 or 2, and binds it in the
+//! encryption's associated data. A contact has no field for a direct
+//! socket address.
 use super::{Binding, Choice, Leg, Offer};
 use crate::encoding::check_max;
 use crate::keys::{open_once, seal_once};
+use crate::text::AddressFault;
 use crate::{
     Error, Result, Signable, Signed, TransportBinding, TransportKind, decode_strict, encode, limits,
 };
@@ -51,36 +60,120 @@ impl Signable for Contact {
     }
 }
 
+/// Version 2 of the chosen contact: version 1 and its route hints, signed
+/// together by the chosen identity. The hints are claims, as the endpoint
+/// is. Released only under a request whose [`Request::route_hints`] is set.
+///
+/// [`Request::route_hints`]: super::Request::route_hints
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HintedContact {
+    /// The version 1 statement.
+    pub contact: Contact,
+    /// Distinct `http` or `https` relay URLs with a host: at least one, at
+    /// most [`limits::MAX_ROUTE_HINTS`], each at most
+    /// [`limits::MAX_ROUTE_HINT_BYTES`].
+    pub route_hints: Vec<String>,
+}
+
+impl Signable for HintedContact {
+    const DOMAIN: &'static str = "airc/introduction/chosen-contact/v2";
+    const MAX_PAYLOAD_BYTES: usize = limits::MAX_INTRODUCTION_BYTES;
+
+    fn signer(&self) -> &PublicKey {
+        &self.contact.route.identity
+    }
+
+    fn validate(&self, registry: &Registry) -> Result<()> {
+        self.contact.validate(registry)?;
+        if self.route_hints.is_empty() {
+            return Err(Error::Invalid("a hinted contact names no route hint"));
+        }
+        check_max(
+            "route hints",
+            limits::MAX_ROUTE_HINTS,
+            self.route_hints.len(),
+        )?;
+        for (i, hint) in self.route_hints.iter().enumerate() {
+            check_max("route hint", limits::MAX_ROUTE_HINT_BYTES, hint.len())?;
+            crate::text::http_address(hint).map_err(|fault| match fault {
+                AddressFault::Scheme => Error::Invalid("route hint is not HTTP or HTTPS"),
+                AddressFault::Shape => Error::Invalid("route hint is not a plain relay address"),
+            })?;
+            if self.route_hints[..i].contains(hint) {
+                return Err(Error::Invalid("duplicate route hint"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A version of the chosen-contact statement: [`Contact`] or
+/// [`HintedContact`].
+pub trait ChosenContact: Signable + sealed::Sealed {
+    /// The version 1 statement.
+    fn contact(&self) -> &Contact;
+    /// Route hints: none in version 1.
+    fn route_hints(&self) -> &[String];
+}
+
+impl ChosenContact for Contact {
+    fn contact(&self) -> &Contact {
+        self
+    }
+    fn route_hints(&self) -> &[String] {
+        &[]
+    }
+}
+
+impl ChosenContact for HintedContact {
+    fn contact(&self) -> &Contact {
+        &self.contact
+    }
+    fn route_hints(&self) -> &[String] {
+        &self.route_hints
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::Contact {}
+    impl Sealed for super::HintedContact {}
+}
+
 /// Private opening of a contact commitment. Persist only under encryption.
+/// `C` is the version of the contact: [`Contact`] unless it carries route
+/// hints.
 #[derive(Serialize, Deserialize)]
-pub struct Disclosure {
+#[serde(bound = "")]
+pub struct Disclosure<C = Contact> {
     /// Exact statement signed by the selected identity.
-    pub contact: Signed<Contact>,
+    pub contact: Signed<C>,
     /// Fresh local secret used to commit to that statement.
     pub salt: [u8; 32],
 }
 
-impl Disclosure {
+impl<C: ChosenContact> Disclosure<C> {
     /// Derives the public offer without disclosing the chosen identity.
     pub fn offer(&self, registry: &Registry) -> Result<Offer> {
         let contact = self.contact.open(registry)?.value;
         Offer::new(
-            contact.exchange,
+            contact.contact().exchange.clone(),
             &self.salt,
             &encode(&self.contact)?,
             registry,
         )
     }
 
-    fn verify(&self, expected: &Offer, expires_ms: u64, registry: &Registry) -> Result<Contact> {
-        let contact = self.contact.open(registry)?.value;
+    fn verify(&self, expected: &Offer, expires_ms: u64, registry: &Registry) -> Result<C> {
+        let opened = self.contact.open(registry)?.value;
+        let contact = opened.contact();
         if contact.exchange != expected.exchange || contact.route.not_after_ms != expires_ms {
             return Err(Error::Invalid(
                 "contact belongs to a different introduction",
             ));
         }
         expected.check_contact(&self.salt, &encode(&self.contact)?, registry)?;
-        Ok(contact)
+        Ok(opened)
     }
 }
 
@@ -106,7 +199,7 @@ impl Relay {
             bytes.len(),
         )?;
         let packet: Packet = decode_strict(bytes)?;
-        if packet.version != 1 {
+        if !matches!(packet.version, 1 | 2) {
             return Err(Error::Invalid("unsupported introduction relay version"));
         }
         Ok(Self(packet))
@@ -128,31 +221,43 @@ impl Leg<'_> {
     /// Seal the committed contact to the other participant after verifying
     /// the introducer's binding. The caller must first check durable consent
     /// and verify that private keys and endpoints were provisioned separately.
-    pub fn seal_contact(
+    /// A [`HintedContact`] needs a request with
+    /// [`Request::route_hints`](super::Request::route_hints) set.
+    pub fn seal_contact<C: ChosenContact>(
         &self,
         binding: &Signed<Binding>,
-        disclosure: &Disclosure,
+        disclosure: &Disclosure<C>,
         now_ms: u64,
         registry: &Registry,
         entropy: &mut dyn Entropy,
     ) -> Result<Relay> {
         let (own, peer) = self.verified_pair(binding, now_ms, registry)?;
-        let contact = disclosure.verify(&own.offer, own.request.expires_ms, registry)?;
+        let opened = disclosure.verify(&own.offer, own.request.expires_ms, registry)?;
+        let contact = opened.contact();
         if (own.choice == Choice::Primary) != (contact.route.identity == own.request.recipient)
             || contact.route.identity == own.request.introducer
         {
             return Err(Error::Invalid("contact differs from identity choice"));
         }
+        let version = if opened.route_hints().is_empty() {
+            1
+        } else if own.request.route_hints {
+            2
+        } else {
+            return Err(Error::Invalid(
+                "route hints not agreed for this introduction",
+            ));
+        };
         let (encapsulation, ciphertext) = seal_once(
             registry.get(peer.exchange.suite)?,
             CONTEXT,
             &peer.exchange,
-            &encode(&(1_u8, &own.offer, &peer))?,
+            &encode(&(version, &own.offer, &peer))?,
             &encode(disclosure)?,
             entropy,
         )?;
         let relay = Relay(Packet {
-            version: 1,
+            version,
             encapsulation,
             ciphertext,
         });
@@ -160,7 +265,10 @@ impl Leg<'_> {
         Ok(relay)
     }
 
-    /// Authenticate the opposite participant's exact signed contact.
+    /// Authenticate the opposite participant's exact signed contact and
+    /// return it with its route hints: none from a version 1 relay. A
+    /// version 2 relay needs a request with
+    /// [`Request::route_hints`](super::Request::route_hints) set.
     /// Never infer a reference permission or initiate a connection here.
     pub fn open_contact(
         &self,
@@ -169,28 +277,40 @@ impl Leg<'_> {
         secret: &KemSecretKey,
         now_ms: u64,
         registry: &Registry,
-    ) -> Result<Contact> {
+    ) -> Result<(Contact, Vec<String>)> {
         let relay = &relay.0;
         let (own, peer) = self.verified_pair(binding, now_ms, registry)?;
         let suite = registry.get(own.offer.exchange.suite)?;
         if suite.kem_public(secret)? != own.offer.exchange {
             return Err(Error::Invalid("wrong introduction exchange key"));
         }
+        if relay.version == 2 && !own.request.route_hints {
+            return Err(Error::Invalid(
+                "route hints not agreed for this introduction",
+            ));
+        }
         let plain = open_once(
             suite,
             CONTEXT,
             secret,
             &relay.encapsulation,
-            &encode(&(1_u8, &peer, &own.offer))?,
+            &encode(&(relay.version, &peer, &own.offer))?,
             &relay.ciphertext,
         )?;
-        let disclosure: Disclosure = decode_strict(&plain)?;
-        let contact = disclosure.verify(&peer, own.request.expires_ms, registry)?;
+        let (contact, route_hints) = if relay.version == 1 {
+            let disclosure: Disclosure = decode_strict(&plain)?;
+            let contact = disclosure.verify(&peer, own.request.expires_ms, registry)?;
+            (contact, Vec::new())
+        } else {
+            let disclosure: Disclosure<HintedContact> = decode_strict(&plain)?;
+            let hinted = disclosure.verify(&peer, own.request.expires_ms, registry)?;
+            (hinted.contact, hinted.route_hints)
+        };
         if contact.route.identity == own.request.recipient
             || contact.route.identity == own.request.introducer
         {
             return Err(Error::Invalid("invalid opposite introduction identity"));
         }
-        Ok(contact)
+        Ok((contact, route_hints))
     }
 }

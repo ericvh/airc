@@ -1,0 +1,11 @@
+--- a/crates/proto/src/introduction/contact.rs
++++ b/crates/proto/src/introduction/contact.rs
+@@ -284,7 +284,7 @@
+         if suite.kem_public(secret)? != own.offer.exchange {
+             return Err(Error::Invalid("wrong introduction exchange key"));
+         }
+-        if relay.version == 2 && !own.request.route_hints {
++        if relay.version == 2 && own.request.route_hints && !own.request.route_hints {
+             return Err(Error::Invalid(
+                 "route hints not agreed for this introduction",
+             ));

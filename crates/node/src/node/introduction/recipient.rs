@@ -702,7 +702,7 @@ impl Node {
                         request: &handle.signed,
                         decision: &a.decision,
                     };
-                    let contact =
+                    let (contact, _) =
                         leg.open_contact(&d.binding, relay, &secret, now_ms, &self.registry)?;
                     if d.received.as_ref().is_some_and(|held| held != &contact) {
                         return Err(Invalid("changed introduction contact").into());

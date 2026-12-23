@@ -1,0 +1,11 @@
+--- a/crates/proto/src/encoding.rs
++++ b/crates/proto/src/encoding.rs
+@@ -360,7 +360,7 @@
+     if decode_strict::<bool>(rest)? {
+         Ok((value, true))
+     } else {
+-        Err(Error::NonCanonical)
++        Ok((value, false))
+     }
+ }
+ 

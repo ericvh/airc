@@ -101,6 +101,32 @@ with a link to the Rust binding for each runner.
 | Then | `only the opposite recipient opens each relayed contact` | [Protocol](../behaviour/introduction.rs) |
 | Then | `a signed choice inconsistent with the committed identity prevents disclosure` | [Protocol](../behaviour/introduction.rs) |
 
+## Route hints in introduced contacts
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^route hints are allowed in (both requests\|the first request\|the second request)$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Given | `^(Charlie\|Bob)'s route hints are (.+)$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| When | `Charlie seals the contact for Bob` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| When | `^Charlie's relay is relabelled as version (\d+)$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^Bob opens Charlie's contact with (the\|no) route hints$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^Charlie's relay is version (\d+)$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `a changed route hint fails Charlie's signature` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^the hinted contact is refused: "([^"]+)"$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^the hinted contact is refused: the (.+) (?:is\|are) too large$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^sealing fails with "([^"]+)"$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `Bob cannot open Charlie's relay` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^Bob cannot open Charlie's relay: "([^"]+)"$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `the first decision starts the second request with route hints allowed` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Given | `^Bob advertises introductions in the (classic\|post-quantum\|hybrid) suite (with\|without) route hints$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^Alice opens Bob's advertisement (with\|without) route hints$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `Bob's advertisement is an introduction frame of version 1` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^the (request\|advertisement) with route hints opens with route hints$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^the (request\|advertisement) with route hints signed in the version 1 domain is refused$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^the (request\|advertisement) payload followed by the byte (\d+) is refused$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^a build before route hints refuses the (request\|advertisement) with route hints$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+| Then | `^this build writes and opens the recorded version 1 (first request\|second request\|contact\|relay\|advertisement)$` | [Protocol](../behaviour/introduction/route_hints.rs) |
+
 ## Message addressing and profiles
 
 | Keyword | Step or matcher | Binding |

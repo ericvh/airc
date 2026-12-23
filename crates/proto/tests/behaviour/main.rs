@@ -39,6 +39,7 @@ struct Protocol {
     revisions: Option<Box<revisions::Setup>>,
     runs: Option<runs::Case>,
     introduction: Option<Box<introduction::Case>>,
+    advertisement: Option<Box<introduction::Advertisement>>,
     digest: Option<airc_crypto::Digest>,
     lifecycle: Option<lifecycle::Case>,
     proof: Option<lifecycle_proof::Case>,

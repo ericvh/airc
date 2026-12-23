@@ -1,0 +1,10 @@
+--- a/crates/proto/src/introduction.rs
++++ b/crates/proto/src/introduction.rs
+@@ -397,7 +397,6 @@
+         || a.request.introducer != b.request.introducer
+         || a.request.recipient == b.request.recipient
+         || a.request.expires_ms != b.request.expires_ms
+-        || a.request.route_hints != b.request.route_hints
+         || a.request.nonce == b.request.nonce
+         || a.offer.exchange.suite != b.offer.exchange.suite
+         || a.offer.exchange == b.offer.exchange

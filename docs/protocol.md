@@ -366,6 +366,31 @@ signature and commitment, and checks the same expiry as the request.
 An endpoint still requires authentication on connection. A relay
 neither creates a channel nor authorises a reference to a primary key.
 
+[ADR 0094](adr/0094-route-hints-in-introduced-contacts.md) adds route
+hints in version 2 of three statements. Each version 1 encoding, ID and
+signature is unchanged, and a value without route hints is always
+version 1.
+
+- A request whose `route_hints` flag is set appends the flag to the
+  version 1 payload and is signed in `airc/introduction/request/v2`.
+  The introducer sets it in both requests or in neither; the bindings
+  refuse requests that differ. The second request inherits it.
+- A capability that states route-hint support appends the flag the same
+  way and is signed in `airc/introduction/capability/v2`. It travels in
+  frame version 1. A build that predates it refuses the payload's
+  trailing byte and drops the frame, so a sender also advertises
+  version 1.
+- A [`HintedContact`](../crates/proto/src/introduction/contact.rs) is
+  the version 1 contact and a list of relay URLs, signed together in
+  `airc/introduction/chosen-contact/v2`. It names at least one and at
+  most `MAX_ROUTE_HINTS` distinct URLs of at most
+  `MAX_ROUTE_HINT_BYTES` each. Each is `http` or `https` with a host and
+  without user information, query or fragment. It has no field for a
+  socket address. A version 2 relay carries it and authenticates the
+  version 2 in its associated data. The sender seals one, and the reader
+  opens one, only under a request that allows route hints. The reader
+  returns the hints with the contact, none from a version 1 relay.
+
 The [coordinator](adr/0078-private-references-and-introductions.md#coordinator-journal)
 records its decisions in a private journal row. The [recipient](adr/0078-private-references-and-introductions.md#recipient-journal)
 requires a [confirmation](../crates/proto/src/introduction/consent.rs)
@@ -391,7 +416,7 @@ reason an uncommitted exchange closed.
 
 No DM or sync frame carries this evidence. The [delivery family](../crates/proto/src/introduction/delivery.rs)
 uses tag `00 41 49 52 43 0b`, version 1 and a 64 KiB frame limit.
-A signed, one-minute capability binds the identity's KEM key to a
+A signed, one-minute capability, version 1 or 2, binds the identity's KEM key to a
 live transport endpoint. The daemon checks a signed sync binding for
 that same identity and endpoint and requires an existing direct
 relationship or current group membership. This routine advertisement
