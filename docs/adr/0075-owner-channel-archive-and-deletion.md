@@ -937,6 +937,15 @@ To repeat, set `AIRC_TEST_BEFORE_LIFECYCLE` to the absolute path of the
 0.3.0 executable and run
 `cargo test --locked -p airc-cli --test cli offline_member_learns_deletion_after_lifecycle_upgrade -- --ignored`.
 
+On 2026-12-22 the same test passed on macOS loopback with packaged
+executables only: the published 0.3.0 universal CLI and the published
+0.5.1 aarch64 CLI, each checked against the release's `SHA256SUMS.txt`.
+The test ran from the `v0.5.1` tag with `CARGO_BIN_EXE_airc` set to the
+packaged 0.5.1 executable. Since local API version 2 the current client
+refuses a 0.3.0 daemon, so each party now sends its commands with the
+client of the build that started its daemon. Before that change the test
+failed at the first command with `api_version`.
+
 Verify these cases before release.
 
 - In the node simulation, accept a creating owner's proof for a group
