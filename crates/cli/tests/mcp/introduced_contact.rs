@@ -439,18 +439,26 @@ fn approve(p: &Party, alice: &Party, request: &str) {
 fn live_exchange_needs_two_independent_trust_choices() {
     let (mut alice, bob, charlie) = trio();
     let first = pending(&charlie, &alice);
-    alice.json(&[
+    // The reverse order names the same pair, so it reports the exchange
+    // already open and starts nothing.
+    let again = [
         "contact",
         "introduce",
         &participant(&bob),
         &participant(&charlie),
-    ]);
+    ];
+    let repeated = alice.json(&again);
+    let outgoing = alice.json(&["contact", "introductions"])["outgoing"].clone();
+    assert_eq!(outgoing.as_array().unwrap().len(), 1);
     assert_eq!(
-        alice.json(&["contact", "introductions"])["outgoing"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        repeated,
+        json!({"existing_until_ms": outgoing[0]["expires_ms"]})
+    );
+    let (shown, _, code) = alice.plain(&again, None);
+    assert_eq!(code, 0);
+    assert!(
+        shown.starts_with("Already requested, so nothing new was sent. "),
+        "{shown}"
     );
     assert_eq!(bob.json(&["contact", "requests"]), json!({"requests":[]}));
     approve(&charlie, &alice, &first);

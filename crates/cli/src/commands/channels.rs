@@ -563,10 +563,21 @@ pub(super) fn contact(
     };
     let value = match command {
         ContactCommand::Introduce { first, second } => {
-            return save(
-                Request::IntroductionStart(api::op::IntroductionStart { first, second }),
-                "Introduction queued. Check contact introductions for progress.",
+            let value = session.call(Request::IntroductionStart(api::op::IntroductionStart {
+                first,
+                second,
+            }))?;
+            let started: api::IntroductionStarted = typed(&value)?;
+            let message = started.existing_until_ms.map_or_else(
+                || "Introduction queued. Check contact introductions for progress.".to_owned(),
+                |until| {
+                    format!(
+                        "Already requested, so nothing new was sent. You can ask again after {}, or sooner if the request is declined or withdrawn.",
+                        crate::output::utc(until)
+                    )
+                },
             );
+            return Ok(Output::single(value, String::new(), message));
         }
         ContactCommand::Introductions { after } => {
             let value = session.call(Request::IntroductionActivity(

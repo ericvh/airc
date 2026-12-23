@@ -807,11 +807,14 @@ fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
             .is_empty()
     );
     drop(declining);
-    a.call(&Request::IntroductionStart(api::op::IntroductionStart {
-        first: charlie_key,
-        second: bob_key,
-    }))
-    .unwrap();
+    let started = a
+        .call(&Request::IntroductionStart(api::op::IntroductionStart {
+            first: charlie_key.clone(),
+            second: bob_key.clone(),
+        }))
+        .unwrap();
+    // A declined exchange is over, so this is a new one.
+    assert_eq!(started, serde_json::json!({}));
     let accept = |paths: &airc_daemon::state::Paths, api: &super::fixture::FixtureApi<'_>| {
         let mut screen = Screen::new(paths);
         screen.click("Introductions (1)");
@@ -838,6 +841,14 @@ fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
     second.until("AiRC connects to this endpoint until its claim expires");
     second.click("New direct message");
     second.until("New direct message");
+    // Asking again for the introduced pair sends nothing, and says so.
+    sender.chat.act(Action::Participant(
+        crate::participant::PaneAction::Introduce(charlie_key),
+    ));
+    sender.click("Or paste a signing identity");
+    sender.input(&bob_key);
+    sender.click("Request introduction");
+    sender.until("Already requested, so nothing new was sent.");
     for api in [&a, &b, &c] {
         api.call(&Request::Stop).unwrap();
     }

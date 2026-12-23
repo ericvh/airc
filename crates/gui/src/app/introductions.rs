@@ -16,6 +16,8 @@ pub(super) struct Panel {
     pub error: Option<String>,
     result: Option<String>,
     pair: Option<[String; 2]>,
+    /// End of the window of the exchange a repeated request found open.
+    repeated: Option<u64>,
     trust: Option<String>,
     /// The request whose acceptance shares route hints, by explicit choice.
     share: Option<String>,
@@ -84,6 +86,17 @@ impl Panel {
             pair: Some([first, String::new()]),
             ..Self::default()
         };
+    }
+    /// Reports a request that found an open exchange. The chosen pair stays,
+    /// so the notice appears beside the button that was pressed.
+    pub fn repeated(&mut self, until_ms: u64) {
+        self.open = true;
+        self.error = None;
+        self.repeated = Some(until_ms);
+    }
+    pub fn failed(&mut self, error: String) {
+        self.repeated = None;
+        self.error = Some(error);
     }
     pub fn finished(&mut self, result: Option<String>) {
         *self = Self {
@@ -168,6 +181,9 @@ impl Panel {
                     ui.label("Private identity or installed directory");
                     ui.monospace(literal(result, false));
                 }
+                if self.pair.is_none() {
+                    self.repeat_notice(ui);
+                }
                 ui.add_enabled_ui(enabled, |ui| {
                     self.picker(ui, &workspace.identity.identity, names, actions);
                     let agent = workspace.identity.kind == Some(airc_api::api::AssertedKind::Agent);
@@ -191,6 +207,16 @@ impl Panel {
         }
     }
 
+    fn repeat_notice(&self, ui: &mut Ui) {
+        if let Some(until) = self.repeated {
+            ui.strong("Already requested, so nothing new was sent.");
+            ui.label(format!(
+                "You can ask again after {}, or sooner if the request is declined or withdrawn.",
+                crate::time::utc_minute(until)
+            ));
+        }
+    }
+
     fn picker(
         &mut self,
         ui: &mut Ui,
@@ -201,6 +227,7 @@ impl Panel {
         let Some([first, second]) = &mut self.pair else {
             return;
         };
+        let asked = second.clone();
         ui.heading(format!("Introduce {} to…", label(names, first)));
         ui.label("Check the full signing identities. The first participant will be asked privately before the second.");
         ui.monospace(first.as_str());
@@ -240,6 +267,10 @@ impl Panel {
                 }),
             );
         }
+        if *second != asked {
+            self.repeated = None;
+        }
+        self.repeat_notice(ui);
         ui.separator();
     }
 

@@ -61,9 +61,9 @@ pub use channels::{
     ApprovedJoin, Channel, ChannelGuide, ChannelGuideStatus, ChannelKind, ChannelPolicy,
     CompactContactIssued, CompactContactResolved, ContactReference, Forge, ForgeProvider, History,
     HistoryArchivePart, HistoryExport, HistoryImport, IntroductionActivity, IntroductionHandoff,
-    IntroductionPage, IntroductionRequest, IntroductionStatus, IntroductionValue,
-    InvitationApproval, Invite, JoinStage, Member, OutgoingIntroduction, PrivateIntroduction,
-    Retention, Role, Subchannel, Subscriptions, UNSET_CHANNEL_GUIDE_REVISION,
+    IntroductionPage, IntroductionRequest, IntroductionStarted, IntroductionStatus,
+    IntroductionValue, InvitationApproval, Invite, JoinStage, Member, OutgoingIntroduction,
+    PrivateIntroduction, Retention, Role, Subchannel, Subscriptions, UNSET_CHANNEL_GUIDE_REVISION,
 };
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,

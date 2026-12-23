@@ -1,7 +1,7 @@
 //! Queued writes and what their results do: drafts cleared, panes told,
 //! conversations selected, and the views that changed read again.
 
-use airc_api::api::{Operation, Request};
+use airc_api::api::{IntroductionStarted, Operation, Request};
 
 use crate::attachment::Destination;
 use crate::daemon::{Query, Stream, WriteResult};
@@ -66,14 +66,19 @@ impl Chat {
         if matches!(target, PendingWrite::Introduction) {
             match result {
                 Ok(value) => {
-                    self.app.introductions.finished(match value {
-                        WriteResult::Introduction(value) => Some(value),
-                        _ => None,
-                    });
+                    match value {
+                        WriteResult::IntroductionStarted(IntroductionStarted {
+                            existing_until_ms: Some(until),
+                        }) => self.app.introductions.repeated(until),
+                        WriteResult::Introduction(value) => {
+                            self.app.introductions.finished(Some(value));
+                        }
+                        _ => self.app.introductions.finished(None),
+                    }
                     self.workspace_poll.invalidate();
                 }
                 Err(error) if self.app.introductions.open => {
-                    self.app.introductions.error = Some(error_text(&error));
+                    self.app.introductions.failed(error_text(&error));
                 }
                 Err(error) => self.app.note = Some((error_text(&error), true)),
             }
@@ -307,6 +312,7 @@ impl Chat {
                 });
             }
             WriteResult::Introduction(_)
+            | WriteResult::IntroductionStarted(_)
             | WriteResult::Profile(_)
             | WriteResult::Ignores(_)
             | WriteResult::Updated => {}

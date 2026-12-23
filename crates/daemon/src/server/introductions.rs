@@ -253,7 +253,9 @@ impl Shared {
                     return Err(api::Error::internal("unreadable introduction"));
                 };
                 if saved.closed.is_none() && saved.expires_ms > at {
-                    return Ok(json!({}));
+                    return result(api::IntroductionStarted {
+                        existing_until_ms: Some(saved.expires_ms),
+                    });
                 }
             }
         }
@@ -285,7 +287,7 @@ impl Shared {
             .journal
             .coordinate_introduction(&mut core.node, &handle, action, at);
         self.introduction_result(core, saved)?;
-        Ok(json!({}))
+        result(api::IntroductionStarted::default())
     }
 
     fn introduction_row(

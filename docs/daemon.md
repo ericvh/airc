@@ -356,7 +356,7 @@ A successful local operation records a choice. Check delivery separately.
 
 | Command after `airc contact` | Local operation | Effect |
 |---|---|---|
-| `introduce FIRST SECOND` | `introduction_start` | Queue the pair. Repeating an active pair in either order keeps the original exchange. While the daemon holds no route to a recipient, and every route it holds allows route hints, the answer waits up to `ROUTE_HINT_WAIT_MS` for the recipients' capabilities, which decide the [request version](adr/0094-route-hints-in-introduced-contacts.md). |
+| `introduce FIRST SECOND` | `introduction_start` | Queue the pair. Repeating a pair in either order, until its exchange is declined, withdrawn or reaches the end of its delivery window, keeps the original exchange and sends nothing new. The answer then carries that end as `existing_until_ms`. While the daemon holds no route to a recipient, and every route it holds allows route hints, the answer waits up to `ROUTE_HINT_WAIT_MS` for the recipients' capabilities, which decide the [request version](adr/0094-route-hints-in-introduced-contacts.md). |
 | `introductions [--after CURSOR]` | `introduction_activity` | Check progress, refusal receipts and delivered contacts. |
 | `requests [--after CURSOR]` | `introduction_requests` | Record expiry and list pending requests and approvals that can still be withdrawn, with the relays `--share-route-hints` would share. |
 | `accept REQUEST --trust-introducer IDENTITY [--share-route-hints]` | `introduction_accept` | Choose the primary contact and trust this exact introducer for this request only. With `--share-route-hints`, also share this daemon's relays with the other participant for this request only. |

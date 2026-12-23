@@ -91,7 +91,7 @@ operation_results! {
     ChannelMigrate = "channel_migrate" => Channel,
     ChannelInvite = "channel_invite" => Invite,
     ChannelInviteCompact = "channel_invite_compact" => Invite,
-    IntroductionStart = "introduction_start" => "{}",
+    IntroductionStart = "introduction_start" => IntroductionStarted,
     IntroductionActivity = "introduction_activity" => IntroductionActivity,
     IntroductionEvidence = "introduction_evidence" => IntroductionValue,
     IntroductionPermit = "introduction_permit" => IntroductionValue,

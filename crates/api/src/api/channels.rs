@@ -539,6 +539,15 @@ pub struct IntroductionPage {
     pub next: Option<String>,
 }
 
+/// The result of asking for an introduction.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct IntroductionStarted {
+    /// End of the delivery window of the exchange this pair already had.
+    /// Present when the request started nothing new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing_until_ms: Option<u64>,
+}
+
 /// One exchange visible to the local introducer.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct OutgoingIntroduction {

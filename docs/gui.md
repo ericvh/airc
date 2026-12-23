@@ -81,7 +81,10 @@ After sending a direct message with one unambiguous third-party
 reference, you may see **Request introduction** above the composer.
 AiRC checks only local membership. **Just mention** remembers your
 choice for this pair in either order. Open a participant and select
-**Introduce to…** to make an explicit request independently.
+**Introduce to…** to make an explicit request independently. Asking again
+for the same pair, in either order, sends nothing new until the first request
+is declined, withdrawn or 24 hours old, even after both contacts were
+delivered. The window says so and shows when you can ask again.
 
 The handshake next to **Introductions** opens your requests and status.
 **More introductions** advances the local scan. The window refreshes the

@@ -75,7 +75,7 @@ source: crates/cli/tests/cli/output.rs
     "introduction_permit": "IntroductionValue",
     "introduction_private": "IntroductionValue",
     "introduction_requests": "IntroductionPage",
-    "introduction_start": "{}",
+    "introduction_start": "IntroductionStarted",
     "introduction_suppress": "{}",
     "lease_release": "Written",
     "lease_renew": "Written",
@@ -9826,6 +9826,23 @@ source: crates/cli/tests/cli/output.rs
         "requests"
       ],
       "title": "IntroductionPage",
+      "type": "object"
+    },
+    "IntroductionStarted": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The result of asking for an introduction.",
+      "properties": {
+        "existing_until_ms": {
+          "description": "End of the delivery window of the exchange this pair already had.\nPresent when the request started nothing new.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "IntroductionStarted",
       "type": "object"
     },
     "IntroductionValue": {

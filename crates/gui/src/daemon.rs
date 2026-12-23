@@ -250,6 +250,7 @@ pub(crate) enum WriteResult {
     Ignores(api::Ignores),
     MembershipRevocations(api::MembershipRevocations),
     Introduction(String),
+    IntroductionStarted(api::IntroductionStarted),
     Updated,
 }
 
@@ -1628,6 +1629,9 @@ fn write(client: &mut Client, mut request: Request) -> Result<WriteResult, Error
         Request::IntroductionPrivate(_) => client
             .call_as::<api::IntroductionValue>(request)
             .map(|v| WriteResult::Introduction(v.value)),
+        Request::IntroductionStart(_) => client
+            .call_as(request)
+            .map(WriteResult::IntroductionStarted),
         Request::ContactIssue(_) => client.call_as(request).map(WriteResult::CompactContact),
         Request::IgnoreSet(_) => client.call_as(request).map(WriteResult::Ignores),
         Request::ChannelRevokeBatch(_) => client
