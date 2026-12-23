@@ -203,7 +203,7 @@ remains a separate step.
 |---|---|---|
 | When | `^(\w+) (receives\|replays) only "([^"]+)" from (\w+)( without optional causal parents)?$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
 | When | `^(\w+) receives a different signed entry at the position of "([^"]+)" from (\w+)$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
-| When | `^(\w+) sends a summary to (\w+)( and the answer is lost)?$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(?:(\w+)\|the mailbox) sends a summary to (\w+)( and the answer is lost)?$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | When | `^(\w+) receives "([^"]+)" from (\w+) with a damaged signature$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Then | `^(\w+) has refused (\d+) entr(?:y\|ies) over its quota$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Then | `^the summary carries (no transport bindings\|transport bindings)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
@@ -218,8 +218,9 @@ remains a separate step.
 | When | `^(\w+) and (\w+) synchronize alone$` | [Simulator](../sim/behaviour/gherkin/references.rs) |
 | Then | `^the recorded datagrams show this of (\w+):$` | [Simulator](../sim/behaviour/gherkin/references.rs) |
 
-The summary steps exchange one sync round between two participants and
-keep the answer for the `the answer carries` steps. See
+The summary steps exchange one sync round between two participants, or
+a participant and the mailbox, and keep the answer for the
+`the answer carries` steps. See
 [sync pacing](sim/sync/pacing.feature). `queued frames reach` delivers
 what a node queued for one participant, drops the rest, and keeps those
 frames as the answer. See [forwarding](sim/sync/forwarding.feature).
@@ -244,7 +245,7 @@ author name. See [participant references](sim/membership/references.feature).
 | When | `^(\w+) admits (.+) readers who stay offline$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
 | Then | `^(\w+) holds an entry of more than (\d+) KiB$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
 | When | `^(\w+) and (\w+) stay connected for (.+) (seconds\|milliseconds)(?: at (\d+) KiB/s)?(?:, (\w+) reading nothing)?(?:, (\w+) sending "([^"]+)" after (\d+) seconds?)?$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
-| Then | `^(no envelope reached (\w+) twice\|responses carried no envelope to (\w+) twice)$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
+| Then | `^no envelope reached (\w+) twice$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
 | Then | `^(\w+) queued at most (.+) envelopes for (\w+)$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
 | Then | `^(\w+) summarized more than (.+) distinct pages$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
 | Then | `^(\w+) summarized the subscriptions of one window on more than one page$` | [Simulator](../sim/behaviour/gherkin/pacing.rs) |
@@ -262,7 +263,8 @@ name in the code (`MAX_SYNC_RESPONSE`, `MAX_IN_TRANSIT`, `PAGE_RANGES`,
 `stay connected` runs both nodes as a daemon's driver does: per-peer send
 queues, a round in each direction every two seconds, each send ending once
 the receiver has read it or at the send timeout if it reads nothing, and
-responses continued as a queue drains. The `Then` steps after it read what
+responses continued as a queue drains. Frames queued before the
+connection are dropped. The `Then` steps after it read what
 crossed the connection. `responses leave` tells the node its queue for the
 peer drained, dropping what earlier drains queued. See
 [sync pacing](sim/sync/pacing.feature) and

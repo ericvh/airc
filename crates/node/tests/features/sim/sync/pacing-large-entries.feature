@@ -21,6 +21,6 @@ Feature: Pacing sync responses of large entries
     Then Alice holds an entry of more than 100 KiB
     When Ben and Alice stay connected for 30 seconds at 512 KiB/s, Alice sending "Live" after 1 second
     Then no datagram of envelopes was sent before a pushed message queued ahead of it
-    And responses carried no envelope to Ben twice
+    And no envelope reached Ben twice
     And the replicas for Ben and Alice have the same valid entries
     And Ben reads these messages: "Live"

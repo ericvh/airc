@@ -26,6 +26,56 @@ Feature: Pacing sync responses
     Then the answer carries envelopes
     And Ben reads these messages: "Missed"
 
+  @sync_pacing_pushed_entry
+  Scenario: An entry pushed during catch-up is passed over until two summaries cover it
+    When Ben sends a summary to Alice and the answer is lost
+    And Alice sends these messages:
+      | Message |
+      | Live    |
+    And Ben sends a summary to Alice and the answer is lost
+    Then the answer carries no envelopes
+    When Ben sends a summary to Alice
+    Then Ben reads these messages: "Missed", "Live"
+
+  @sync_pacing_other_windows
+  Scenario: Summaries of other windows do not count towards the loss of an entry
+    When Alice sends 2 × PAGE_RANGES + 2 messages, Ben receiving every other one
+    And Ben sends a summary to Alice and the answer is lost
+    And Ben sends a summary to Alice and the answer is lost
+    Then the answer carries no envelopes
+    When Ben sends a summary to Alice
+    Then the answer carries envelopes
+    And the replicas for Ben and Alice have the same valid entries
+
+  @sync_pacing_subscription_pages
+  Scenario: The subscription pages of one round count once towards the loss of an entry
+    When Alice creates PAGE_SUBSCRIPTIONS + 1 sub-channels with a message in each
+    And Ben subscribes to "*"
+    And the replicas synchronize
+    And Ben goes offline
+    And Alice sends these messages:
+      | Message     |
+      | Missed next |
+    And Ben comes online
+    And Ben sends a summary to Alice and the answer is lost
+    And Ben sends a summary to Alice and the answer is lost
+    Then the answer carries no envelopes
+    When Ben sends a summary to Alice
+    Then the answer carries envelopes
+    And Ben reads these messages: "Missed", "Missed next"
+
+  @sync_pacing_mailbox_subchannel
+  Scenario: A mailbox is sent a lost sub-channel entry again after two more summaries
+    Given Alice authorizes the mailbox
+    And Alice creates the sub-channel "web"
+    And the replicas synchronize
+    When Alice sends "In web" in sub-channel "web"
+    And the mailbox sends a summary to Alice and the answer is lost
+    And the mailbox sends a summary to Alice and the answer is lost
+    Then the answer carries no envelopes
+    When the mailbox sends a summary to Alice
+    Then the mailbox holds the header and body of "In web"
+
   @sync_pacing_backlog
   Scenario: A node answers without envelopes while its earlier responses wait to be sent
     When Alice's earlier responses to Ben are still waiting
@@ -100,6 +150,7 @@ Feature: Pacing sync responses
     When Alice sends more messages than one sync response carries
     And Ben sends a summary to Alice and the answer is lost
     And Alice revokes the access of Ben
+    And Alice's queued frames reach Ben alone
     And Alice sends these messages:
       | Message          |
       | After revocation |

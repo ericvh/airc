@@ -309,14 +309,14 @@ fn history_includes(s: &mut Scenario, actor: String, #[step] step: &cucumber::gh
     }
 }
 
-#[when(regex = r"^(\w+) sends a summary to (\w+)( and the answer is lost)?$")]
+#[when(regex = r"^(?:(\w+)|the mailbox) sends a summary to (\w+)( and the answer is lost)?$")]
 fn summary_exchange(s: &mut Scenario, asker: String, answerer: String, lost: String) {
+    let (a, b) = (
+        s.replica_peer(&asker).clone(),
+        s.replica_peer(&answerer).clone(),
+    );
     let c = s.channel();
     let now = c.world.now_ms;
-    let (a, b) = (
-        c.participants[&asker].0.clone(),
-        c.participants[&answerer].0.clone(),
-    );
     // Only this exchange is delivered, not frames queued before it.
     c.world.node(&a).take_outbox();
     c.world.node(&b).take_outbox();

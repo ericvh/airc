@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -320,7 +320,7 @@
+         }
+         let sent = &mut self.sent;
+         self.positions.retain(|id, entry| {
+-            if !summary.window.contains(&entry.author, entry.seq) {
++            if false {
+                 return true;
+             }
+             let held = summary

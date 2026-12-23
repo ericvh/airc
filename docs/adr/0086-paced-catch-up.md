@@ -161,13 +161,26 @@ entries it sent in responses, and later responses to that peer pass over
 them and fill with others
 ([`InTransit`](../../crates/node/src/node/sync.rs)). An entry is offered
 again once the peer's summary reports holding it, or once two of the
-peer's summaries cover its position without reporting it. All of them
+peer's summaries ask for it without reporting it. A summary page asks for
+an entry when its window covers the entry's position and it names the
+entry's sub-channel, or the main stream; a mailbox's page asks for every
+entry of its window. The pages of one round that split the subscriptions
+of a window thus count once towards the loss of an entry. All of them
 are offered again 30 s after the oldest was sent. Once 4,096 entries are
 remembered for a peer and channel, responses to that peer in that
 channel carry no further entries until some leave; one response can pass
 the bound by at most 256. Entries the receiver refused or dropped are
 therefore sent again after two of its summaries, as they were every
 round before. Fork witnesses are never passed over or remembered.
+
+Entries pushed to a peer that is catching up in the channel, one with
+entries in transit or a kept page there, are remembered as well: a
+summary does not report an entry the receiver holds back until its
+references arrive, so a later response would send it again. None is
+remembered past the bound of 4,096. Pushes to any other peer are not
+remembered, so a lost one is sent again after the peer's next summary, not
+its second. An entry pushed before the peer's first summary of a catch-up
+can therefore still arrive twice.
 
 **Waiting responses.** Before the node handles a datagram from a peer,
 the driver reports whether earlier responses to that peer still wait in
@@ -261,7 +274,7 @@ refuses.
   only behind the bytes already in flight. Fork witnesses in a response
   are not passed over and are sent while other responses wait.
 - An entry lost in transit is sent again after two summaries of the peer
-  that cover it, and at most 30 s after the oldest entry in transit was
+  that ask for it, and at most 30 s after the oldest entry in transit was
   sent.
 - The node stays synchronous and owns no clock.
 - No step changes the wire format or the sync version.
@@ -483,20 +496,25 @@ Recorded:
     reader holding every other one of 1,026 messages catches up at
     64 KiB/s with no envelope delivered twice, while the windows of its
     summaries move as gaps fill. It fails when summaries count while
-    responses wait, or when expiry forgets entries in transit, but not
-    when summaries of other windows count towards the loss of an entry.
+    responses wait, or when expiry forgets entries in transit.
+  - Summaries of other windows: a reader whose summary takes two windows
+    loses an answer. The next round, which asks for each entry once,
+    brings none of them again, and the round after it brings them all.
   - A newer summary of a channel replaces the page kept for it, so a
     continued page does not resend what the newer summary reports.
   - More than 128 subscriptions: a reader subscribed to 129 sub-channels
     summarizes one window on two pages and receives every sub-channel's
-    message once.
+    message once. The two pages of a round count once towards the loss of
+    an entry.
+  - A mailbox, which names no sub-channel, is sent a lost sub-channel entry
+    again after two more of its summaries.
   - Entries of more than 100 KiB in a response, key operations of a hybrid
     channel of 70 readers, at 512 KiB/s: no datagram of envelopes starts
-    while a message pushed during the catch-up waits, and responses
-    deliver no envelope twice. Two entries pushed during the catch-up,
-    which the reader held back until their references arrived, were sent
-    again by a later response: a summary does not report held-back
-    entries, and pushes are not entries in transit.
+    while a message pushed during the catch-up waits, and no envelope is
+    delivered twice, although the reader holds the pushed message back
+    until its references arrive.
+  - An entry pushed during catch-up and lost is passed over until two
+    summaries ask for it.
   - Revocation during catch-up: a page kept from before the revocation,
     continued after it, sends the revoked reader nothing written after.
   - A stalled peer, which summarizes but reads nothing for 60 s, is
