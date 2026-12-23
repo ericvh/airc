@@ -593,8 +593,58 @@ the open channel, and the introductions window showed Charlie as a bare key
 ([#123](https://github.com/hugoferreira/airc/issues/123)). Two message
 toolbar icons rendered as missing glyphs
 ([#125](https://github.com/hugoferreira/airc/issues/125)). The runs did not
-cover the macOS package, agent permission, which has no desktop control, or
-expiry, which needs 24 hours of wall clock; runtime scenarios cover expiry.
+cover agent permission, which has no desktop control, or expiry, which needs
+24 hours of wall clock; runtime scenarios cover expiry.
+
+A macOS run on 2026-12-23 used `AiRC.app` 0.5.1 built from `8e793a24` by
+`scripts/package-macos.sh`, with the hybrid suite and an ad hoc signature.
+Separate daemons from that package ran on one arm64 Mac with macOS 27.3 over
+loopback, without a relay. Peer addresses were added by hand, because loopback
+has no discovery. The desktop was a copy of the package with `airc-gui`
+replaced by a build of the same commit that also reads pointer and key events
+from a file and saves its own frames. The events enter egui after AppKit, so the run
+cannot detect a fault in native input, focus or window activation.
+- **Item 1.** Without a shared group, Alice's reference to Charlie was plain
+  text on both desktops, Bob's decoded copy had no mention and Charlie's
+  Activity stayed empty. With a group of all three, both desktops highlighted
+  the new reference, Bob's copy carried Charlie's identity key and the earlier
+  references stayed plain. Charlie's Activity gained no entry. With two known
+  participants named Charlie, a reference chosen from the composer stayed
+  plain and carried no mention.
+- **Item 2.** With Charlie's daemon stopped, the suggestion appeared only on
+  Alice's desktop. The reversed pair showed "Introduce Bob to Charlie?".
+  "Just mention" there also removed the suggestion in Bob's DM, and it stayed
+  absent after Alice's daemon and desktop restarted. "Introduce to…" still
+  sent a request. After the introduction completed, new references showed no
+  suggestion, including one sent after Charlie joined and left a shared group.
+- **Item 3.** Charlie's decline reached Alice, and Bob received nothing.
+  After Charlie approved, Bob's decline reached Alice, and neither recipient
+  received a contact. Both requests named only the introducer.
+- **Item 4, primary identities.** "Accept with primary identity" stayed
+  disabled until each recipient ticked the trust checkbox. Charlie's and then
+  Alice's daemon and desktop restarted between the approvals. Each recipient
+  received one contact. Bob and Charlie exchanged a DM from their desktops,
+  and Alice's daemon reported an unknown channel.
+- **Item 4, private identity.** Charlie approved with a private identity and
+  installed the contact from the introductions window. That identity had its
+  own key and a blank profile, and exchanged a DM with Dana, a fourth
+  participant. Alice and Charlie's primary identity could not read it. A later
+  reference to Charlie in Dana's DM carried no mention and showed no
+  suggestion.
+- **Item 4, refusals.** "Withdraw" closed Bob's pending request, and Alice's
+  status became `Withdrawn`. "Dismiss silently" left Alice at "Waiting for
+  first participant" with no notice. A request reached Dana within 4 s. After
+  Dana blocked Alice, a request for Dana and another participant did not
+  arrive in 90 s.
+
+The run found three limits of the desktop. The introductions window prints
+each hybrid identity in full, which places the choices below several screens
+of hexadecimal text. Repeating a request for a pair whose introduction was
+delivered within the last 24 hours clears the chooser and sends nothing, and
+the window does not say so; the daemon treats it as a retry. A changed name
+in a DM that is not open stays unknown to the composer: until Alice opened the
+DM of a participant renamed to Charlie, the composer offered one Charlie. The
+run did not cover agent permission, expiry, hole punching or packet capture.
 
 Use this checklist for further desktop and network verification.
 
