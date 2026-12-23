@@ -3,6 +3,8 @@
 mod history;
 #[path = "journal/introduction.rs"]
 mod introduction;
+#[path = "journal/power_loss.rs"]
+mod power_loss;
 #[path = "journal/recipient.rs"]
 mod recipient;
 #[path = "journal/removal.rs"]
@@ -34,6 +36,7 @@ struct Disk {
     exchange: Option<Box<recipient::Exchange>>,
     trial: Option<Box<introduction::Trial>>,
     removal: Option<Box<removal::Message>>,
+    power: Option<Box<power_loss::Capture>>,
     notice: Option<airc_node::PendingNotice>,
     _temp: tempfile::TempDir,
 }
@@ -64,6 +67,7 @@ impl Disk {
             exchange: None,
             trial: None,
             removal: None,
+            power: None,
             notice: None,
         }
     }

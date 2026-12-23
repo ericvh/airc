@@ -652,6 +652,37 @@ The mailbox fixture serves a deletion after journal purge and restart.
 
 [Runtime purge and mailbox tests](../../crates/runtime/src/journal.rs)
 
+The [power loss scenarios](../../crates/runtime/tests/features/journal/recording/power-loss.feature)
+approximate a power cut at the file level. A reader holds the database
+as it was before the deletion, so the write-ahead log keeps four
+commits: the receipt, the reclamation marker, the purge checkpoint and
+page reclamation. A second log holds the marker's removal after
+compaction. The scenarios copy the database and a cut log, with no
+shared-memory index, and reopen each copy through `Journal::open`.
+SQLite replays frames up to the last commit frame whose salt and
+chained checksum match and ignores the rest. A checkpoint syncs the
+database before it truncates the log. The copies therefore take the
+log cut at every frame boundary, inside every frame header and page,
+and inside the log header, and with each page zeroed while later frames
+remain. They also take the database with a prefix of pages from the
+compacted file under the full log, the compacted database under the
+uncompacted log (a lost truncation), and the compacted database under
+each cut of the second log. Each copy opens and keeps the unrelated
+group. Each copy either reads the group's message and accepts the
+same proof again, or holds the tombstone, refuses reads and reports
+cleanup pending. Each copy that `Journal::inspect_closures` reports
+as deleted holds the tombstone. A copy reporting cleanup complete
+holds no 16-byte sequence of the deleted ciphertext or genesis key
+wrap. Resumed cleanup removes them from every copy. Clearing the marker
+before compaction, or never writing it, made copies report completion
+with the ciphertext present. Dropping tail receipts on open, or
+checkpoint receipts on restore, left copies open that inspection
+reported deleted. The copies do not model reordered or corrupted
+sectors that keep a valid checksum, stale frames left past a shorter
+log, or devices that acknowledge a sync before the data is durable.
+On macOS the store sets `fullfsync`, so a sync also flushes the drive
+cache ([#142](https://github.com/hugoferreira/airc/pull/142)). Repeat with `cargo xtask scenario runtime-journal power_loss`.
+
 ### Managed files and snapshot admission
 
 The daemon identifies each kept history file by the source in its encoded
