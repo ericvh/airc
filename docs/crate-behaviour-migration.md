@@ -137,7 +137,8 @@ hand and leaves the secrets out.
 Tokio entry points, and the step-argument parsing that more than one
 test target uses (`arguments::names`, `arguments::quoted`,
 `arguments::rows`). The
-CLI, Crypto, Daemon, Keys, MCP, Node, Protocol, Runtime, State and Store runners use it.
+CLI, Crypto, Daemon, Keys, Mailbox, MCP, Node, Protocol, Runtime, State
+and Store runners use it.
 Step definitions, scenario state, fixtures,
 boundary observations, and domain assertions stay in their owning
 crates. A helper moves into `airc-testing` once a second test target
@@ -855,7 +856,63 @@ sync 11 summary fingerprint size. The fetch round trip uses the same
 steps. `the_sync_9_mirror_follows_the_sync_tag` stays in Rust: a byte
 layout check against an internal tag. The unsupported-version mutation
 checks that the rejection scenarios can detect a wrong decoder decision.
-Canonical encoding, migration, and the other native Protocol cases remain.
+Canonical encoding and the other native Protocol cases remain.
+
+The 20 native tests of `migration.rs` became 112 scenarios in
+[`migration/`](../crates/proto/tests/features/migration), eight features
+that the tag `migration` selects. The benchmark
+`benchmark_largest_migration_evidence` stays in Rust: measurement. The
+obligations come from [Migration](identity-recovery.md),
+[Succession](succession.md) and the rustdoc of `airc_proto::migration`
+and `airc_proto::owner`.
+
+| Native test | Now |
+|---|---|
+| `mixed_suite_certificate_round_trips_with_subset_independent_id` | `certificates.feature`, first rule; the round trip and the next version are rows of `files.feature` |
+| `a_partition_cannot_certify_competing_cutoffs_with_one_double_voter` | `certificates.feature`, first rule |
+| `signatures_cannot_be_moved_to_a_different_history_or_successor` | `certificates.feature`, *A vote is for one proposal* |
+| `policy_cannot_reduce_the_quorum_duplicate_owners_or_replace_the_pin` | `policies.feature`; the pin is in `certificates.feature`, *The pinned policy authorizes a cutover* |
+| `a_direct_cutover_requires_both_contacts` | `certificates.feature`, *A direct cutover needs the votes of both contacts*; the threshold of 1 is a row of `policies.feature` |
+| `a_peer_without_the_successor_suite_can_authenticate_the_cutover` | `certificates.feature`, *A replica can verify a cutover to a suite that it does not have* |
+| `an_oversized_certificate_cannot_be_constructed_or_decoded`, `decoding_internal_fields_does_not_bypass_portable_vote_order` | `certificates.feature`, last rule |
+| `migration_history_commits_to_a_canonical_source_and_exact_heads`, `direct_migration_history_allows_an_empty_cut_and_limits_the_author_count` | `history.feature`; the next version and an added byte are rows of `files.feature` |
+| `migration_history_v1_matches_an_independently_encoded_fixture` | `history.feature`, *The version 1 file does not change*. The file is `tests/fixtures/migration-history-v1.bin` |
+| `bootstrap_approvals_bind_the_source_policy_and_each_original_anchor`, `bootstrap_rejects_unbounded_counts_before_reading_entries`, `bootstrap_decode_rejects_noncanonical_electorates` | `bootstrap.feature`; the round trip is a row of `files.feature` |
+| `migration_roster_commits_to_a_canonical_successor_and_seats`, `a_direct_successor_roster_seats_the_two_parties_its_id_names` | `rosters.feature`; the round trip and the next version are rows of `files.feature` |
+| `a_history_archive_seals_its_keys_to_one_kem_key_and_checks_its_envelopes`, `a_history_manifest_binds_its_parts_and_refuses_other_versions` | `archives.feature`; other versions and an added byte are rows of `files.feature` |
+| `policy_proposal_and_vote_files_round_trip_and_refuse_other_versions` | `files.feature` |
+| `an_owner_statement_file_carries_its_path_and_asks_only_its_signers` | `owner-statements.feature`; the round trip and the next version are rows of `files.feature` |
+
+- **Exact refusals.** Most native tests accepted any error. Each scenario
+  states the reason.
+- **Gaps closed.** Each of the 12 file formats refuses version 0, an
+  empty file and an added byte. The native tests offered version 0 to
+  none. A part with the right source and index and other entries is
+  refused by its commitment. A policy refuses a threshold above the number
+  of voters and a direct channel with three voters.
+- **Second case.** *One contact cannot certify the cutover* and the rows
+  of each outline use only the steps of their first scenario.
+- **Failure output.** The expected position 131 failed at
+  `tests/features/migration/history.feature:34:7`, matched at
+  `tests/behaviour/migration_evidence.rs`, with `left: 130` and
+  `right: 131`. An empty tag selection failed.
+- **Mutations.** 13 [patches](../crates/proto/tests/mutations) each remove
+  one rule: the fault bound, the threshold, repeated votes, the pin, a
+  linked suite that is not present, a missing anchor, the order of
+  authors, the successor ID, a repeated identity, an entry of another
+  group, a part commitment, the format version, and the signers of a
+  statement. Each made at least one migration scenario fail.
+- **Limits.** The native file test also gave each policy, proposal and
+  vote file of version 2 to the readers of the other two. That check
+  does not have a scenario: a reader refuses the version byte before it
+  reads the rest. The scenario for the secret epoch key searches the file
+  for the whole key and cannot find a part of it. No scenario covers the
+  files for abandonment, unlock, successor activation or lists of
+  approvals.
+- **Size and time.** The features have 549 lines and the bindings
+  1,682. The native tests had about 1,070 lines without the benchmark. On the
+  same Linux host the migration scenarios took 4.8 s, and the
+  20 native tests took 0.4 s.
 
 - **First family.** `tests/features/body/`: the stateless rules of the
   bodies, in eight features with 63 rules and 336 scenarios. A
@@ -910,7 +967,7 @@ Canonical encoding, migration, and the other native Protocol cases remain.
 - **Not covered.**
   - Forge addresses, forge links of a sub-channel edit, cards,
     statuses and key requests remain with `tests/protocol.rs`.
-  - Canonical encoding and `migration/` have not moved.
+  - Canonical encoding has not moved.
   - A list of recipients, dependents, or observers that is out of
     order in a key update: the binding sorts the wraps, so a scenario
     states only a recipient that appears two times.
@@ -921,48 +978,83 @@ Canonical encoding, migration, and the other native Protocol cases remain.
 ### Mailbox
 
 [ADR 0049](adr/0049-mailbox-behaviour-tests.md), started on 2026-12-19
-with offline delivery. The remaining mailbox tests stay in Rust.
+with offline delivery and completed for its 10 tests on 2026-12-22.
 
-- **Native baseline.** At `44855deb` on Linux, `cargo test --locked -p airc-mailbox`
-  passed 4 tests in 0.04 s. `cargo test --locked -p airc-cli --test cli mailbox`
-  passed 9 tests and ignored 4 in 21.67 s, including
-  `mailbox_delivers_across_restarts_with_the_members_offline_in_turn`.
-- **First family.** `tests/features/mailbox/offline-delivery.feature`:
-  members who are offline in turn exchange messages across a mailbox
-  restart. The restart keeps the endpoint. The mailbox directory has no
-  `keys.json`. The binding for *the mailbox holds the header and body*
-  opens the exported envelope and requires its body, as the Node step
-  does. The native helper still checks only that the entry exists.
+- **Native baseline.** At `8a7d0ea2` on Linux with Rust 1.100.1,
+  `cargo test --locked -p airc-mailbox` passed 5 tests in 0.06 s.
+  `cargo test --locked -p airc-cli --test cli mailbox` passed 9 tests and
+  ignored 4 in 22.21 s.
+- **Classification.** All 10 tests of the ADR are scenarios. The metrics
+  exporter test, 3 later process tests, and the 4 ignored process tests
+  stay in Rust. The ADR does not classify them.
+- **Features.** `offline-delivery.feature`, `status.feature`,
+  `storage-ceiling.feature`, `compaction.feature` and
+  `retraction.feature` under `crates/cli/tests/features/mailbox/`;
+  `channels/retention.feature` beside them;
+  `crates/mailbox/tests/features/ceiling.feature`, whose bindings run in
+  `src/storage/behaviour.rs`.
 - **Second case.** *A restarted mailbox keeps a stored message while both
-  members are offline* uses only the first family's steps.
-- **Kept native tests.** The native restart test stays until every
-  assertion of this family is mapped and later families land. Status
-  output modes of the peer-authentication test belong to `status.feature`.
-  The ignored self-hosted-relay test is not part of this slice.
-- **Failure output.** The expected held entry `"Wrong entry"` failed at
-  `tests/features/mailbox/offline-delivery.feature:21:7`, matched at
-  `tests/cli/behaviour/gherkin/mailbox.rs`, with
-  `actual held messages: ["Alice was here"]; expected the header and body of "Wrong entry"`.
-  An empty tag selection failed.
-- **Size.** Feature 47 lines; mailbox bindings 229 lines. The native
-  restart test is 44 lines and stays.
-- **Run time.** The first scenario passed in 5.49 s. The two mailbox
-  scenarios and the other CLI scenarios passed together: 57 scenarios
-  and 450 steps in 65.89 s.
+  members are offline* uses only the steps of the first scenario.
+- **New cases.** One byte below the ceiling, exactly nine tenths of it,
+  and the write-ahead log in the measured size. Status files that are
+  malformed or of version 0. Key files of version 0, endpoint keys of
+  another version, and empty keys. `mailbox run` refuses a key file of
+  another version, and a refusal leaves the file as it was. A stalled
+  mailbox stores a revocation, a role change, and a mailbox
+  authorization. A retracted message keeps its header.
+- **Mutations.** Three patches in `crates/mailbox/tests/mutations` and
+  eight in `crates/cli/tests/mutations` each failed at the `Then` that
+  states the rule, with two exceptions. *Replaces a key file of another
+  version* also makes `mailbox run` start, so those rows fail at the
+  30-second limit of the command. *Stores at the maximum* also fails the
+  `Given` that makes a stall. Each CLI patch ran with the tag of its
+  feature.
+- **Failure output.** The expected held entry `"Wrong report"` failed at
+  `tests/features/mailbox/storage-ceiling.feature:36:7`, matched at
+  `tests/cli/behaviour/gherkin/mailbox.rs`, with the messages of the
+  scenario and `expected "Wrong report"`. A kept body reports
+  `it has the header and the body`. With `--all` in place of the retention
+  time, `channels/retention.feature:43:7` failed because Bob reads
+  "Earlier report".
+- **Limits.** *The mailbox does not store … in 5 seconds* cannot detect a
+  mailbox that stores the message later. The erasure step cannot find a
+  part of a ciphertext shorter than 16 bytes. The retention scenario
+  checks that Bob reads the later message and not the earlier one; the
+  native test compared the full list. The compaction scenario is tagged
+  `@unix`, because the fixture kills the mailbox on other hosts.
+- **Product fix.** The [mailbox reference](mailbox.md#mailbox-state-directory)
+  says that a file of another version is refused and the mailbox does not
+  start. `mailbox run` replaced a status file of another version with
+  version 1. It now refuses the file and leaves it as it was; the status
+  file rows of `status.feature` state this for `mailbox run`.
+- **Size.** The features have 386 lines and the bindings have 1,103,
+  offline delivery included. The migration removed about 420 lines of Rust tests.
+- **Run time.** By tag: status 2.62 s, storage ceiling 23.47 s,
+  compaction 1.80 s, retraction 5.33 s, peer authentication 7.08 s,
+  retention 2.92 s. The `cli` target passed 120 tests in 120.45 s, with
+  87 scenarios and 811 steps in its runner.
 
 | Native assertion | Now |
 |---|---|
-| Alice sends while Bob is not online; the mailbox stores the entry | `offline-delivery.feature`: *the mailbox holds the header and body of "Alice was here"* |
-| Restart keeps the mailbox endpoint | *the restarted mailbox keeps the endpoint* |
-| Bob joins while Alice is offline and reads Alice's message | *Bob reads these messages: "Alice was here"* |
-| Bob sends; the mailbox stores the entry | *the mailbox holds the header and body of "Bob was here"* |
-| Alice returns and reads both messages | *Alice reads these messages: "Alice was here", "Bob was here"* |
-| The mailbox directory has no `keys.json` | *the mailbox directory has no keys.json* |
+| Members offline in turn exchange messages across a restart that keeps the endpoint, with no `keys.json` | `offline-delivery.feature`, first rule |
+| Status before the first run reports a suite `0003` key, not running, 0 bytes, in text and plain output | `status.feature`: *The operator reads the keys two times* and *A mailbox that never ran* |
+| Members who require peer authentication pin the key, report `authenticated` with that key, and exchange messages across a restart that keeps the endpoint and the key; status reports `running` | `offline-delivery.feature`: *Members who pin the mailbox key* |
+| Keys are created once, read back, of suite `0003`, with format version 1 | `status.feature`, first rule |
+| A key file of another version or length is refused | `status.feature`, third rule |
+| A status file of another version is refused; an absent one gives no ceiling | `status.feature`, fourth rule and *A mailbox that never ran* |
+| The ceiling stalls at the maximum, resumes below nine tenths, and records both | `ceiling.feature` |
+| A stalled mailbox refuses new entries of two groups, serves a held entry, logs the warning, and stores the refused entries after a restart | `storage-ceiling.feature`: *Members of two channels use a stalled mailbox* |
+| A stalled mailbox stores a retraction and a grant | `storage-ceiling.feature`: control-entry outline |
+| Status and metrics report the ceiling, the stall, and the first commit; metrics name no channel and no address | `storage-ceiling.feature`: *The operator reads the storage state* |
+| Busy compaction is logged; the checkpoint and the message stay | `compaction.feature` |
+| A retracted body leaves the database and its write-ahead log | `retraction.feature` |
+| Retention keeps the grant epoch across a restart, and a fetched message at position 0 does not enter history | `channels/retention.feature` |
 
 ### Local API
 
 [ADR 0051](adr/0051-api-behaviour-tests.md), started on 2026-12-19 with
-invitation tokens. The native tests stay until each assertion is mapped.
+invitation tokens. A native test stays until each of its assertions is
+mapped.
 
 - **Native baseline.** At `44855deb`, `cargo test --locked -p airc-api`
   passed 55 tests and ignored 2, on Linux with Rust 1.100.1. The library
@@ -1004,6 +1096,50 @@ invitation tokens. The native tests stay until each assertion is mapped.
 - **Run time.** The behaviour target passed 4 scenarios and 14 steps in
   0.06 s. After the family, `cargo test --locked -p airc-api` passed 56
   tests and ignored 3.
+
+#### Peer address and contact tokens
+
+Written on 2026-12-22, from `8a7d0ea`.
+
+- **Obligations.** The rustdoc of `src/text.rs` and the
+  [text forms](daemon.md#text-forms): a token is a prefix and the canonical
+  encoding of its value; a contact token parses as one version only; a name
+  that another identity signed, or whose signature does not verify, is
+  refused.
+- **Families.** `text/peer-address.feature` has 4 parse-back rows and 7
+  refusal rows. `text/contact.feature` has 2 parse-back rows and 3 refusal
+  rows. The refusal rows of the peer address close a gap that ADR 0051
+  lists.
+- **Assertion map.** The two native tests are removed.
+  - `a_peer_address_keeps_its_encoding_and_parses_back`: the row with a
+    relay URL and two socket addresses.
+  - `a_contact_token_of_version_1_parses_unchanged_and_version_2_round_trips`:
+    the encodings and the parse-back are the rows of version 1 and 2. The
+    broken name, the name of another identity, and version byte 3 are the
+    refusal rows. The binding compares `contact` with `named_contact`
+    without a name. The check that `is_token` accepts a contact token moved
+    to `every_token_written_has_a_listed_prefix_and_the_shape_of_a_token`.
+- **Shared steps.** The steps that write, compare, parse, and refuse a
+  token name the kind of value. The invitation feature is unchanged. The
+  runner has 8 matchers.
+- **Token source.** The peer address tokens come from a separate Python
+  encoder, not from the crate. The contact parse-back tokens record the
+  current bytes. The contact refusal tokens change one field of the
+  version 2 token.
+- **Mutations.** The scenarios fail under each of the 4
+  [mutations](../crates/api/tests/mutations). Two of them also fail a
+  retained native invitation test, because invitations and contacts use one
+  name check.
+- **Failure output.** Changing the last digit of the version 1 token failed
+  at `tests/features/text/contact.feature:20:7`, matched at
+  `tests/behaviour.rs`, with the written and the expected token.
+- **Limits.** The delegation chain of each contact is empty, as in the
+  native test. No row states whether a reader accepts uppercase
+  hexadecimal, because the contract of a token does not.
+- **Size.** The two features have 87 lines. The bindings and runner have
+  228 lines for the three token families.
+- **Run time.** The behaviour target passed 20 scenarios and 58 steps in
+  0.12 s.
 
 ## Native baselines
 

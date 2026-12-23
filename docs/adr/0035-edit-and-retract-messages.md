@@ -312,7 +312,7 @@ Recorded on 2026-12-09:
   checkpoint replaces is absent from the database and its write-ahead log
   after the checkpoint and compaction, with `secure_delete` on.
 - CLI process tests (`crates/cli/tests/cli/revisions.rs`,
-  `crates/cli/tests/cli/mailbox.rs`): edits, revisions, and the channel
+  `crates/cli/tests/features/mailbox/retraction.feature`): edits, revisions, and the channel
   policy in text, JSON, and plain output, with their error codes and
   retries; a moderation notice reaches the author's direct channel with
   its reason; a hidden retraction of a thread head shows a placeholder and

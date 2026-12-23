@@ -84,18 +84,20 @@ of the volume.
 
 Verify delivery in non-overlapping member sessions in the node simulation
 and mailbox process tests. Envelope 6 introduced mailbox authorization.
-Process tests in `crates/cli/tests/cli/mailbox.rs`:
-`mailbox_delivers_to_members_that_require_peer_authentication` pins the key
+Process scenarios in `crates/cli/tests/features/mailbox/`:
+[offline delivery](../../crates/cli/tests/features/mailbox/offline-delivery.feature) pins the key
 shown before the first run at two members in `--require-peer-auth` mode
 that are never online together, delivers through the mailbox across a
 mailbox restart with the same key, and checks that both report the mailbox
 as `authenticated`.
-`a_mailbox_at_its_storage_ceiling_serves_held_entries_and_resumes_with_a_higher_one`
+The [storage ceiling](../../crates/cli/tests/features/mailbox/storage-ceiling.feature)
 restarts a mailbox of two groups with a ceiling of its journal's size:
-it reports the stall, refuses a new entry of each group, stores a
-retraction and a grant written meanwhile, still delivers the second
-group's held entry to a member never online with the writer, logs the
-warning, and stores both refused entries after a restart with the
-default ceiling. Unit tests cover the key files, versions included, and the
-stall and resume thresholds. Filling a real volume is not tested.
+it reports the stall, refuses a new entry of each group, stores
+retractions and membership operations written meanwhile, still delivers
+the second group's held entry to a member never online with the writer,
+logs the warning, and stores both refused entries after a restart with the
+default ceiling. The [status scenarios](../../crates/cli/tests/features/mailbox/status.feature)
+cover the key files, versions included, and the
+[ceiling scenarios](../../crates/mailbox/tests/features/ceiling.feature)
+the stall and resume thresholds. Filling a real volume is not tested.
 [Mailbox reference](../mailbox.md) · [Mailbox process tests](../../crates/cli/tests/cli/mailbox.rs)

@@ -12,6 +12,11 @@ mod delegation;
 mod introduction;
 mod lifecycle;
 mod lifecycle_proof;
+mod migration;
+mod migration_archive;
+mod migration_evidence;
+mod migration_files;
+mod owner_statement;
 mod revisions;
 mod runs;
 mod sealing;
@@ -38,6 +43,11 @@ struct Protocol {
     lifecycle: Option<lifecycle::Case>,
     proof: Option<lifecycle_proof::Case>,
     wire: Option<Box<wire::Case>>,
+    migration: Option<Box<migration::Case>>,
+    evidence: migration_evidence::Case,
+    archive: Option<Box<migration_archive::Case>>,
+    owner: Option<Box<owner_statement::Case>>,
+    file: Option<migration_files::File>,
     principal: Option<Result<airc_proto::Principal, Error>>,
     outcome: Option<Result<(), Error>>,
 }

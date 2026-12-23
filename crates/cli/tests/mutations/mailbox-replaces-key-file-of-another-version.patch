@@ -1,0 +1,11 @@
+--- a/crates/mailbox/src/credentials.rs
++++ b/crates/mailbox/src/credentials.rs
+@@ -36,7 +36,7 @@ fn read(path: &Path, version: u8, invalid: Error) -> Result<Option<Zeroizing<Vec
+     match fs::read(path).map(Zeroizing::new) {
+         Ok(bytes) => match bytes.split_first() {
+             Some((found, key)) if *found == version => Ok(Some(Zeroizing::new(key.to_vec()))),
+-            _ => Err(invalid),
++            _ => { let _ = invalid; Ok(None) }
+         },
+         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+         Err(error) => Err(error.into()),

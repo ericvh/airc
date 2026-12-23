@@ -1,0 +1,11 @@
+--- a/crates/proto/src/migration/roster.rs
++++ b/crates/proto/src/migration/roster.rs
+@@ -194,7 +194,7 @@ impl MigrationRoster {
+             }
+             suite.validate_signing_key(&seat.identity)?;
+             suite.validate_kem_key(&seat.kem_key)?;
+-            if !identities.insert(&seat.identity) {
++            if !identities.insert(&seat.identity) && direct {
+                 return Err(Error::Invalid("migration roster repeats an identity"));
+             }
+             seat.owner.validate(registry)?;

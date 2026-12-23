@@ -5,6 +5,8 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 use airc_net::PeerId;
 use airc_net::iroh::testing::Relay;
@@ -13,6 +15,8 @@ use airc_net::{Config, Datagram, Relays};
 use common::{WAIT, local};
 use cucumber::arguments::names;
 use cucumber::{World, given, then, when};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 /// How an endpoint in a scenario is bound.
 #[derive(Clone, Copy)]
@@ -32,6 +36,79 @@ struct Paths {
     sent: Vec<Vec<u8>>,
     received: Vec<Datagram>,
     last_send: Option<Result<(), Error>>,
+    /// How long the last send took to end.
+    last_send_took: Option<Duration>,
+    /// A paced link to the relay, which some endpoints use instead.
+    link: Option<SlowLink>,
+}
+
+/// Bytes the paced link forwards at once before it waits.
+const LINK_CHUNK: usize = 1024;
+
+/// A TCP forwarder to the relay that carries at most `bytes_per_second`
+/// in each direction, a chunk at a time. It stops when dropped.
+struct SlowLink {
+    url: String,
+    bytes_per_second: u64,
+    forwarder: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for SlowLink {
+    fn drop(&mut self) {
+        self.forwarder.abort();
+    }
+}
+
+impl SlowLink {
+    async fn to(relay_url: &str, bytes_per_second: u64) -> Self {
+        let target: SocketAddr = relay_url
+            .strip_prefix("https://")
+            .and_then(|rest| rest.trim_end_matches('/').parse().ok())
+            .expect("the loopback relay URL names a socket address");
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let url = format!("https://{}", listener.local_addr().unwrap());
+        let forwarder = tokio::spawn(async move {
+            let mut pipes = tokio::task::JoinSet::new();
+            while let Ok((inbound, _)) = listener.accept().await {
+                let Ok(outbound) = TcpStream::connect(target).await else {
+                    continue;
+                };
+                let (from_endpoint, to_endpoint) = inbound.into_split();
+                let (from_relay, to_relay) = outbound.into_split();
+                pipes.spawn(Self::pace(from_endpoint, to_relay, bytes_per_second));
+                pipes.spawn(Self::pace(from_relay, to_endpoint, bytes_per_second));
+            }
+        });
+        Self {
+            url,
+            bytes_per_second,
+            forwarder,
+        }
+    }
+
+    /// Forwards a chunk, then waits as long as the rate needs to carry it.
+    async fn pace(
+        mut from: tokio::net::tcp::OwnedReadHalf,
+        mut to: tokio::net::tcp::OwnedWriteHalf,
+        bytes_per_second: u64,
+    ) {
+        let mut chunk = [0u8; LINK_CHUNK];
+        while let Ok(read) = from.read(&mut chunk).await {
+            if read == 0 || to.write_all(&chunk[..read]).await.is_err() {
+                break;
+            }
+            let wait = Duration::from_secs_f64(read as f64 / bytes_per_second as f64);
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// Shortest time in which the link can carry `bytes`.
+    fn carries(&self, bytes: usize) -> Duration {
+        let paced = bytes.saturating_sub(LINK_CHUNK);
+        Duration::from_secs_f64(paced as f64 / self.bytes_per_second as f64)
+    }
 }
 
 impl fmt::Debug for Paths {
@@ -54,6 +131,8 @@ impl Paths {
             sent: Vec::new(),
             received: Vec::new(),
             last_send: None,
+            last_send_took: None,
+            link: None,
         }
     }
 
@@ -64,6 +143,12 @@ impl Paths {
     }
 
     async fn bind(&mut self, name: &str, path: PathKind) {
+        self.bind_through(name, path, false).await;
+    }
+
+    /// Binds `name`; with `slow`, its relay is reached through the paced
+    /// link.
+    async fn bind_through(&mut self, name: &str, path: PathKind, slow: bool) {
         assert!(
             !self.endpoints.contains_key(name),
             "{name} is already bound"
@@ -87,8 +172,12 @@ impl Paths {
                             .expect("start the relay"),
                     );
                 }
-                let url = self.relay.as_ref().expect("relay").url.clone();
-                (Relays::Custom(vec![url]), false, true)
+                let url = if slow {
+                    &self.link.as_ref().expect("a paced link").url
+                } else {
+                    &self.relay.as_ref().expect("relay").url
+                };
+                (Relays::Custom(vec![url.clone()]), false, true)
             }
             PathKind::Direct => (Relays::Disabled, true, false),
         };
@@ -110,7 +199,9 @@ impl Paths {
 
     async fn send_bytes(&mut self, from: &str, to: &str, bytes: &[u8]) {
         let peer = self.endpoint(to).peer_id();
+        let started = Instant::now();
         let result = self.endpoint(from).send(&peer, bytes).await;
+        self.last_send_took = Some(started.elapsed());
         if result.is_ok() {
             self.sent.push(bytes.to_vec());
         }
@@ -149,6 +240,21 @@ async fn use_relay(world: &mut Paths, endpoints: String) {
     }
 }
 
+#[given(regex = r"^(\w+) uses the relay over a link of (\d+) bytes per second$")]
+async fn use_slow_relay(world: &mut Paths, name: String, bytes_per_second: u64) {
+    if world.relay.is_none() {
+        world.relay = Some(
+            tokio::time::timeout(WAIT, Relay::spawn())
+                .await
+                .expect("start the relay"),
+        );
+    }
+    assert!(world.link.is_none(), "one paced link per scenario");
+    let relay = world.relay.as_ref().expect("relay").url.clone();
+    world.link = Some(SlowLink::to(&relay, bytes_per_second).await);
+    world.bind_through(&name, PathKind::Relay, true).await;
+}
+
 #[given(regex = r"^(.+) uses? a direct path$")]
 async fn use_direct(world: &mut Paths, endpoints: String) {
     for name in names(&endpoints) {
@@ -164,6 +270,14 @@ fn knows_relay_address(world: &mut Paths, contact: String, provider: String) {
     );
     let address = local(world.endpoint(&provider));
     assert!(!address.relays.is_empty(), "{provider} names no relay");
+    world.endpoint(&contact).add_peer(&address).unwrap();
+}
+
+#[given(regex = r"^(\w+) knows (\w+)'s relay address over that link$")]
+fn knows_relay_address_over_link(world: &mut Paths, contact: String, provider: String) {
+    let mut address = local(world.endpoint(&provider));
+    assert!(!address.relays.is_empty(), "{provider} names no relay");
+    address.relays = vec![world.link.as_ref().expect("a paced link").url.clone()];
     world.endpoint(&contact).add_peer(&address).unwrap();
 }
 
@@ -220,6 +334,13 @@ async fn send_several(world: &mut Paths, from: String, to: String) {
 #[when(regex = r"^(\w+) sends a datagram of the largest size to (\w+)$")]
 async fn send_largest(world: &mut Paths, from: String, to: String) {
     let bytes = vec![7u8; MAX_DATAGRAM_BYTES];
+    world.send_bytes(&from, &to, &bytes).await;
+    world.expect_send_ok();
+}
+
+#[when(regex = r"^(\w+) sends a datagram of (\d+) bytes to (\w+)$")]
+async fn send_sized(world: &mut Paths, from: String, bytes: usize, to: String) {
+    let bytes = vec![5u8; bytes];
     world.send_bytes(&from, &to, &bytes).await;
     world.expect_send_ok();
 }
@@ -281,6 +402,17 @@ fn hybrid(world: &mut Paths, left: String, right: String) {
             Some("X25519MLKEM768")
         );
     }
+}
+
+#[then("the send ended no sooner than the link carries the datagram")]
+fn send_took_the_link_time(world: &mut Paths) {
+    let bytes = world.sent.last().expect("a datagram was sent").len();
+    let least = world.link.as_ref().expect("a paced link").carries(bytes);
+    let took = world.last_send_took.expect("a send");
+    assert!(
+        took >= least,
+        "the send ended after {took:?}; the link needs {least:?} for {bytes} bytes"
+    );
 }
 
 #[then("the send is refused as too large")]
