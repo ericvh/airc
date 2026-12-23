@@ -549,6 +549,16 @@ impl App {
         names
     }
 
+    /// Every name this desktop holds for a participant: those of direct
+    /// channels and of every group read so far, with the open channel's
+    /// own cards taking precedence. Introductions use it, since either
+    /// participant may belong to any channel.
+    pub(super) fn participant_names(&self) -> HashMap<String, String> {
+        let mut names = self.direct_names();
+        names.extend(self.names.clone());
+        names
+    }
+
     /// The listed stream that stands for the open one: the open stream, or
     /// the main stream of the successor that lists an open source channel.
     pub(super) fn listed_stream(&self) -> Option<Stream> {

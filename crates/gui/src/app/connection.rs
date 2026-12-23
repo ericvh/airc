@@ -103,6 +103,7 @@ impl Chat {
                 self.refresh_deleted_countdowns();
                 self.app.refresh_forge(&self.ctx);
                 self.ask_direct_names();
+                self.ask_group_names();
                 self.refresh_own_face();
                 if self.app.stream.is_none()
                     && let Some(channel) = self
@@ -189,6 +190,24 @@ impl Chat {
     pub(super) fn close_settings(&mut self) {
         self.app.settings = None;
         self.connections.connecting = None;
+    }
+
+    /// Asks once for the cards of each listed group, so that the desktop
+    /// knows the names of participants in groups it has not opened.
+    fn ask_group_names(&mut self) {
+        let Some(workspace) = &self.app.workspace else {
+            return;
+        };
+        let groups: Vec<String> = workspace
+            .channels
+            .iter()
+            .filter(|channel| channel.kind == ChannelKind::Group)
+            .filter(|channel| !self.app.groups_asked.contains(&channel.channel))
+            .map(|channel| channel.channel.clone())
+            .collect();
+        if !groups.is_empty() && self.lookup(Query::GroupNames(groups.clone())) {
+            self.app.groups_asked.extend(groups);
+        }
     }
 
     /// Asks for the names of direct-channel members that no card read so
