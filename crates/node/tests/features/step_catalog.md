@@ -56,6 +56,7 @@ remains a separate step.
 | When | `^(\w+) follows the channel without a grant$` | [Simulator](../sim/behaviour/gherkin/membership.rs) |
 | Then | `^the replica for (\w+) holds no channel entries$` | [Simulator](../sim/behaviour/gherkin/membership.rs) |
 | When | `the recovered device follows the source channel` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
+| Given, When | `^(.+) share a group "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/references.rs) |
 
 ## Admit participants, manage roles, and deliver keys
 
@@ -210,12 +211,26 @@ remains a separate step.
 | When | `^(\w+)'s queued frames reach (\w+) alone$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Then | `^the answer carries (\d+) envelopes? in (\d+) frames?$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Then | `^(\w+) has queued (no envelopes\|envelopes) for (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `the network records every datagram` | [Simulator](../sim/behaviour/gherkin/references.rs) |
+| When | `^(\w+) and (\w+) synchronize alone$` | [Simulator](../sim/behaviour/gherkin/references.rs) |
+| Then | `^the recorded datagrams show this of (\w+):$` | [Simulator](../sim/behaviour/gherkin/references.rs) |
 
 The summary steps exchange one sync round between two participants and
 keep the answer for the `the answer carries` steps. See
 [sync pacing](sim/sync/pacing.feature). `queued frames reach` delivers
 what a node queued for one participant, drops the rest, and keeps those
 frames as the answer. See [forwarding](sim/sync/forwarding.feature).
+
+The recording steps keep every datagram put on the simulated network from
+then on, with its endpoints. `synchronize alone` starts sync rounds only
+between the two participants named; datagrams any node sends in reply
+are still delivered and recorded. The datagram table takes the columns
+Observation and Datagrams (`none` or `some`). The observations are
+`addressed to or from the endpoint`, `carrying the identity key`,
+`carrying the author name` and `carrying the endpoint`. Bodies are
+encrypted on the network, so `refers to` checks the decoded copy: its
+references, and that it holds no other participant's identity key or
+author name. See [participant references](sim/membership/references.feature).
 
 ## Send and read chat in channels or direct conversations
 
@@ -241,7 +256,8 @@ frames as the answer. See [forwarding](sim/sync/forwarding.feature).
 | Then | `^(\w+) reads (\d+) messages$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | When | `^(\w+) tries to open a direct channel with (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Then | `the node opens the direct channel` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
-| When | `^(\w+) sends "(.*?)" directly to (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(\w+) sends "(.*?)" directly to (\w+)(?: with a reference to (\w+))?$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^(\w+)'s copy of "([^"]+)" refers to (nobody\|.+)$` | [Simulator](../sim/behaviour/gherkin/references.rs) |
 | Then | `^the replica for (\w+) has no copy of the direct channel$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | When | `^(\w+) forwards "([^"]+)"(?: from channel "([^"]+)")? with the comment "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Then | `^(\w+) reads the forward "([^"]+)" for "([^"]+)" from channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
