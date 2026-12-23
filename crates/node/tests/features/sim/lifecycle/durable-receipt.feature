@@ -6,7 +6,7 @@ Feature: Record lifecycle decisions and authority evidence
 
   Rule: A verified receipt persists across later owner changes
 
-    Scenario: Preparation leaves a deletion unrecorded and replay preserves its receipt
+    Scenario Outline: Preparation leaves a deletion unrecorded and replay preserves its receipt
       Given Alice creates a channel
       And the replica pins Alice's owner enrollment with Olive as recovery signer
       And the lifecycle statement deletes the group
@@ -17,12 +17,19 @@ Feature: Record lifecycle decisions and authority evidence
       And the replica for Alice holds no selected lifecycle proof
       When the prepared receipt is replayed after commit
       Then the replica for Alice selects "deletion"
-      Given the replica learns that Olive recovered owner signing authority to Cara
+      Given the replica learns that <authority> <change> owner signing authority to Cara
       When Alice restarts from the checkpoint
       Then the replica for Alice selects "deletion"
+      When Alice checks the portable lifecycle proof "deletion"
+      Then the receipt check refuses the signer
       When Alice prepares receipt of "deletion"
       Then the receipt check succeeds
       And the retry prepares no new receipt record
+
+      Examples:
+        | authority | change    |
+        | Alice     | rotated   |
+        | Olive     | recovered |
 
     Scenario: New authority can renew a receipt for the same deletion
       Given Alice creates a channel

@@ -999,6 +999,28 @@ refuses a 0.3.0 daemon, so each party now sends its commands with the
 client of the build that started its daemon. Before that change the test
 failed at the first command with `api_version`.
 
+The [node authority scenarios](../../crates/node/tests/features/sim/lifecycle/authority.feature)
+refuse a helper of the creating owner that approves as the creating
+owner. After the creator deletes a group and creates a fresh group with
+the same name, the deletion proof checked for the fresh group is refused
+as naming another group, and the deleted group keeps its selected proof.
+The [receipt scenarios](../../crates/node/tests/features/sim/lifecycle/receipt.feature)
+refuse a group proof checked against a direct channel, and the direct
+channel has no lifecycle status. In the
+[durable receipt scenarios](../../crates/node/tests/features/sim/lifecycle/durable-receipt.feature)
+the owner rotates or recovers after the deletion receipt is committed.
+After checkpoint replay the replica still selects the original proof.
+A fresh check of that proof refuses the retired signer, and retrying
+its receipt prepares no record. An observer seat transfer cannot be
+delivered after the proof: a replica that has recorded the deletion does
+not learn the rotation by synchronization, so that case is not
+exercised. Four mutation patches failed these checks. They accept an
+approval signed by another key, ignore the proof's group, report
+lifecycle status for a direct channel, and recheck an already selected
+proof. The signer mutation also fails the existing delegate and
+rotation scenarios. Repeat with `cargo xtask scenario node lifecycle_authority`,
+`lifecycle_receipt` and `durable_lifecycle_receipt`.
+
 Verify these cases before release.
 
 - In the node simulation, accept a creating owner's proof for a group

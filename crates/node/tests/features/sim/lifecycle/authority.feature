@@ -20,6 +20,14 @@ Feature: Authority to close a group channel
         | Aide   | refuses the signer    |
         | Ben    | refuses the signer    |
 
+    Scenario: A helper of the creating owner cannot approve for it
+      Given Alice creates a channel
+      And Alice adds Hal as a helper
+      And the lifecycle statement deletes the group
+      When Hal approves the lifecycle statement as the creating owner
+      And Alice checks the lifecycle approvals
+      Then the lifecycle authority check refuses the signer
+
     Scenario: The creator can reuse a deleted group's name
       Given Alice creates a channel
       And the lifecycle statement deletes the group
@@ -31,6 +39,9 @@ Feature: Authority to close a group channel
       When Alice creates a private channel "moderated"
       And Alice checks the lifecycle approvals for the group named "moderated"
       Then the lifecycle authority check refuses a different statement
+      When Alice checks the portable lifecycle proof "deletion" for the group named "moderated"
+      Then the receipt check refuses another group
+      And the replica for Alice selects "deletion"
 
     Scenario Outline: A certified transfer moves a self-owned creator's authority
       Given Alice creates a channel

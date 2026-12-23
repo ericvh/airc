@@ -34,6 +34,18 @@ Feature: Verify lifecycle authority when a portable proof arrives
       And a new replica checks the portable lifecycle proof
       Then the receipt check requires a known group
 
+    Scenario: A group proof does not apply to a direct channel
+      Given Alice creates a channel
+      And Ben joins as a writer
+      And the replicas synchronize
+      And the lifecycle statement deletes the group
+      When Alice approves the lifecycle statement as the creating owner
+      And the parties package the portable lifecycle proof
+      And Alice sends "Direct" directly to Ben
+      And Alice checks the portable lifecycle proof for the direct channel
+      Then the receipt check refuses another group
+      And Alice's lifecycle status of the direct channel requires a group
+
   Rule: The carried owner path must agree with later trusted evidence
 
     Scenario: A proof can extend the recipient's pinned owner path

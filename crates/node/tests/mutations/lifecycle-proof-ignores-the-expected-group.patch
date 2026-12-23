@@ -1,0 +1,12 @@
+--- a/crates/proto/src/lifecycle/proof.rs
++++ b/crates/proto/src/lifecycle/proof.rs
+@@ -183,9 +183,6 @@ impl LifecycleProof {
+         let payload = PROOF.payload(bytes)?;
+         let (statement_bytes, rest) = take::<&[u8]>(payload)?;
+         let statement = LifecycleStatement::from_bytes(statement_bytes, registry)?;
+-        if statement.channel() != expected {
+-            return Err(Error::Invalid("lifecycle proof names another group"));
+-        }
+         let ((genesis_bytes, boundary), rest) = take::<(&[u8], Option<&[u8]>)>(rest)?;
+         check_max(
+             "lifecycle genesis",

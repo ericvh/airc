@@ -390,9 +390,15 @@ fn record_lifecycle_evidence(s: &mut Scenario, actor: String) {
 }
 
 #[when(
-    regex = r#"^(\w+|the mailbox|a new replica) checks the portable lifecycle proof(?: "([^"]+)")?$"#
+    regex = r#"^(\w+|the mailbox|a new replica) checks the portable lifecycle proof(?: "([^"]+)")?(?: for (?:the group named "([^"]+)"|(the direct channel)))?$"#
 )]
-fn portable_receipt(s: &mut Scenario, replica: String, label: String) {
+fn portable_receipt(
+    s: &mut Scenario,
+    replica: String,
+    label: String,
+    group: String,
+    direct: String,
+) {
     let c = s.channel.as_mut().unwrap();
     let example = &mut s.lifecycle;
     let proof = if label.is_empty() {
@@ -400,10 +406,17 @@ fn portable_receipt(s: &mut Scenario, replica: String, label: String) {
     } else {
         &example.proofs[&label]
     };
+    let expected = if !group.is_empty() {
+        &s.channels[&group]
+    } else if direct.is_empty() {
+        &c.id
+    } else {
+        s.direct.as_ref().unwrap()
+    };
     if replica == "a new replica" {
         let mut node = common::node(c.world.registry.clone(), b"fresh", b"fresh proof check");
         example.outcome = Some(
-            node.verify_lifecycle_proof_authority(&c.id, proof)
+            node.verify_lifecycle_proof_authority(expected, proof)
                 .map(drop),
         );
         assert!(node.channels().next().is_none());
@@ -417,13 +430,13 @@ fn portable_receipt(s: &mut Scenario, replica: String, label: String) {
     example.outcome = Some(
         c.world
             .node(peer)
-            .verify_lifecycle_proof_authority(&c.id, proof)
+            .verify_lifecycle_proof_authority(expected, proof)
             .map(drop),
     );
 }
 
 #[then(
-    regex = r"^the receipt check (succeeds|refuses the signer|finds conflicting owner pins|refuses the held rotation|refuses the held archive history|requires a known group)$"
+    regex = r"^the receipt check (succeeds|refuses the signer|finds conflicting owner pins|refuses the held rotation|refuses the held archive history|requires a known group|refuses another group)$"
 )]
 fn receipt_authority(s: &mut Scenario, result: String) {
     let expected = match result.as_str() {
@@ -441,6 +454,9 @@ fn receipt_authority(s: &mut Scenario, result: String) {
         )
         .into()),
         "requires a known group" => Err(Error::UnknownChannel),
+        "refuses another group" => {
+            Err(airc_proto::Error::Invalid("lifecycle proof names another group").into())
+        }
         _ => unreachable!("result is constrained"),
     };
     assert_eq!(s.lifecycle.outcome.take().unwrap(), expected);
