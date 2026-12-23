@@ -384,6 +384,50 @@ fn wait_for_local_connections(parent: &Party, expected: (u64, u64), what: &str) 
     );
 }
 
+/// A connection that keeps its place and reads the connection count over
+/// itself. A `daemon status` process has a connection of its own, which the
+/// daemon may still count after the process has exited. A connection opened
+/// in that moment as the 64th gets a place of the reserve instead.
+#[cfg(unix)]
+struct Observer(std::io::BufReader<std::os::unix::net::UnixStream>);
+
+#[cfg(unix)]
+impl Observer {
+    fn connect(socket: &std::path::Path) -> Self {
+        let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        Self(std::io::BufReader::new(stream))
+    }
+
+    /// Open connections, this one included.
+    fn open(&mut self) -> u64 {
+        use std::io::{BufRead, Write};
+
+        self.0
+            .get_mut()
+            .write_all(b"{\"op\":\"status\"}\n")
+            .unwrap();
+        let mut answer = String::new();
+        self.0.read_line(&mut answer).unwrap();
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        answer["result"]["local_connections"]["open"]
+            .as_u64()
+            .unwrap()
+    }
+
+    fn wait_for_open(&mut self, expected: u64, what: &str) {
+        let last = std::cell::Cell::new(0);
+        eventually(
+            what,
+            || {
+                last.set(self.open());
+                last.get() == expected
+            },
+            || format!("expected {expected} open, found {}", last.get()),
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn status_and_stop_answer_with_the_connection_budget_used_up() {
@@ -395,10 +439,12 @@ fn status_and_stop_answer_with_the_connection_budget_used_up() {
     let group = create_channel(&parent, "budget");
     let helper = text(&parent.json(&["sub", "create", &group]), "identity");
     let relay = HelperRelay::start(&parent, &helper);
-    // The relay's bound connection and the status request's own.
-    wait_for_local_connections(&parent, (2, 64), "the first helper was not counted");
-
     let socket = parent.dir.join("daemon.sock");
+    let mut observer = Observer::connect(&socket);
+    // The relay's bound connection and the observer's. The connections of
+    // the commands above are gone, so each one opened next takes a place.
+    observer.wait_for_open(2, "the first helper was not counted alone");
+
     // A connection that sends one request and reads no answer keeps its
     // place; one that sends none gives it back after 5 s.
     let connect = || {
@@ -407,43 +453,31 @@ fn status_and_stop_answer_with_the_connection_budget_used_up() {
         stream
     };
     let mut idle: Vec<UnixStream> = (0..62).map(|_| connect()).collect();
-    wait_for_local_connections(&parent, (64, 64), "idle connections were not counted");
+    observer.wait_for_open(64, "idle connections were not counted");
     // Every place is taken: status still answers, other requests fail.
-    idle.push(connect());
-    eventually(
-        "the last place was not taken",
-        || parent.error(&["channel", "list"]) == ("connection_limit".into(), 1),
-        || format!("{:?}", local_connections(&parent)),
-    );
     assert_eq!(local_connections(&parent), (64, 64));
+    assert_eq!(
+        parent.error(&["channel", "list"]),
+        ("connection_limit".into(), 1)
+    );
     let (stdout, _, code) = parent.plain(&["--plain", "channel", "list"], None);
     assert_eq!((stdout.as_str(), code), ("", 1));
 
     // Revoking the helper closes its connection and frees its place.
     idle.pop();
-    eventually(
-        "the released place did not admit helper removal",
-        || {
-            let (reply, exit) = parent.raw(&["sub", "remove", &group, &helper]);
-            assert!(
-                exit == 0 || reply["error"]["code"] == "connection_limit",
-                "{reply}"
-            );
-            exit == 0
-        },
-        || format!("{:?}", local_connections(&parent)),
-    );
+    observer.wait_for_open(63, "the closed connection's place was not freed");
+    parent.json(&["sub", "remove", &group, &helper]);
     relay.expect_closed(Instant::now() + Duration::from_secs(3));
-    wait_for_local_connections(&parent, (63, 64), "the helper's place was not freed");
+    observer.wait_for_open(62, "the helper's place was not freed");
     drop(idle);
-    wait_for_local_connections(&parent, (1, 64), "closed connections were not freed");
+    observer.wait_for_open(1, "closed connections were not freed");
 
     // With every place taken again, stop still stops the daemon.
-    let _idle: Vec<UnixStream> = (0..64).map(|_| connect()).collect();
-    eventually(
-        "idle connections were not counted",
-        || parent.error(&["channel", "list"]) == ("connection_limit".into(), 1),
-        || format!("{:?}", local_connections(&parent)),
+    let _idle: Vec<UnixStream> = (0..63).map(|_| connect()).collect();
+    observer.wait_for_open(64, "idle connections were not counted again");
+    assert_eq!(
+        parent.error(&["channel", "list"]),
+        ("connection_limit".into(), 1)
     );
     parent.json(&["daemon", "stop"]);
     assert!(parent.daemon_exit().success());
