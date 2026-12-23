@@ -1720,9 +1720,7 @@ fn participants_of_unopened_groups_can_be_referenced_in_a_direct_message() {
     owner_api.share(&charlie_api, &other);
     charlie_api.call(&card("Charlie")).unwrap();
     owner_api.until(
-        &Request::CardList(api::op::CardList {
-            channel: other,
-        }),
+        &Request::CardList(api::op::CardList { channel: other }),
         "Charlie's card",
         |value| {
             value["cards"]
