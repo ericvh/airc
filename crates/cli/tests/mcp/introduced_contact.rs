@@ -44,7 +44,9 @@ fn seed(cedar: &Party, bob: &Party) -> Value {
         exchange,
     };
     let selector = node.private_contact_selector(&actor).unwrap();
-    let sealed = node.seal_private_contact(&actor, &contact, now).unwrap();
+    let sealed = node
+        .seal_private_contact(&actor, &contact, &[], now)
+        .unwrap();
     drop(Journal::open(&paths).unwrap());
     rusqlite::Connection::open(paths.journal())
         .unwrap()

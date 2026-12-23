@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -421,7 +421,7 @@
+     (!known
+         && !relays.is_empty()
+         && peer.route.transport == TransportKind::Iroh
+-        && peer.route.not_after_ms > now_ms)
++        && peer.route.not_after_ms >= now_ms)
+         .then(|| PeerAddr {
+             peer: PeerId(peer.route.node_id.clone()),
+             relays,

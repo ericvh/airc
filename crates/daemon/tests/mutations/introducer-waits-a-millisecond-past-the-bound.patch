@@ -1,0 +1,12 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -591,6 +591,6 @@
+                 None => undecided = true,
+             }
+         }
+-        (undecided && at < until).then_some(until)
+-    }
+-}
++        (undecided && at <= until).then_some(until)
++    }
++}

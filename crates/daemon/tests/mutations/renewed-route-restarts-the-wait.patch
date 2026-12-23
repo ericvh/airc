@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -510,7 +510,7 @@
+         } else {
+             same.map_or(0, |held| held.hinted_until)
+         };
+-        let first_seen = same.map_or(at, |held| held.first_seen);
++        let first_seen = at;
+         self.routes.insert(
+             cap.route.identity.clone(),
+             Held {

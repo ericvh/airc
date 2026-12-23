@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/introduction/recipient.rs
++++ b/crates/node/src/node/introduction/recipient.rs
+@@ -773,7 +773,7 @@
+                     return Err(Invalid("introducer not trusted for this request").into());
+                 }
+                 // A version 1 request carries a version 1 contact.
+-                let route_hints = if handle.request.route_hints {
++                let route_hints = if handle.request.route_hints || true {
+                     route_hints
+                 } else {
+                     &[]

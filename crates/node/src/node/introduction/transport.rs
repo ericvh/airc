@@ -37,7 +37,10 @@ impl Node {
             .is_ok()
     }
 
-    /// Send a signed capability only on an existing route with an eligible peer.
+    /// Send a signed capability only on an existing route with an eligible
+    /// peer: version 2, which states route-hint support, then version 1,
+    /// for builds that drop version 2 (ADR 0094). A receiver that reads
+    /// both keeps the later one as the route.
     pub fn advertise_introductions(
         &mut self,
         actor: &PublicKey,
@@ -54,7 +57,7 @@ impl Node {
         }
         let local = self.locals.get(actor).ok_or(Error::UnknownIdentity)?;
         self.verify_current_delegation(&local.chain, actor, None, at)?;
-        let cap = Capability {
+        let mut cap = Capability {
             route: TransportBinding {
                 identity: actor.clone(),
                 transport: self.transport,
@@ -62,9 +65,13 @@ impl Node {
                 not_after_ms: at.saturating_add(ROUTE_MS),
             },
             kem: local.kem_public.clone(),
-            route_hints: false,
+            route_hints: true,
         };
-        self.send_bytes(peer, Frame::advertise(&cap, &local.secret, &self.registry)?);
+        let hinted = Frame::advertise(&cap, &local.secret, &self.registry)?;
+        cap.route_hints = false;
+        let plain = Frame::advertise(&cap, &local.secret, &self.registry)?;
+        self.send_bytes(peer, hinted);
+        self.send_bytes(peer, plain);
         Ok(())
     }
 

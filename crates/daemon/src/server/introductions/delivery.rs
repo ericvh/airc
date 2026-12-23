@@ -4,12 +4,15 @@ use super::{
     Core, IntroductionRecord, RecipientRequest, Response, ResponseStatus as Status, Shared, api,
     now,
 };
+use crate::introduction::{HintedPeers, IntroductionRoutes};
 use airc_crypto::{Digest, PublicKey};
 use airc_net::Datagram;
-use airc_node::introduction::{Action, Challenge, Progress, SavedIntroduction};
+use airc_node::introduction::{
+    Action, Challenge, Progress, SavedIntroduction, decode_contact, encode_contact,
+};
 use airc_proto::introduction::{
-    Relay,
-    delivery::{Capability, Control, Frame, Message},
+    Contact, Relay,
+    delivery::{Control, Frame, Message},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +28,12 @@ struct Attempt {
 
 #[derive(Default)]
 pub(in crate::server) struct State {
-    routes: BTreeMap<PublicKey, Capability>,
+    pub(in crate::server) routes: IntroductionRoutes,
+    /// Introduced contacts reached through their route hints.
+    pub(in crate::server) hinted: HintedPeers,
+    /// Counts the capabilities recorded in `routes`, which wakes a start
+    /// waiting for route-hint support.
+    pub(in crate::server) routes_seen: tokio::sync::watch::Sender<u64>,
     exchanges: BTreeMap<Digest, Selector>,
     challenges: BTreeMap<Digest, (Challenge, u64)>,
     attempts: BTreeMap<Digest, Attempt>,
@@ -115,16 +123,85 @@ impl Shared {
     }
 
     fn record_handoff(&self, core: &mut Core, id: &Digest, status: Status) -> bool {
-        let Status::Received { identity, peer } = status else {
+        let Status::Received {
+            identity,
+            peer,
+            route_hints,
+        } = status
+        else {
             return false;
         };
         if identity != self.main {
             return self.store_delivery(core, id, PRIVATE).is_ok();
         }
-        let Ok(contact) = airc_proto::encode(&peer) else {
+        let Ok(contact) = encode_contact(&peer, &route_hints) else {
             return false;
         };
-        self.store_delivery(core, id, &contact).is_ok()
+        let stored = self.store_delivery(core, id, &contact).is_ok();
+        if stored {
+            self.use_route_hints(core, &peer, &route_hints);
+        }
+        stored
+    }
+
+    /// Lets a dial reach an introduced contact through the route hints it
+    /// carried, when no other address for it is known, and makes its
+    /// endpoint a sync target while the endpoint claim is current.
+    pub(in crate::server) fn use_route_hints(
+        &self,
+        core: &mut Core,
+        peer: &Contact,
+        route_hints: &[String],
+    ) {
+        let endpoint = airc_net::PeerId(peer.route.node_id.clone());
+        let known = self.transport.has_address(&endpoint);
+        if let Some(route) =
+            core.introductions
+                .hinted
+                .install(peer, route_hints, &self.relays, known, now())
+        {
+            let _ = self.transport.add_private_peer(&route);
+        }
+    }
+
+    /// Installs the route hints of the introduced contacts this daemon
+    /// holds: the primary identity's handoffs, and the contact installed
+    /// for a private identity. Run once at start.
+    pub(in crate::server) fn install_route_hints(&self, core: &mut Core) {
+        if let Ok(key) = core.node.private_contact_selector(&self.main)
+            && let Ok(Some(row)) = core.journal.private(&key)
+            && let Ok((peer, route_hints)) = core.node.open_private_contact(&self.main, &row)
+        {
+            self.use_route_hints(core, &peer, &route_hints);
+        }
+        let Ok(reader) = core.node.introduction_reader(&self.main) else {
+            return;
+        };
+        let mut after = None;
+        let mut handoffs = Vec::new();
+        loop {
+            let Ok(Ok(page)) = core.journal.introduction_page(&reader, after.as_ref()) else {
+                break;
+            };
+            for record in page.records {
+                if let IntroductionRecord::Recipient(handle) = record {
+                    handoffs.push(handle.id().clone());
+                }
+            }
+            match page.next {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+        }
+        drop(reader);
+        for id in handoffs {
+            if let Ok(Some(bytes)) = self.delivery(core, &id)
+                && bytes != PRIVATE
+                && let Ok((peer, route_hints)) = decode_contact(&bytes)
+            {
+                self.use_route_hints(core, &peer, &route_hints);
+            }
+        }
     }
 
     pub(super) fn handoff(
@@ -145,8 +222,7 @@ impl Shared {
                 }),
             );
         }
-        let peer: airc_proto::introduction::Contact =
-            airc_proto::decode_strict(&bytes).map_err(api::Error::internal)?;
+        let (peer, _) = decode_contact(&bytes).map_err(api::Error::internal)?;
         let contact = super::text::contact(&peer.route.identity, &peer.kem_key, &[]);
         let endpoint = (peer.route.not_after_ms > now())
             .then(|| super::text::peer(&airc_net::PeerId(peer.route.node_id)));
@@ -193,7 +269,7 @@ impl Shared {
             return;
         }
         let state = &mut core.introductions;
-        state.routes.retain(|_, cap| cap.route.not_after_ms > at);
+        state.routes.expire(at);
         state.attempts.retain(|_, a| a.until > at);
         state.challenges.retain(|_, (_, until)| *until > at);
         for peer in self.transport.connected() {
@@ -202,7 +278,7 @@ impl Shared {
                     || !core
                         .introductions
                         .routes
-                        .values()
+                        .routes()
                         .any(|cap| cap.route.node_id == peer.0))
             {
                 let _ = core.node.advertise_introductions(&self.main, &peer, at);
@@ -342,13 +418,13 @@ impl Shared {
         let frame = core.node.open_introduction_frame(&self.main, packet, at);
         match frame {
             Ok(Frame::Advertise(cap)) => {
-                let routes = &mut core.introductions.routes;
-                if routes.len() < LIMIT || routes.contains_key(&cap.route.identity) {
-                    let first = routes.get(&cap.route.identity).is_none_or(|prior| {
-                        cap.route.not_after_ms > prior.route.not_after_ms.saturating_add(3_000)
-                    });
-                    routes.insert(cap.route.identity.clone(), cap);
-                    if first {
+                let state = &mut core.introductions;
+                if state.routes.len() < LIMIT || state.routes.contains(&cap.route.identity) {
+                    let reply = state.routes.observe(cap, at);
+                    state
+                        .routes_seen
+                        .send_modify(|seen| *seen = seen.wrapping_add(1));
+                    if reply {
                         let _ = core
                             .node
                             .advertise_introductions(&self.main, &packet.from, at);

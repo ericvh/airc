@@ -411,3 +411,30 @@ A wait also reads back the ordinary message before it checks the pending request
 | When | `Cedar starts and stops before anyone retrieves the peer contact` | [Private identity](../introduction.rs) |
 | Then | `Bob and Cedar exchange direct messages over loopback and recover them after restart` | [Private identity](../introduction.rs) |
 | Then | `neither Alice nor Charlie has the new direct channel` | [Private identity](../introduction.rs) |
+
+## Route hints of introduced contacts
+
+A relay list is `the public relays`, `no relays`, or `the relays` and a
+quoted list. Route hints are `none` or a quoted list.
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^the daemon uses (the public relays\|no relays\|the relays .+)$` | [Route hints](../route_hints.rs) |
+| Given | `the daemon uses one relay more than a contact can carry` | [Route hints](../route_hints.rs) |
+| Then | `^a consenting participant shares (none\|.+)$` | [Route hints](../route_hints.rs) |
+| Given, When | `^(Charlie\|Bob) advertises (nothing\|capability [12]\|capabilities 2 then 1\|capabilities 1 then 2)$` | [Route hints](../route_hints.rs) |
+| When | `an earlier build at Charlie's endpoint renews his route with capability 1 until his capability 2 has ended` | [Route hints](../route_hints.rs) |
+| Given, When | `Charlie advertises capability 1 from another endpoint` | [Route hints](../route_hints.rs) |
+| Then | `^Alice issues requests of version (1\|2) to Charlie and Bob$` | [Route hints](../route_hints.rs) |
+| When | `Alice starts introducing Charlie and Bob` | [Route hints](../route_hints.rs) |
+| When | `^the wait for route-hint support (has almost ended\|ends)$` | [Route hints](../route_hints.rs) |
+| Given | `^a wait for route-hint support (has passed\|has almost passed)$` | [Route hints](../route_hints.rs) |
+| Then | `^Alice waits for route-hint support( for a millisecond)?$` | [Route hints](../route_hints.rs) |
+| Given | `^an introduced contact carries the route hints (.+)$` | [Route hints](../route_hints.rs) |
+| Given | `^its endpoint claim is (current\|expired)$` | [Route hints](../route_hints.rs) |
+| Given | `^the daemon knows (no address\|an address) for its endpoint$` | [Route hints](../route_hints.rs) |
+| When | `^the daemon receives the contact(?: again)?$` | [Route hints](../route_hints.rs) |
+| When | `its endpoint claim ends` | [Route hints](../route_hints.rs) |
+| When | `^the daemon restarts( after the endpoint claim ends)?$` | [Route hints](../route_hints.rs) |
+| Then | `^the daemon dials the contact through (no route\|the relays .+)$` | [Route hints](../route_hints.rs) |
+| Then | `^the contact is (a\|not a) sync target$` | [Route hints](../route_hints.rs) |

@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -563,7 +563,7 @@
+     /// Whether an introducer issues version 2 requests to this pair: only
+     /// when both recipients advertised route-hint support.
+     pub fn allow_route_hints(&self, pair: [&PublicKey; 2], at: u64) -> bool {
+-        pair.iter().all(|identity| self.route_hints(identity, at))
++        pair.iter().any(|identity| self.route_hints(identity, at))
+     }
+ 
+     /// Until when an introducer that started at `since` waits, as of `at`,

@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -504,7 +504,7 @@
+             cap.route.not_after_ms > held.cap.route.not_after_ms.saturating_add(3_000)
+         });
+         let same = prior
+-            .filter(|held| held.cap.route.node_id == cap.route.node_id && held.cap.kem == cap.kem);
++            .filter(|held| held.cap.kem == cap.kem);
+         let hinted_until = if cap.route_hints {
+             cap.route.not_after_ms
+         } else {

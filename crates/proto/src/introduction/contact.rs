@@ -75,6 +75,33 @@ pub struct HintedContact {
     pub route_hints: Vec<String>,
 }
 
+impl HintedContact {
+    /// Checks one route hint as [`Signable::validate`] does: at most
+    /// [`limits::MAX_ROUTE_HINT_BYTES`], an `http` or `https` URL in lower
+    /// case with a host and without user information, query or fragment.
+    pub fn check_hint(hint: &str) -> Result<()> {
+        check_max("route hint", limits::MAX_ROUTE_HINT_BYTES, hint.len())?;
+        crate::text::http_address(hint).map_err(|fault| match fault {
+            AddressFault::Scheme => Error::Invalid("route hint is not HTTP or HTTPS"),
+            AddressFault::Shape => Error::Invalid("route hint is not a plain relay address"),
+        })
+    }
+
+    /// Checks a list of route hints as [`Signable::validate`] does, except
+    /// that the list may be empty: at most [`limits::MAX_ROUTE_HINTS`],
+    /// distinct, each as [`HintedContact::check_hint`] checks it.
+    pub fn check_hints(route_hints: &[String]) -> Result<()> {
+        check_max("route hints", limits::MAX_ROUTE_HINTS, route_hints.len())?;
+        for (i, hint) in route_hints.iter().enumerate() {
+            Self::check_hint(hint)?;
+            if route_hints[..i].contains(hint) {
+                return Err(Error::Invalid("duplicate route hint"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Signable for HintedContact {
     const DOMAIN: &'static str = "airc/introduction/chosen-contact/v2";
     const MAX_PAYLOAD_BYTES: usize = limits::MAX_INTRODUCTION_BYTES;
@@ -88,22 +115,7 @@ impl Signable for HintedContact {
         if self.route_hints.is_empty() {
             return Err(Error::Invalid("a hinted contact names no route hint"));
         }
-        check_max(
-            "route hints",
-            limits::MAX_ROUTE_HINTS,
-            self.route_hints.len(),
-        )?;
-        for (i, hint) in self.route_hints.iter().enumerate() {
-            check_max("route hint", limits::MAX_ROUTE_HINT_BYTES, hint.len())?;
-            crate::text::http_address(hint).map_err(|fault| match fault {
-                AddressFault::Scheme => Error::Invalid("route hint is not HTTP or HTTPS"),
-                AddressFault::Shape => Error::Invalid("route hint is not a plain relay address"),
-            })?;
-            if self.route_hints[..i].contains(hint) {
-                return Err(Error::Invalid("duplicate route hint"));
-            }
-        }
-        Ok(())
+        Self::check_hints(&self.route_hints)
     }
 }
 

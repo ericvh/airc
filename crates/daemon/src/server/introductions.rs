@@ -9,7 +9,14 @@ pub(super) use delivery::State;
 use private::permission;
 use serde_json::{Value, json};
 
+use std::time::Duration;
+
+use airc_crypto::PublicKey;
+use tokio::time::Instant;
+
+use super::waiting::{self, Wait};
 use super::{Core, Shared, api, journal_failed, node_error, now, result, text};
+use crate::introduction::ROUTE_HINT_WAIT_MS;
 
 const DISMISSED: &[u8] = b"just mention v1";
 
@@ -161,21 +168,56 @@ impl Shared {
         result(api::IntroductionPage { requests, next })
     }
 
+    /// Whether the pair can be introduced: two distinct current contacts.
+    fn introducible(&self, core: &mut Core, first: &PublicKey, second: &PublicKey) -> bool {
+        first != second
+            && core.node.introduction_peer(&self.main, first)
+            && core.node.introduction_peer(&self.main, second)
+    }
+
+    /// Waits, without holding the daemon state, until the request version
+    /// for the pair is known: until both recipients' capabilities decide
+    /// it, or [`ROUTE_HINT_WAIT_MS`] passes (ADR 0094).
+    async fn await_route_hints(
+        &self,
+        first: &PublicKey,
+        second: &PublicKey,
+    ) -> Result<(), api::Error> {
+        let since = now();
+        let deadline = Instant::now() + Duration::from_millis(ROUTE_HINT_WAIT_MS);
+        let seen = self
+            .introduction_core()?
+            .introductions
+            .routes_seen
+            .subscribe();
+        waiting::until(seen, || {
+            let mut core = self.introduction_core()?;
+            let at = now();
+            let until = (Instant::now() < deadline && self.introducible(&mut core, first, second))
+                .then(|| {
+                    core.introductions
+                        .routes
+                        .route_hint_wait([first, second], since, at)
+                })
+                .flatten();
+            Ok(match until {
+                Some(until) => {
+                    Wait::Until(deadline.min(Instant::now() + Duration::from_millis(until - at)))
+                }
+                None => Wait::Ready(()),
+            })
+        })
+        .await
+    }
+
     fn start_introduction(
         &self,
         core: &mut Core,
-        first: &str,
-        second: &str,
+        first: &PublicKey,
+        second: &PublicKey,
     ) -> Result<Value, api::Error> {
         use airc_node::introduction::{Action, Introduction};
-        let parse = |s: &str| {
-            text::parse_identity(s).ok_or_else(|| api::Error::argument("participant identity"))
-        };
-        let (first, second) = (parse(first)?, parse(second)?);
-        if first == second
-            || !core.node.introduction_peer(&self.main, &first)
-            || !core.node.introduction_peer(&self.main, &second)
-        {
+        if !self.introducible(core, first, second) {
             return Err(api::Error::invalid("choose two distinct current contacts"));
         }
         let at = now();
@@ -183,7 +225,7 @@ impl Shared {
         // makes a retry independent of the number of other journal rows.
         let key = core
             .node
-            .suggestion_key(&self.main, &first, &second)
+            .suggestion_key(&self.main, first, second)
             .map_err(node_error)?;
         if let Some(row) = self.introduction_row(core, &key)?
             && row != DISMISSED
@@ -220,10 +262,18 @@ impl Shared {
             .seal_introduction_delivery(&self.main, &key, &handle.journal_key())
             .map_err(node_error)?;
         self.write_introduction_row(core, &key, &index)?;
+        // Version 2 only when both recipients can open a contact with
+        // route hints; an earlier build would drop the request. The
+        // version stays fixed for the exchange.
+        let route_hints = core
+            .introductions
+            .routes
+            .allow_route_hints([first, second], at);
         let action = Action::Start {
-            first: &first,
-            second: &second,
+            first,
+            second,
             expires_ms: at.saturating_add(delivery::DAY),
+            route_hints,
         };
         let saved = core
             .journal
@@ -308,10 +358,15 @@ impl Shared {
         self.suppress_pair(&mut core, &first, &second)
     }
 
-    pub(super) fn handle_introduction_start(
+    pub(super) async fn handle_introduction_start(
         &self,
         api::op::IntroductionStart { first, second }: api::op::IntroductionStart,
     ) -> Result<Value, api::Error> {
+        let parse = |s: &str| {
+            text::parse_identity(s).ok_or_else(|| api::Error::argument("participant identity"))
+        };
+        let (first, second) = (parse(&first)?, parse(&second)?);
+        self.await_route_hints(&first, &second).await?;
         let mut core = self.introduction_core()?;
         self.start_introduction(&mut core, &first, &second)
     }
@@ -376,14 +431,13 @@ impl Shared {
             let trusted = text::parse_identity(&trust_introducer)
                 .ok_or_else(|| api::Error::argument("introducer identity"))?;
             answered(matches!(
-                self.respond(
+                self.accept(
                     core,
                     handle,
-                    Response::Accept {
-                        trusted_introducer: &trusted,
-                        contact: ContactChoice::Primary,
-                        permission: permission.as_ref()
-                    }
+                    &trusted,
+                    ContactChoice::Primary,
+                    permission.as_ref(),
+                    false,
                 )?,
                 ResponseStatus::Decision(_)
             ))
@@ -427,6 +481,38 @@ impl Shared {
             self.introduction_result(core, saved)?;
             answered(true)
         })
+    }
+
+    /// Accepts an introduction request with the chosen contact. With
+    /// `share_route_hints`, the participant's consent for this exchange,
+    /// the contact carries this daemon's [route hints](crate::introduction::shared_route_hints)
+    /// when the request allows them (ADR 0094). An agent shares none: its
+    /// owner's permission does not cover them.
+    pub(super) fn accept(
+        &self,
+        core: &mut Core,
+        handle: &RecipientRequest,
+        trusted: &airc_crypto::PublicKey,
+        contact: ContactChoice<'_>,
+        permission: Option<&airc_proto::Signed<airc_proto::introduction::Permission>>,
+        share_route_hints: bool,
+    ) -> Result<ResponseStatus, api::Error> {
+        let agent = core.identity.kind == Some(airc_proto::ParticipantKind::Agent);
+        let route_hints = if share_route_hints && !agent && handle.request().route_hints {
+            crate::introduction::shared_route_hints(&self.relays)
+        } else {
+            Vec::new()
+        };
+        self.respond(
+            core,
+            handle,
+            Response::Accept {
+                trusted_introducer: trusted,
+                contact,
+                permission,
+                route_hints: &route_hints,
+            },
+        )
     }
 
     /// Recovers the introduction request `reference` names and applies

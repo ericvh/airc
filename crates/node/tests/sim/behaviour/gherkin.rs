@@ -9,6 +9,7 @@ mod cutover;
 mod delivery;
 mod direct_recovery;
 mod guides;
+mod introductions;
 mod leases;
 mod lifecycle;
 mod membership;
@@ -67,6 +68,9 @@ struct Scenario {
     last_answer: Vec<Wire>,
     /// Frames of the last summary that step sent.
     last_summary: Vec<Wire>,
+    /// The identity and route-hint flag of each capability the last
+    /// advertisement delivered, in order.
+    advertisements: Vec<(PublicKey, bool)>,
     /// What crossed the scenario's connections.
     traffic: pacing::Traffic,
 }

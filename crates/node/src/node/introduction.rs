@@ -6,11 +6,13 @@ mod recipient;
 mod sealed;
 mod suggestion;
 mod transport;
+pub use handoff::{decode_contact, encode_contact};
 pub use recipient::{
     Challenge, ContactChoice, PreparedResponse, PrivateIdentity, RecipientRequest, Response,
     ResponseStatus,
 };
 use sealed::Sealed;
+pub use transport::ROUTE_MS;
 
 use airc_crypto::{Digest, KeyFingerprint, PublicKey, Registry, SecretKey, Suite, SymmetricKey};
 use airc_proto::introduction::{
@@ -100,6 +102,10 @@ pub enum Action<'a> {
         second: &'a PublicKey,
         /// Exclusive expiry time for both requests.
         expires_ms: u64,
+        /// Issue both requests in version 2, which lets each recipient
+        /// release a contact with route hints (ADR 0094). Set it only when
+        /// both recipients advertised route-hint support.
+        route_hints: bool,
     },
     /// A signed decision without a receipt. A decline stops further
     /// delivery, preserving any prior commitment.
@@ -401,6 +407,7 @@ impl Node {
                 first,
                 second,
                 expires_ms,
+                route_hints,
             } = action
             else {
                 return Err(Invalid("unknown introduction").into());
@@ -423,7 +430,7 @@ impl Node {
                 nonce: first_nonce,
                 expires_ms,
                 link: Link::first(second, &nonce, &salt, actor, &self.registry)?,
-                route_hints: false,
+                route_hints,
             };
             Exchange {
                 first: Signed::seal(&request, &local.secret, &self.registry)?,
@@ -446,10 +453,12 @@ impl Node {
             first: a,
             second: b,
             expires_ms,
+            route_hints,
         } = action
             && (a != &first.value.recipient
                 || b != &exchange.intended
-                || expires_ms != first.value.expires_ms)
+                || expires_ms != first.value.expires_ms
+                || route_hints != first.value.route_hints)
         {
             return Err(Invalid("introduction retry changes the request").into());
         }

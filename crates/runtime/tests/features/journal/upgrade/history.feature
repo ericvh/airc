@@ -43,9 +43,10 @@ Feature: Read earlier checkpoints and their tails
         | 38      | 18     |
         | 38      | 19     |
         | 39      | 19     |
+        | 40      | 19     |
 
     Scenario Outline: Rewrite checkpoint <layout> in the current layout
-      Given journal 40 with checkpoint <layout> and a later message
+      Given journal 41 with checkpoint <layout> and a later message
       When I open the journal
       Then the original checkpoint and one later message survive
       When I checkpoint the restored node
@@ -59,12 +60,12 @@ Feature: Read earlier checkpoints and their tails
         | 18     |
 
     Scenario: Recover the current layout
-      Given journal 40 with checkpoint 19 and a later message
+      Given journal 41 with checkpoint 19 and a later message
       When I open the journal
       Then the original checkpoint and one later message survive
 
     Scenario: Recover a later message saved in its row
-      Given journal 40 with checkpoint 19 and a later message saved in its row
+      Given journal 41 with checkpoint 19 and a later message saved in its row
       When I open the journal
       Then the original checkpoint and one later message survive
 
@@ -83,6 +84,7 @@ Feature: Read earlier checkpoints and their tails
         | 38      | 17     |
         | 38      | 18     |
         | 39      | 19     |
+        | 40      | 19     |
 
     Scenario: Preserve the envelope versions across the upgrade
       Given journal 21 with checkpoint 5 and a later message
@@ -128,3 +130,4 @@ Feature: Read earlier checkpoints and their tails
         | 38      | 18     |
         | 39      | 19     |
         | 40      | 19     |
+        | 41      | 19     |

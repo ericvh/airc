@@ -391,6 +391,21 @@ version 1.
   opens one, only under a request that allows route hints. The reader
   returns the hints with the contact, none from a version 1 relay.
 
+A node advertises capability version 2 then version 1 on each route. The
+daemon records, per identity, whether its current route came with a
+version 2 capability, for as long as that capability lasts. An
+introducer issues version 2 requests only when both recipients'
+current routes state support; otherwise both requests are version 1.
+A recipient's acceptance names the route hints it consents to share.
+The daemon fills them only with consent, from the relays it is
+configured with (none on the public relays or without relays), and
+the node ignores them under a version 1 request and refuses them for an
+agent, whose owner permission does not cover them. The opposite
+recipient's journal keeps the hints with the contact it received. Its
+daemon dials the contact's endpoint through the hinted relays it is
+itself configured with, only while the endpoint claim is current and no
+other address for the endpoint is known; discovery still runs.
+
 The [coordinator](adr/0078-private-references-and-introductions.md#coordinator-journal)
 records its decisions in a private journal row. The [recipient](adr/0078-private-references-and-introductions.md#recipient-journal)
 requires a [confirmation](../crates/proto/src/introduction/consent.rs)

@@ -1,0 +1,15 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -450,10 +450,9 @@
+         known: bool,
+         now_ms: u64,
+     ) -> Option<PeerAddr> {
+-        let route = hinted_route(peer, route_hints, configured, known, now_ms)?;
+-        let until = self.until.entry(route.peer.clone()).or_default();
++        let until = self.until.entry(PeerId(peer.route.node_id.clone())).or_default();
+         *until = (*until).max(peer.route.not_after_ms);
+-        Some(route)
++        hinted_route(peer, route_hints, configured, known, now_ms)
+     }
+ 
+     /// The endpoints to sync with: those whose endpoint claim is current.

@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/introduction/recipient.rs
++++ b/crates/node/src/node/introduction/recipient.rs
+@@ -804,7 +804,7 @@
+                     {
+                         return Err(Invalid("changed introduction identity").into());
+                     }
+-                    if approval.disclosure.route_hints(&self.registry)? != route_hints {
++                    if approval.disclosure.route_hints(&self.registry)? != route_hints && false {
+                         return Err(Invalid("changed introduction route hints").into());
+                     }
+                     return Ok(Status::Decision(approval.decision.clone()));

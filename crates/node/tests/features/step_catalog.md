@@ -456,3 +456,10 @@ peer drained, dropping what earlier drains queued. See
 | Given | `^(\w+) saves a copy of the journal$` | [Simulator](../sim/behaviour/gherkin/signing_hold.rs) |
 | When | `^(\w+) restarts from the older journal$` | [Simulator](../sim/behaviour/gherkin/signing_hold.rs) |
 | When | `^(\w+) releases the signing hold$` | [Simulator](../sim/behaviour/gherkin/signing_hold.rs) |
+
+## Advertise introduction capabilities
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| When | `^(\w+) advertises introductions to (\w+)$` | [Simulator](../sim/behaviour/gherkin/introductions.rs) |
+| Then | `these advertisements arrive in order:` (Sender, Capability version) | [Simulator](../sim/behaviour/gherkin/introductions.rs) |

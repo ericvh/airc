@@ -3,8 +3,8 @@
 use super::{Error, Node, Sealed};
 use airc_crypto::{Digest, KemPublicKey, KemSecretKey, KeyFingerprint, PublicKey, Registry};
 use airc_proto::introduction::{
-    Binding, Choice, Confirmation, Contact, Decision, Disclosure, Leg, Permission, RefusalOutcome,
-    RefusalReceipt, Relay, Request, Revalidation,
+    Binding, Choice, Confirmation, Contact, Decision, Disclosure, HintedContact, Leg, Offer,
+    Permission, RefusalOutcome, RefusalReceipt, Relay, Request, Revalidation,
 };
 use airc_proto::{
     Error::Invalid, IdemKey, Signed, TransportBinding, TransportKind, decode_strict, encode,
@@ -145,6 +145,12 @@ pub enum Response<'a> {
         contact: ContactChoice<'a>,
         /// Required for agents. Never forwarded to either other party.
         permission: Option<&'a Signed<Permission>>,
+        /// Relay URLs the participant consents to share with the other
+        /// participant (ADR 0094). Empty without consent. Shared only
+        /// under a request that allows route hints; under any other the
+        /// contact is version 1. An agent cannot share them: its owner's
+        /// permission does not cover them.
+        route_hints: &'a [String],
     },
     /// Check this leg for a release attempt on the opposite leg.
     Revalidate {
@@ -208,6 +214,9 @@ pub enum ResponseStatus {
         identity: PublicKey,
         /// Contact for use by the chosen identity.
         peer: Box<Contact>,
+        /// Relay URLs the peer signed with its contact: claims, empty
+        /// without its consent or under a version 1 request.
+        route_hints: Vec<String>,
     },
 }
 
@@ -249,7 +258,9 @@ enum State {
     Dismissed,
     Declined(Signed<Decision>),
     Withdrawing(Signed<Decision>),
-    Accepted(Box<Approval>),
+    // Journal 35 to 40 layout: an approval without route hints. One with
+    // them is stored as Hinted.
+    Accepted(#[serde(with = "plain")] Box<Approval>),
     Expired,
     RefusalPending {
         withdrawal: bool,
@@ -259,15 +270,77 @@ enum State {
         refusal: Signed<Decision>,
         receipt: Signed<RefusalReceipt>,
     },
+    // Appended in journal 41: an approval that shares route hints or
+    // received them. Only stored: reading turns it into Accepted.
+    Hinted(Box<Approval>),
+}
+
+impl State {
+    // The approval in memory is Accepted whatever its layout.
+    fn loaded(self) -> Self {
+        match self {
+            Self::Hinted(approval) => Self::Accepted(approval),
+            other => other,
+        }
+    }
+
+    // An approval without route hints keeps the layout of journal 40,
+    // byte for byte.
+    fn stored(self) -> Self {
+        match self {
+            Self::Accepted(approval) if approval.has_route_hints() => Self::Hinted(approval),
+            other => other,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct Approval {
     decision: Signed<Decision>,
     permission: Option<Signed<Permission>>,
-    disclosure: Disclosure,
+    disclosure: Chosen,
     secret: Sealed,
     delivery: Option<Delivery>,
+}
+
+impl Approval {
+    fn has_route_hints(&self) -> bool {
+        matches!(self.disclosure, Chosen::Hinted(_))
+            || self
+                .delivery
+                .as_ref()
+                .is_some_and(|d| !d.route_hints.is_empty())
+    }
+}
+
+/// The recipient's own disclosure, in the version of the contact it signed.
+#[derive(Serialize, Deserialize)]
+enum Chosen {
+    Plain(Disclosure),
+    Hinted(Disclosure<HintedContact>),
+}
+
+impl Chosen {
+    fn contact(&self, registry: &Registry) -> airc_proto::Result<Contact> {
+        Ok(match self {
+            Self::Plain(d) => d.contact.open(registry)?.value,
+            Self::Hinted(d) => d.contact.open(registry)?.value.contact,
+        })
+    }
+
+    fn route_hints(&self, registry: &Registry) -> airc_proto::Result<Vec<String>> {
+        Ok(match self {
+            Self::Plain(_) => Vec::new(),
+            Self::Hinted(d) => d.contact.open(registry)?.value.route_hints,
+        })
+    }
+
+    fn offer(&self, registry: &Registry) -> airc_proto::Result<Offer> {
+        match self {
+            Self::Plain(d) => d.offer(registry),
+            Self::Hinted(d) => d.offer(registry),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -276,6 +349,96 @@ struct Delivery {
     #[serde(with = "airc_crypto::bytes")]
     outbound: Vec<u8>,
     received: Option<Contact>,
+    route_hints: Vec<String>,
+}
+
+/// The layout of an approval without route hints, as journals 35 to 40
+/// stored it.
+mod plain {
+    use super::{Approval, Binding, Chosen, Contact, Decision, Delivery, Permission, Sealed};
+    use airc_proto::{Signed, introduction::Disclosure};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::Error as _};
+
+    #[derive(Serialize)]
+    struct Written<'a> {
+        decision: &'a Signed<Decision>,
+        permission: &'a Option<Signed<Permission>>,
+        disclosure: &'a Disclosure,
+        secret: &'a Sealed,
+        delivery: Option<WrittenDelivery<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct WrittenDelivery<'a> {
+        binding: &'a Signed<Binding>,
+        #[serde(with = "airc_crypto::bytes")]
+        outbound: &'a [u8],
+        received: &'a Option<Contact>,
+    }
+
+    #[derive(Deserialize)]
+    struct Read {
+        decision: Signed<Decision>,
+        permission: Option<Signed<Permission>>,
+        disclosure: Disclosure,
+        secret: Sealed,
+        delivery: Option<ReadDelivery>,
+    }
+
+    #[derive(Deserialize)]
+    struct ReadDelivery {
+        binding: Signed<Binding>,
+        #[serde(with = "airc_crypto::bytes")]
+        outbound: Vec<u8>,
+        received: Option<Contact>,
+    }
+
+    #[allow(clippy::borrowed_box)]
+    pub(super) fn serialize<S: Serializer>(
+        approval: &Box<Approval>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let Chosen::Plain(disclosure) = &approval.disclosure else {
+            return Err(S::Error::custom("an approval with route hints"));
+        };
+        let delivery = match &approval.delivery {
+            Some(d) if !d.route_hints.is_empty() => {
+                return Err(S::Error::custom("an approval with route hints"));
+            }
+            Some(d) => Some(WrittenDelivery {
+                binding: &d.binding,
+                outbound: &d.outbound,
+                received: &d.received,
+            }),
+            None => None,
+        };
+        Written {
+            decision: &approval.decision,
+            permission: &approval.permission,
+            disclosure,
+            secret: &approval.secret,
+            delivery,
+        }
+        .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Box<Approval>, D::Error> {
+        let read = Read::deserialize(deserializer)?;
+        Ok(Box::new(Approval {
+            decision: read.decision,
+            permission: read.permission,
+            disclosure: Chosen::Plain(read.disclosure),
+            secret: read.secret,
+            delivery: read.delivery.map(|d| Delivery {
+                binding: d.binding,
+                outbound: d.outbound,
+                received: d.received,
+                route_hints: Vec::new(),
+            }),
+        }))
+    }
 }
 
 impl Node {
@@ -364,7 +527,11 @@ impl Node {
             _ => Some(self.introduction_block_key(handle)?),
         };
         let mut held: Received = match &original {
-            Some(bytes) => decode_strict(bytes)?,
+            Some(bytes) => {
+                let mut held: Received = decode_strict(bytes)?;
+                held.state = held.state.loaded();
+                held
+            }
             None if !handle.recovered && matches!(action, Response::Receive) => Received {
                 private: None,
                 request: handle.signed.clone(),
@@ -403,6 +570,7 @@ impl Node {
         } else {
             self.respond(handle, &mut held, action, now_ms)?
         };
+        held.state = held.state.stored();
         let updated = encode(&held)?;
         let sealed = if original.as_ref() == Some(&updated) {
             None
@@ -527,13 +695,7 @@ impl Node {
                 return Ok(Status::Accepted {
                     released: a.delivery.is_some(),
                     decision: a.decision.open(&self.registry)?.id,
-                    identity: a
-                        .disclosure
-                        .contact
-                        .open(&self.registry)?
-                        .value
-                        .route
-                        .identity,
+                    identity: a.disclosure.contact(&self.registry)?.route.identity,
                 });
             }
             _ => {}
@@ -605,9 +767,19 @@ impl Node {
                 trusted_introducer,
                 contact,
                 permission,
+                route_hints,
             } => {
                 if trusted_introducer != &handle.request.introducer {
                     return Err(Invalid("introducer not trusted for this request").into());
+                }
+                // A version 1 request carries a version 1 contact.
+                let route_hints = if handle.request.route_hints {
+                    route_hints
+                } else {
+                    &[]
+                };
+                if local.agent && !route_hints.is_empty() {
+                    return Err(Invalid("agent cannot share route hints").into());
                 }
                 let chosen = match &contact {
                     ContactChoice::Primary => actor,
@@ -632,9 +804,12 @@ impl Node {
                     {
                         return Err(Invalid("changed introduction identity").into());
                     }
+                    if approval.disclosure.route_hints(&self.registry)? != route_hints {
+                        return Err(Invalid("changed introduction route hints").into());
+                    }
                     return Ok(Status::Decision(approval.decision.clone()));
                 }
-                let approval = self.approve(handle, contact, permission)?;
+                let approval = self.approve(handle, contact, permission, route_hints)?;
                 let result = Status::Decision(approval.decision.clone());
                 *state = State::Accepted(Box::new(approval));
                 Ok(result)
@@ -668,17 +843,20 @@ impl Node {
                 if let Some(old) = &a.delivery {
                     return Ok(Status::Outbound(Relay::from_bytes(&old.outbound)?));
                 }
-                let relay = leg.seal_contact(
-                    binding,
-                    &a.disclosure,
-                    now_ms,
-                    &self.registry,
-                    &mut *self.entropy,
-                )?;
+                let entropy = &mut *self.entropy;
+                let relay = match &a.disclosure {
+                    Chosen::Plain(d) => {
+                        leg.seal_contact(binding, d, now_ms, &self.registry, entropy)
+                    }
+                    Chosen::Hinted(d) => {
+                        leg.seal_contact(binding, d, now_ms, &self.registry, entropy)
+                    }
+                }?;
                 a.delivery = Some(Delivery {
                     binding: binding.clone(),
                     outbound: relay.to_bytes()?,
                     received: None,
+                    route_hints: Vec::new(),
                 });
                 Ok(Status::Outbound(relay))
             }
@@ -691,7 +869,7 @@ impl Node {
                     .delivery
                     .as_mut()
                     .ok_or(Invalid("no committed introduction binding"))?;
-                let contact = if let Response::Deliver(relay) = action {
+                let (contact, route_hints) = if let Response::Deliver(relay) = action {
                     let suite = self.registry.get(actor.suite)?;
                     let key = suite.derive_key(SECRET, local.secret.expose(), suite.aead_key_len());
                     let secret = KemSecretKey::new(
@@ -702,9 +880,12 @@ impl Node {
                         request: &handle.signed,
                         decision: &a.decision,
                     };
-                    let (contact, _) =
+                    let (contact, route_hints) =
                         leg.open_contact(&d.binding, relay, &secret, now_ms, &self.registry)?;
-                    if d.received.as_ref().is_some_and(|held| held != &contact) {
+                    if d.received
+                        .as_ref()
+                        .is_some_and(|held| held != &contact || d.route_hints != route_hints)
+                    {
                         return Err(Invalid("changed introduction contact").into());
                     }
                     if self.locals.contains_key(&contact.route.identity)
@@ -713,16 +894,20 @@ impl Node {
                         return Err(Invalid("opposite introduction contact is local").into());
                     }
                     d.received = Some(contact.clone());
-                    contact
+                    d.route_hints.clone_from(&route_hints);
+                    (contact, route_hints)
                 } else {
-                    d.received
+                    let contact = d
+                        .received
                         .clone()
-                        .ok_or(Invalid("no received introduction contact"))?
+                        .ok_or(Invalid("no received introduction contact"))?;
+                    (contact, d.route_hints.clone())
                 };
                 self.require_current_signer(&contact.route.identity)?;
                 Ok(Status::Received {
                     identity,
                     peer: Box::new(contact),
+                    route_hints,
                 })
             }
             _ => Err(Invalid("invalid introduction response").into()),
@@ -779,7 +964,7 @@ impl Node {
         handle: &RecipientRequest,
         approval: &Approval,
     ) -> crate::Result<PublicKey> {
-        let chosen = approval.disclosure.contact.open(&self.registry)?.value;
+        let chosen = approval.disclosure.contact(&self.registry)?;
         self.require_current_signer(&chosen.route.identity)?;
         self.check_permission(handle, &chosen.route.identity, approval.permission.as_ref())?;
         Ok(chosen.route.identity)
@@ -827,6 +1012,7 @@ impl Node {
         handle: &RecipientRequest,
         selection: ContactChoice<'_>,
         permission: Option<&Signed<Permission>>,
+        route_hints: &[String],
     ) -> crate::Result<Approval> {
         let request = &handle.request;
         let actor = &request.recipient;
@@ -852,9 +1038,20 @@ impl Node {
             kem_key: signer.kem_public.clone(),
             exchange,
         };
-        let disclosure = Disclosure {
-            contact: Signed::seal(&contact, &signer.secret, &self.registry)?,
-            salt,
+        let disclosure = if route_hints.is_empty() {
+            Chosen::Plain(Disclosure {
+                contact: Signed::seal(&contact, &signer.secret, &self.registry)?,
+                salt,
+            })
+        } else {
+            let hinted = HintedContact {
+                contact,
+                route_hints: route_hints.to_vec(),
+            };
+            Chosen::Hinted(Disclosure {
+                contact: Signed::seal(&hinted, &signer.secret, &self.registry)?,
+                salt,
+            })
         };
         let decision = Signed::seal(
             &Decision {

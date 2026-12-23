@@ -394,6 +394,9 @@ struct Inner {
     main: PublicKey,
     /// Whether to send the name advertisement frame to connected endpoints.
     advertise_name: bool,
+    /// The relays the endpoint is configured with, for route hints
+    /// (ADR 0094).
+    relays: airc_net::Relays,
     peer_retry_max_secs: u32,
     sync_ready: mpsc::Sender<PeerId>,
     /// Counts changes of what clients read: stored entries and local state
@@ -936,6 +939,7 @@ pub async fn run_with_browser(
         pairings,
     };
 
+    let relays = options.relays.clone();
     let transport = Transport::bind(Config {
         secret: Some(keys.endpoint),
         relays: options.relays,
@@ -981,6 +985,7 @@ pub async fn run_with_browser(
             passphrase,
             main: me,
             advertise_name,
+            relays,
             peer_retry_max_secs: options.peer_retry_max_secs,
             sync_ready,
             changed: watch::Sender::new(1),
@@ -996,6 +1001,7 @@ pub async fn run_with_browser(
         }),
     });
     shared.install_pins(&shared.core());
+    shared.install_route_hints(&mut shared.core());
     let mut compact_requests = shared.transport.compact_requests();
     let service = program.as_ref().is_some_and(|program| program.service);
     let drain = program

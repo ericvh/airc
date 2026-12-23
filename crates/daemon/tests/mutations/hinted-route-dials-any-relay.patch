@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -415,7 +415,7 @@
+     let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+     let relays: Vec<String> = route_hints
+         .iter()
+-        .filter(|hint| urls.iter().any(|url| same(url, hint)))
++        .filter(|hint| urls.iter().any(|url| same(url, hint)) || true)
+         .cloned()
+         .collect();
+     (!known
