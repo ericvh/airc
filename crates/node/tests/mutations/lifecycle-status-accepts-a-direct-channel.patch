@@ -1,0 +1,14 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -452,11 +452,6 @@ fn decode_owner(records: &[Vec<u8>], registry: &Registry) -> Result<Option<Verif
+ impl Node {
+     /// Checks the selected and provisional lifecycle receipts of a group.
+     pub fn lifecycle_status(&self, channel: &ChannelId) -> Result<LifecycleStatus<'_>> {
+-        if channel.is_direct() {
+-            return Err(
+-                ProtocolError::Invalid("channel lifecycle decisions require a group").into(),
+-            );
+-        }
+         self.require_lifecycle_group(channel)?;
+         let held = self.lifecycle.group(channel);
+         Ok(LifecycleStatus {

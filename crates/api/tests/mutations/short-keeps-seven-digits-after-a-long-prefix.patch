@@ -1,0 +1,11 @@
+--- a/crates/api/src/text.rs
++++ b/crates/api/src/text.rs
+@@ -427,7 +427,7 @@
+ pub fn short(key: &str) -> &str {
+     let end = match key.split_once(':') {
+         Some((prefix @ ("msg" | "ch"), _)) => prefix.len() + 13,
+-        Some((prefix, _)) => 13.max(prefix.len() + 9),
++        Some((prefix, _)) => 13.max(prefix.len() + 8),
+         None => 13,
+     };
+     key.get(..end).unwrap_or(key)

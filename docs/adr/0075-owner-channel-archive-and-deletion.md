@@ -831,6 +831,59 @@ scenarios use in-memory records and cannot verify managed file removal.
 Repeat with `cargo xtask scenario node resume_history_archive` and
 `cargo xtask scenario node deleted_source_archive`.
 
+The node scenarios cover archive cuts and succession as follows. The
+[archive scenarios](../../crates/node/tests/features/sim/lifecycle/archive.feature)
+report never-fetched positions as gaps, exclude another author's reply to an
+excluded entry, and verify a boundary after retention prunes a body. A
+[closing scenario](../../crates/node/tests/features/sim/lifecycle/closing.feature)
+leaves writes open while a recipient awaits history. In the
+[archive enforcement scenarios](../../crates/node/tests/features/sim/lifecycle/archive-enforcement.feature)
+late sends and edits stay outside the archive, and a writer that pruned a body
+selects the archive without awaiting history. Its first history request for
+the body prompts the owner to offer the proof. A second request returns the
+body. The selection survives checkpoint restart. Requiring a signed entry at
+every archive position fails this scenario and the boundary check after
+pruning. Repeat with `cargo xtask scenario node archive_pruned_body`.
+
+A reader that missed an entry inside a later cutover selects the archive. It
+then refuses the cutover with "migration history has a missing log position",
+also after reconnecting and synchronizing. The owner applies the same
+cutover and keeps the archive. Skipping source history validation on a closed
+group fails this scenario. Repeat with
+`cargo xtask scenario node unverifiable_late_cutover`.
+
+A deletion refuses a cutover that has yet to apply and keeps one already
+applied. After deletion a second member follows the successor, writes in it,
+and both members read the message. Source history delivery stays refused,
+also after checkpoint restart. Closing a successor whose source is deleted
+fails this scenario and the four other deletion scenarios. Repeat with
+`cargo xtask scenario node successor_admission_after_deletion`.
+
+A recovered device that recorded deletion before a legacy `HistoryKeys`
+delivery arrived holds the signed delivery after journal replay before purge.
+It still refuses source access. Repeat with
+`cargo xtask scenario node deleted_source_journal_replay`. After a complete
+replay, removing the suppression of key installation for a tombstone in the
+journal tail makes no difference the node API shows, because the replayed
+deletion discards the opened source history. A replay that stops before the
+tombstone does show it, as follows.
+
+The [journal replay scenarios](../../crates/node/tests/features/sim/lifecycle/deletion-isolation.feature)
+replay a tail holding a group's genesis, one message and a later
+deletion receipt. Replay reads the tail for deletions before the first
+record, and ingests the group's envelopes without the local identities'
+keys. After a complete replay the retired replica holds no keyring or
+opened bodies, whatever earlier records installed, so the node API shows
+no difference there. A replay stopped by a malformed record before the
+receipt selected no proof and left the message unreadable. Ingesting
+with the local keys let the owner read the message and failed the
+scenario. Production callers drop a node whose replay failed; the check
+stands in for the decoded keys held between the source records and the
+tombstone, which the simulation cannot inspect. A tombstone earlier in
+the tail refuses later envelopes of the group before ingest, and one in
+the checkpoint retires the group before the tail. Repeat with
+`cargo xtask scenario node deleted_group_journal_replay`.
+
 The [CLI and MCP process test](../../crates/cli/tests/mcp/group_administration.rs)
 runs archive and deletion through real commands. The creating owner
 assembles an archive while a member is offline. On loopback the member
@@ -937,6 +990,37 @@ To repeat, set `AIRC_TEST_BEFORE_LIFECYCLE` to the absolute path of the
 0.3.0 executable and run
 `cargo test --locked -p airc-cli --test cli offline_member_learns_deletion_after_lifecycle_upgrade -- --ignored`.
 
+On 2026-12-22 the same test passed on macOS loopback with packaged
+executables only: the published 0.3.0 universal CLI and the published
+0.5.1 aarch64 CLI, each checked against the release's `SHA256SUMS.txt`.
+The test ran from the `v0.5.1` tag with `CARGO_BIN_EXE_airc` set to the
+packaged 0.5.1 executable. Since local API version 2 the current client
+refuses a 0.3.0 daemon, so each party now sends its commands with the
+client of the build that started its daemon. Before that change the test
+failed at the first command with `api_version`.
+
+The [node authority scenarios](../../crates/node/tests/features/sim/lifecycle/authority.feature)
+refuse a helper of the creating owner that approves as the creating
+owner. After the creator deletes a group and creates a fresh group with
+the same name, the deletion proof checked for the fresh group is refused
+as naming another group, and the deleted group keeps its selected proof.
+The [receipt scenarios](../../crates/node/tests/features/sim/lifecycle/receipt.feature)
+refuse a group proof checked against a direct channel, and the direct
+channel has no lifecycle status. In the
+[durable receipt scenarios](../../crates/node/tests/features/sim/lifecycle/durable-receipt.feature)
+the owner rotates or recovers after the deletion receipt is committed.
+After checkpoint replay the replica still selects the original proof.
+A fresh check of that proof refuses the retired signer, and retrying
+its receipt prepares no record. An observer seat transfer cannot be
+delivered after the proof: a replica that has recorded the deletion does
+not learn the rotation by synchronization, so that case is not
+exercised. Four mutation patches failed these checks. They accept an
+approval signed by another key, ignore the proof's group, report
+lifecycle status for a direct channel, and recheck an already selected
+proof. The signer mutation also fails the existing delegate and
+rotation scenarios. Repeat with `cargo xtask scenario node lifecycle_authority`,
+`lifecycle_receipt` and `durable_lifecycle_receipt`.
+
 Verify these cases before release.
 
 - In the node simulation, accept a creating owner's proof for a group
@@ -947,12 +1031,6 @@ Verify these cases before release.
   observer replacement before and after the lifecycle proof. Check that
   accepted decisions persist and that a renewed proof brings other
   replicas to the same decision without changing the archive boundary.
-- Check archive cuts with never-fetched positions,
-  pruned bodies with retained structural records, cross-author exclusions,
-  and late entries. Apply deletion before and after cutover verification,
-  preserve verified succession, and report an unverifiable late cutover.
-  Exercise independent admission to the successor and legacy `HistoryKeys`
-  replay, including deliveries arriving after deletion.
 - Deliver proofs to an offline member, a recognized former holder at a
   new endpoint, and a keyless mailbox with the creating owner offline.
   Return a proof to an invitee through the issuer, and exercise expiry,

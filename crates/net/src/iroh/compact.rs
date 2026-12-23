@@ -865,7 +865,10 @@ impl Transport {
             if !joining || connection.alpn() != ALPN_LIFECYCLE {
                 return Err(Error::CompactExchange);
             }
-            if expired(expires_ms) || !session.allows(expected, false) {
+            // The issuer closes successfully once the proof stream is
+            // acknowledged, which can precede this read. A closed connection
+            // still yields the streams it already received.
+            if expired(expires_ms) || !session.allows_completed_reply(expected) {
                 return Err(Error::CompactExchange);
             }
             let _reader = self

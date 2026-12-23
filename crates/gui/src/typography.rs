@@ -313,6 +313,31 @@ mod tests {
     use super::*;
     use egui::Ui;
 
+    /// The desktop draws emoji other than macOS images with egui's
+    /// monochrome emoji fonts: without them a reaction shows a missing glyph.
+    #[test]
+    fn every_face_covers_the_default_quick_reactions() {
+        let reactions = crate::preferences::QuickReactions::default();
+        for face in [Face::Lato, Face::Ubuntu] {
+            let typography = Typography {
+                font: face,
+                ..Typography::default()
+            };
+            let ctx = Context::default();
+            ctx.set_fonts(typography.fonts());
+            let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+            output.textures_delta.clear();
+            for emoji in reactions.emoji() {
+                assert!(
+                    ctx.fonts_mut(
+                        |fonts| fonts.has_glyphs(&egui::FontId::proportional(18.0), emoji)
+                    ),
+                    "{face:?} lacks {emoji}"
+                );
+            }
+        }
+    }
+
     fn with_ui<T>(typography: Typography, run: impl FnOnce(&Ui) -> T) -> T {
         let ctx = Context::default();
         ctx.set_pixels_per_point(2.0);

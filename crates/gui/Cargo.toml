@@ -20,7 +20,9 @@ airc-conversation.workspace = true
 airc-api.workspace = true
 airc-state.workspace = true
 airc-net.workspace = true
-egui = { version = "=0.38.0", features = ["default_fonts"] }
+# egui 0.38 keeps its emoji fonts behind monochrome_emoji_fonts. Every
+# emoji not drawn as a macOS image, and the fallback of those that are, needs them.
+egui = { version = "=0.38.0", features = ["default_fonts", "monochrome_emoji_fonts"] }
 eframe = { version = "=0.38.0", optional = true, default-features = false, features = ["accesskit", "clipboard", "links", "wayland", "x11"] }
 emojis = "0.9"
 getrandom = "0.4"

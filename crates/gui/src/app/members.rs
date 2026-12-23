@@ -159,6 +159,30 @@ impl Chat {
         }
     }
 
+    pub(super) fn receive_group_names(&mut self, cards: Vec<api::Card>, failed: Vec<String>) {
+        for group in &failed {
+            self.app.groups_asked.remove(group);
+        }
+        let mut added = false;
+        for card in cards {
+            if card.display_name.trim().is_empty() {
+                continue;
+            }
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.app.known.entry(card.identity)
+            {
+                entry.insert(literal(&card.display_name, false));
+                added = true;
+            }
+        }
+        if added {
+            self.app.rebuild_sidebar();
+            if !self.app.is_group() {
+                self.app.refresh_dm_names();
+            }
+        }
+    }
+
     pub(super) fn receive_direct_names(
         &mut self,
         peers: Vec<String>,

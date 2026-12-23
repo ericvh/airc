@@ -89,6 +89,34 @@ Feature: Close a group when its lifecycle decision is durable
       Then the certified cutover is applied on Alice's replica
       And the replica for Alice selects "archive"
 
+    @unverifiable_late_cutover
+    Scenario: An archive reports a late cutover over source history the replica never fetched
+      Given Alice creates a channel
+      And Ben joins as a reader
+      And Alice sends "Shared report"
+      And the replicas synchronize
+      When Ben loses contact with the other replicas
+      And Alice sends "Held only by Alice"
+      And Alice sets the cutover boundary known to Ben
+      Given the lifecycle statement archives the group as held by Ben
+      When Alice approves the lifecycle statement as the creating owner
+      And the parties package the portable lifecycle proof as "archive"
+      And Alice prepares receipt of "archive"
+      And the prepared receipt is replayed after commit
+      And Ben prepares receipt of "archive"
+      And the prepared receipt is replayed after commit
+      Then the replica for Ben selects "archive"
+      When Ben receives the certified cutover
+      Then the certified cutover is refused for missing history on Ben's replica
+      When the network reconnects
+      And the replicas synchronize
+      And Ben receives the certified cutover
+      Then the certified cutover is refused for missing history on Ben's replica
+      And Ben reads these messages: "Shared report"
+      When Alice receives the certified cutover
+      Then the certified cutover is applied on Alice's replica
+      And the replica for Alice selects "archive"
+
     Scenario: A deletion refuses a cutover that has yet to apply
       Given Alice creates a channel
       When Alice sets the cutover boundary
@@ -121,3 +149,37 @@ Feature: Close a group when its lifecycle decision is durable
       When Alice receives the certified cutover
       Then the certified cutover is applied on Alice's replica
       And the replica for Alice selects "deletion"
+
+    @successor_admission_after_deletion
+    Scenario: A member follows an applied successor after the source is deleted
+      Given Alice creates a channel
+      And Ben joins as a writer
+      And the replicas synchronize
+      When Alice sets the cutover boundary known to Ben
+      And Alice receives the certified cutover
+      And Ben receives the certified cutover
+      Then the certified cutover is applied on Ben's replica
+      When Alice starts the successor channel
+      Given the lifecycle statement deletes the group
+      When Alice approves the lifecycle statement as the creating owner
+      And the parties package the portable lifecycle proof as "deletion"
+      And Alice prepares receipt of "deletion"
+      And the prepared receipt is replayed after commit
+      And Ben prepares receipt of "deletion"
+      And the prepared receipt is replayed after commit
+      Then the replica for Ben selects "deletion"
+      When Ben follows the successor channel
+      And the replicas synchronize
+      And Ben sends "Continue here" in channel "successor"
+      And the replicas synchronize
+      Then Alice reads these messages in channel "successor": "Continue here"
+      And Ben reads these messages in channel "successor": "Continue here"
+      And Ben cannot perform these channel operations because the group is deleted:
+        | Operation              |
+        | Deliver source history |
+      When Ben restarts from the checkpoint
+      Then the certified cutover is retained on Ben's replica
+      And Ben reads these messages in channel "successor": "Continue here"
+      And Ben cannot perform these channel operations because the group is deleted:
+        | Operation              |
+        | Deliver source history |

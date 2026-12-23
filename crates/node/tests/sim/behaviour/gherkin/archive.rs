@@ -195,6 +195,17 @@ fn no_archive_preview(s: &mut Scenario, reason: String) {
     assert_eq!(s.archive.preview.take().unwrap().unwrap_err(), expected);
 }
 
+#[then(regex = r"^(\w+)'s lifecycle status of the direct channel requires a group$")]
+fn direct_lifecycle_status(s: &mut Scenario, actor: String) {
+    let direct = s.direct.clone().unwrap();
+    let c = s.channel();
+    let node = c.world.node(&c.participants[&actor].0);
+    assert_eq!(
+        node.lifecycle_status(&direct).map(drop),
+        Err(airc_proto::Error::Invalid("channel lifecycle decisions require a group").into())
+    );
+}
+
 #[when(
     regex = r#"^(\w+) receives a different signed entry at the position of "([^"]+)" from (\w+)$"#
 )]

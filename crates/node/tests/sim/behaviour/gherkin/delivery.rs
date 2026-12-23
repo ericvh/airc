@@ -19,18 +19,31 @@ fn direct_opened(s: &mut Scenario) {
     s.direct = Some(s.direct_open.take().unwrap().unwrap());
 }
 
-#[when(regex = r#"^(\w+) sends "(.*?)" directly to (\w+)$"#)]
-fn send_direct(s: &mut Scenario, author: String, text: String, recipient: String) {
+#[when(regex = r#"^(\w+) sends "(.*?)" directly to (\w+)(?: with a reference to (\w+))?$"#)]
+fn send_direct(
+    s: &mut Scenario,
+    author: String,
+    text: String,
+    recipient: String,
+    reference: String,
+) {
     let c = s.channel();
     let (peer, key) = &c.participants[&author];
     let (_, recipient) = &c.participants[&recipient];
     let kem = c.world.kems[recipient].clone();
     let now = c.world.now_ms;
     let idem = c.world.fresh();
+    let mut content = Content::text(&text);
+    if !reference.is_empty() {
+        content.mentions.push(Mention {
+            target: MentionTarget::Identity(c.participants[&reference].1.clone()),
+            span: None,
+        });
+    }
     let (channel, id) = c
         .world
         .node(peer)
-        .dm(key, recipient, Some(&kem), Content::text(&text), idem, now)
+        .dm(key, recipient, Some(&kem), content, idem, now)
         .unwrap();
     assert!(c.messages.insert(text, id).is_none());
     if let Some(opened) = &s.direct {
@@ -145,17 +158,11 @@ fn restart_mailbox(s: &mut Scenario) {
 #[when(regex = r"^(\w+) restarts from the (journal|checkpoint)$")]
 fn restart(s: &mut Scenario, actor: String, source: String) {
     let c = s.channel();
-    let (peer, identity) = &c.participants[&actor];
+    let peer = &c.participants[&actor].0;
     let previous = c.world.node(peer);
     let checkpoint = (source == "checkpoint").then(|| previous.checkpoint().unwrap());
     let journal = previous.take_stored();
-    let keys = Identity::named(&c.world.registry, c.world.suite, &actor);
-    let mut node = common::node(c.world.registry.clone(), &peer.0, actor.as_bytes());
-    assert_eq!(
-        node.add_identity(keys.secret, keys.kem, &[], c.world.now_ms)
-            .unwrap(),
-        *identity
-    );
+    let mut node = restarted_node(c, &actor);
     if let Some(checkpoint) = checkpoint {
         node.restore_checkpoint(&checkpoint).unwrap();
     } else {
@@ -165,6 +172,20 @@ fn restart(s: &mut Scenario, actor: String, source: String) {
     }
     node.restored();
     c.world.nodes.insert(peer.clone(), node);
+}
+
+/// A new node for `actor`'s device holding only its identity, as after a
+/// restart before replay.
+pub(super) fn restarted_node(c: &Channel, actor: &str) -> Node {
+    let (peer, identity) = &c.participants[actor];
+    let keys = Identity::named(&c.world.registry, c.world.suite, actor);
+    let mut node = common::node(c.world.registry.clone(), &peer.0, actor.as_bytes());
+    assert_eq!(
+        node.add_identity(keys.secret, keys.kem, &[], c.world.now_ms)
+            .unwrap(),
+        *identity
+    );
+    node
 }
 
 #[given(regex = r#"^(\w+) creates a private channel "([^"]+)"$"#)]

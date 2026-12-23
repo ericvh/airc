@@ -483,6 +483,25 @@ has no target and stays plain alongside the earlier highlight. The same
 test failed at the rendered highlight before the local card lookup was
 added. This checks Activity and the painted text, with no packet capture.
 
+[Reference traffic scenarios](../../crates/node/tests/features/sim/membership/references.feature)
+run with `cargo xtask scenario node private_references`. The node
+simulator records every datagram, with its endpoints, while Alice sends
+Bob a DM that refers to Charlie and only Alice and Bob start sync rounds.
+With the evidence group held by Alice and Charlie in either order of
+creation, Bob's decoded copy carries no reference and no other
+participant's identity key or author name. With Alice, Bob and Charlie
+in the group, it carries the reference to Charlie. In all three cases
+no recorded datagram is addressed to or from Charlie's endpoint or
+contains his identity key, author name or endpoint. A control scenario
+records Charlie's admission to a group and finds datagrams to or from
+his endpoint and carrying his identity key in the unsealed ACL body.
+Returning from the filter at once, or checking only Alice's membership,
+fails both unshared cases. The simulator carries datagrams in memory, so
+this is not a capture of UDP or iroh traffic. Message bodies are
+encrypted on the network and the byte scan cannot inspect them: in the
+shared case the key travels inside the DM ciphertext, and disclosure is
+checked in Bob's decoded copy.
+
 The [live process cases](../../crates/cli/tests/mcp/introduced_contact.rs)
 exercise three independent daemons with loopback addresses. They cover
 both declines, independent trust, withdrawal, a killed recipient, a

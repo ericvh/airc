@@ -16,6 +16,7 @@ mod notices;
 mod pacing;
 mod quorum;
 mod recovery;
+mod references;
 mod resend;
 mod retention;
 mod signing_hold;

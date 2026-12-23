@@ -115,10 +115,11 @@ impl Chat {
         if self.app.introductions.open
             && let Some(workspace) = &self.app.workspace
         {
+            let names = self.app.participant_names();
             self.app.introductions.show(
                 ctx,
                 workspace,
-                &self.app.names,
+                &names,
                 self.app.online && self.app.pending_write.is_none(),
                 &mut actions,
             );
