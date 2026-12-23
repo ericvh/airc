@@ -219,8 +219,8 @@ remains a separate step.
 | Then | `^the recorded datagrams show this of (\w+):$` | [Simulator](../sim/behaviour/gherkin/references.rs) |
 
 The summary steps exchange one sync round between two participants, or
-a participant and the mailbox, and
-keep the answer for the `the answer carries` steps. See
+a participant and the mailbox, and keep the answer for the
+`the answer carries` steps. See
 [sync pacing](sim/sync/pacing.feature). `queued frames reach` delivers
 what a node queued for one participant, drops the rest, and keeps those
 frames as the answer. See [forwarding](sim/sync/forwarding.feature).

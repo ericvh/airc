@@ -949,9 +949,9 @@ byte comes first, followed by the encoding.
   30 s after the oldest was sent. A page asks for the entries of its
   window in the streams it names, and a mailbox's page for all of them.
   An entry pushed to a peer that already has entries in transit or an
-  unfinished page in the channel is passed over in the same way. While 4,096 or more such entries are
-  remembered for a peer and channel, responses there carry no further
-  entries. The conflicting envelopes that prove a fork are never passed
+  unfinished page in the channel is passed over in the same way. While
+  4,096 or more such entries are remembered for a peer and channel,
+  responses there carry no further entries. The conflicting envelopes that prove a fork are never passed
   over.
 - While the driver still holds earlier responses to a peer unsent, the
   node answers that peer's summaries with conflicting envelopes only, and
