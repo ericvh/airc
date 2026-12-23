@@ -1,0 +1,14 @@
+--- a/crates/daemon/src/introduction.rs
++++ b/crates/daemon/src/introduction.rs
+@@ -452,11 +452,6 @@
+         now_ms: u64,
+     ) -> Option<PeerAddr> {
+         if peer.route.transport == TransportKind::Iroh && peer.route.not_after_ms > now_ms {
+-            let until = self
+-                .until
+-                .entry(PeerId(peer.route.node_id.clone()))
+-                .or_default();
+-            *until = (*until).max(peer.route.not_after_ms);
+         }
+         hinted_route(peer, route_hints, configured, known, now_ms)
+     }

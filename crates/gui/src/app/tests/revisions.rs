@@ -835,6 +835,7 @@ fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
     first.until("Contact received");
     second.until("Contact received");
     second.until("Copy endpoint");
+    second.until("AiRC connects to this endpoint until its claim expires");
     second.click("New direct message");
     second.until("New direct message");
     for api in [&a, &b, &c] {

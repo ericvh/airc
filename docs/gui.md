@@ -113,10 +113,11 @@ Install the contact there when it arrives and use the
 [separate daemon](daemon.md#private-identities-for-introductions).
 Timing and the introducer's knowledge can still link identities.
 For a primary contact choose **New direct message** to draft a DM.
-Sending it is a separate action. If there is no connection, choose
-**Copy endpoint** while the hint is valid and use `airc peer lookup
-ENDPOINT`. Add the returned address in **Settings → Peers**. If lookup
-is unavailable, exchange current peer addresses separately.
+Sending it is a separate action. While the endpoint claim is current,
+the daemon connects to the contact's endpoint through discovery or a
+shared relay. If neither reaches it, exchange current peer addresses
+separately and add the other's in **Settings → Peers**. **Copy endpoint**
+copies the endpoint for `airc peer lookup ENDPOINT`.
 
 ### Keyboard shortcuts
 

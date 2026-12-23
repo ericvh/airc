@@ -372,7 +372,8 @@ impl Shared {
     }
 
     /// Endpoints used for ordinary channel sync and fetches: connected and
-    /// saved peers, and introduced contacts reached through route hints.
+    /// saved peers, and introduced contacts while their endpoint claims are
+    /// current.
     /// Pairing alone does not turn an endpoint into a channel peer.
     pub(super) fn peers(&self, core: &Core) -> BTreeSet<PeerId> {
         self.peers_with_connections(core, self.transport.connected())
@@ -398,7 +399,7 @@ impl Shared {
         );
         peers.extend(
             core.introductions
-                .hinted
+                .introduced
                 .targets(now())
                 .filter(|peer| !self.owner_only(core, peer))
                 .cloned(),

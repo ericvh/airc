@@ -10,6 +10,11 @@ only through hinted relays it is configured with. Amended on 2026-12-22
 after the field run: the introducer waits, up to a bound, for capabilities
 it has not yet received before it fixes the request version, and for a
 version 2 capability that can follow a version 1 capability out of order.
+Amended on 2026-12-22 by the owner
+([#139](https://github.com/hugoferreira/airc/issues/139)): every received
+introduced contact's endpoint is a sync target while its endpoint claim is
+current, with or without route hints; without a hinted route the dial
+relies on discovery.
 Implemented in [#132](https://github.com/hugoferreira/airc/pull/132),
 [#133](https://github.com/hugoferreira/airc/pull/133) and
 [#136](https://github.com/hugoferreira/airc/pull/136), and verified in the
@@ -84,6 +89,13 @@ for that exchange.
   it connect to a host its owner did not choose. One side's hints
   therefore suffice when the other side is configured with the same relay,
   the case of a dedicated relay.
+- **Sync target.** A received contact's endpoint is a sync target, as a
+  saved peer is, while its endpoint claim is current, whether or not it
+  carried hints. This holds for the primary identity's handoffs and for a
+  private identity's installed contact, and the daemon's startup scan
+  restores it. Without a hinted route the dial finds the address through
+  the configured discovery, and an endpoint configured only for owner
+  exchange stays excluded, as for other sync targets.
 
 **Compatibility.** The introducer decides. Each recipient's capability
 advertisement states whether it supports route hints, and the introducer
@@ -120,7 +132,11 @@ it in the accept step, in that order.
 
 - An introduced pair on a private relay can exchange its first DM without
   an out-of-band address when at least one of them consents. Without
-  consent from either, they still need one.
+  consent from either, the daemon still dials the endpoint, which reaches
+  it only when discovery finds an address; otherwise they still need one.
+- A contact's endpoint is dialed, and a dial that fails retries with the
+  backoff of a saved peer, until its claim ends, even if the person never
+  sends to it.
 - The introducer never sees the hints: they travel inside the sealed contact
   relay, as the contact does.
 - A participant who consents tells the other participant which relays they
@@ -179,9 +195,10 @@ Stage 2 (node, journal and daemon) covers these with scenarios:
   `ROUTE_HINT_WAIT_MS` and version 1 when the bound passes, and a
   capability after the bound does not change the version; a
   dial uses only configured hinted relays, while the endpoint claim is
-  current and no other address is known; the installed route makes the
-  endpoint a sync target, as a saved peer is, on handoff, after a repeated
-  handoff and after the startup scan, until the endpoint claim ends.
+  current and no other address is known; a received contact's endpoint is
+  a sync target, as a saved peer is, with or without hints, on any relay
+  setting and with a known address, on handoff, after a repeated handoff
+  and after the startup scan, until the endpoint claim ends.
 
 Stage 3 (local API, CLI, MCP and desktop) carries the consent:
 

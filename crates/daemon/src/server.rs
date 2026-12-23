@@ -1001,7 +1001,7 @@ pub async fn run_with_browser(
         }),
     });
     shared.install_pins(&shared.core());
-    shared.install_route_hints(&mut shared.core());
+    shared.use_introduced_contacts(&mut shared.core());
     let mut compact_requests = shared.transport.compact_requests();
     let service = program.as_ref().is_some_and(|program| program.service);
     let drain = program

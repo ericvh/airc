@@ -429,20 +429,21 @@ pub fn hinted_route(
         })
 }
 
-/// The endpoints of introduced contacts a daemon reaches through their
-/// route hints (ADR 0094), each with the end of its endpoint claim. A
-/// route installed with [`HintedPeers::install`] makes the endpoint a sync
-/// target, as a saved peer is, until the claim ends. Held in memory: the
-/// startup scan installs the routes again.
+/// The endpoints of introduced contacts a daemon has received, each with
+/// the end of its endpoint claim. A received contact's endpoint is a sync
+/// target, as a saved peer is, until the claim ends, whether or not it
+/// carried route hints: without a hinted route, discovery finds its
+/// address. Held in memory: the startup scan receives the contacts again.
 #[derive(Default)]
-pub struct HintedPeers {
+pub struct IntroducedPeers {
     until: BTreeMap<PeerId, u64>,
 }
 
-impl HintedPeers {
-    /// Returns the route of [`hinted_route`] for the transport, and records
-    /// its endpoint as a sync target while the endpoint claim is current.
-    pub fn install(
+impl IntroducedPeers {
+    /// Records the endpoint of an introduced contact as a sync target
+    /// while its endpoint claim is current, and returns the route of
+    /// [`hinted_route`] for the transport, if any.
+    pub fn receive(
         &mut self,
         peer: &Contact,
         route_hints: &[String],
@@ -450,10 +451,14 @@ impl HintedPeers {
         known: bool,
         now_ms: u64,
     ) -> Option<PeerAddr> {
-        let route = hinted_route(peer, route_hints, configured, known, now_ms)?;
-        let until = self.until.entry(route.peer.clone()).or_default();
-        *until = (*until).max(peer.route.not_after_ms);
-        Some(route)
+        if peer.route.transport == TransportKind::Iroh && peer.route.not_after_ms > now_ms {
+            let until = self
+                .until
+                .entry(PeerId(peer.route.node_id.clone()))
+                .or_default();
+            *until = (*until).max(peer.route.not_after_ms);
+        }
+        hinted_route(peer, route_hints, configured, known, now_ms)
     }
 
     /// The endpoints to sync with: those whose endpoint claim is current.

@@ -1,8 +1,9 @@
 @route_hints
 Feature: Route hints of introduced contacts in the daemon
   A daemon decides which route hints a consenting participant shares, when
-  an introducer may allow them, and when it dials and syncs with an
-  introduced contact through the hints it carried (ADR 0094). A relay list
+  an introducer may allow them, and when it dials an introduced contact
+  through the hints it carried (ADR 0094). It syncs with every introduced
+  contact while its endpoint claim is current. A relay list
   is "the public relays", "no relays", or "the relays" with a quoted list.
   Route hints are "none" or a quoted list.
 
@@ -139,11 +140,10 @@ Feature: Route hints of introduced contacts in the daemon
       And Bob advertises capabilities 2 then 1
       Then Alice issues requests of version 1 to Charlie and Bob
 
-  Rule: A daemon dials and syncs with an introduced contact through its hints only without another route
+  Rule: A daemon dials an introduced contact through its hints only without another route
 
     The handoff installs the route, and so does the startup scan after a
-    restart. An installed route makes the endpoint a sync target, as a
-    saved peer is, until the endpoint claim ends.
+    restart.
 
     Scenario Outline: A contact with hints <hints> whose endpoint claim is <claim>, with <address>
       Given the daemon uses the relays "https://relay.example.org"
@@ -152,17 +152,16 @@ Feature: Route hints of introduced contacts in the daemon
       And the daemon knows <address>
       When the daemon receives the contact
       Then the daemon dials the contact through <route>
-      And the contact is <target>
 
       Examples:
-        | hints                                               | claim   | address                    | route                                   | target            |
-        | "https://relay.example.org"                         | current | no address for its endpoint | the relays "https://relay.example.org"  | a sync target     |
-        | "https://relay.example.org/"                        | current | no address for its endpoint | the relays "https://relay.example.org/" | a sync target     |
-        | "https://relay.example.org", "https://other.example" | current | no address for its endpoint | the relays "https://relay.example.org"  | a sync target     |
-        | "https://other.example"                             | current | no address for its endpoint | no route                                | not a sync target |
-        | none                                                | current | no address for its endpoint | no route                                | not a sync target |
-        | "https://relay.example.org"                         | expired | no address for its endpoint | no route                                | not a sync target |
-        | "https://relay.example.org"                         | current | an address for its endpoint | no route                                | not a sync target |
+        | hints                                               | claim   | address                    | route                                   |
+        | "https://relay.example.org"                         | current | no address for its endpoint | the relays "https://relay.example.org"  |
+        | "https://relay.example.org/"                        | current | no address for its endpoint | the relays "https://relay.example.org/" |
+        | "https://relay.example.org", "https://other.example" | current | no address for its endpoint | the relays "https://relay.example.org"  |
+        | "https://other.example"                             | current | no address for its endpoint | no route                                |
+        | none                                                | current | no address for its endpoint | no route                                |
+        | "https://relay.example.org"                         | expired | no address for its endpoint | no route                                |
+        | "https://relay.example.org"                         | current | an address for its endpoint | no route                                |
 
     Scenario Outline: A daemon on <relays> does not dial through hints
       Given the daemon uses <relays>
@@ -171,14 +170,13 @@ Feature: Route hints of introduced contacts in the daemon
       And the daemon knows no address for its endpoint
       When the daemon receives the contact
       Then the daemon dials the contact through no route
-      And the contact is not a sync target
 
       Examples:
         | relays            |
         | the public relays |
         | no relays         |
 
-    Scenario: A repeated handoff keeps the contact a sync target
+    Scenario: A repeated handoff installs no second route
       Given the daemon uses the relays "https://relay.example.org"
       And an introduced contact carries the route hints "https://relay.example.org"
       And its endpoint claim is current
@@ -186,33 +184,87 @@ Feature: Route hints of introduced contacts in the daemon
       When the daemon receives the contact
       And the daemon receives the contact again
       Then the daemon dials the contact through no route
-      And the contact is a sync target
 
-    Scenario: The contact stops being a sync target when its endpoint claim ends
+  Rule: A daemon syncs with an introduced contact while its endpoint claim is current
+
+    The handoff makes the endpoint a sync target, as a saved peer is, and so
+    does the startup scan after a restart, with or without route hints.
+    Without a hinted route the dial finds the address through discovery.
+
+    Scenario Outline: A contact with hints <hints> on <relays> whose endpoint claim is <claim>, with <address>
+      Given the daemon uses <relays>
+      And an introduced contact carries the route hints <hints>
+      And its endpoint claim is <claim>
+      And the daemon knows <address>
+      When the daemon receives the contact
+      Then the contact is <target>
+
+      Examples:
+        | relays                                 | hints                       | claim   | address                     | target            |
+        | the public relays                      | none                        | current | no address for its endpoint | a sync target     |
+        | no relays                              | none                        | current | no address for its endpoint | a sync target     |
+        | the relays "https://relay.example.org" | none                        | current | no address for its endpoint | a sync target     |
+        | the relays "https://relay.example.org" | "https://relay.example.org" | current | no address for its endpoint | a sync target     |
+        | the relays "https://relay.example.org" | "https://other.example"     | current | no address for its endpoint | a sync target     |
+        | the relays "https://relay.example.org" | "https://relay.example.org" | current | an address for its endpoint | a sync target     |
+        | the public relays                      | "https://relay.example.org" | current | no address for its endpoint | a sync target     |
+        | the public relays                      | none                        | expired | no address for its endpoint | not a sync target |
+        | the relays "https://relay.example.org" | "https://relay.example.org" | expired | no address for its endpoint | not a sync target |
+
+    Scenario Outline: A repeated handoff keeps a contact with hints <hints> a sync target
       Given the daemon uses the relays "https://relay.example.org"
-      And an introduced contact carries the route hints "https://relay.example.org"
+      And an introduced contact carries the route hints <hints>
+      And its endpoint claim is current
+      And the daemon knows no address for its endpoint
+      When the daemon receives the contact
+      And the daemon receives the contact again
+      Then the contact is a sync target
+
+      Examples:
+        | hints                       |
+        | "https://relay.example.org" |
+        | none                        |
+
+    Scenario Outline: A contact with hints <hints> stops being a sync target when its endpoint claim ends
+      Given the daemon uses the relays "https://relay.example.org"
+      And an introduced contact carries the route hints <hints>
       And its endpoint claim is current
       And the daemon knows no address for its endpoint
       When the daemon receives the contact
       And its endpoint claim ends
       Then the contact is not a sync target
 
-    Scenario: The startup scan makes the contact a sync target again
+      Examples:
+        | hints                       |
+        | "https://relay.example.org" |
+        | none                        |
+
+    Scenario Outline: The startup scan makes a contact with hints <hints> a sync target again
       Given the daemon uses the relays "https://relay.example.org"
-      And an introduced contact carries the route hints "https://relay.example.org"
+      And an introduced contact carries the route hints <hints>
       And its endpoint claim is current
       And the daemon knows no address for its endpoint
       When the daemon receives the contact
       And the daemon restarts
-      Then the daemon dials the contact through the relays "https://relay.example.org"
+      Then the daemon dials the contact through <route>
       And the contact is a sync target
 
-    Scenario: The startup scan skips a contact whose endpoint claim has ended
+      Examples:
+        | hints                       | route                                  |
+        | "https://relay.example.org" | the relays "https://relay.example.org" |
+        | none                        | no route                               |
+
+    Scenario Outline: The startup scan skips a contact with hints <hints> whose endpoint claim has ended
       Given the daemon uses the relays "https://relay.example.org"
-      And an introduced contact carries the route hints "https://relay.example.org"
+      And an introduced contact carries the route hints <hints>
       And its endpoint claim is current
       And the daemon knows no address for its endpoint
       When the daemon receives the contact
       And the daemon restarts after the endpoint claim ends
       Then the daemon dials the contact through no route
       And the contact is not a sync target
+
+      Examples:
+        | hints                       |
+        | "https://relay.example.org" |
+        | none                        |
