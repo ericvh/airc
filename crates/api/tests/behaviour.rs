@@ -8,13 +8,16 @@
 //! `invitation peer authentication`. Version 3 uses a classic inviter
 //! from the seed `invitation inviter` and the signed name `Ada`.
 //!
+//! Short forms: the value of a token is the bytes 0, 1, 2, and so on, in
+//! hexadecimal. The value need not parse.
+//!
 //! Contacts: the identity key and the KEM key are classic, from the seeds
 //! `contact identity` and `contact KEM`. The delegation chain is empty.
 //! Version 2 adds the name `Ada`, signed by the identity.
 
 use airc_api::text::{
-    Contact, Invite, contact, invite, named_contact, parse_contact, parse_invite, parse_peer_addr,
-    peer_addr,
+    Contact, Invite, contact, hex, invite, is_token, named_contact, parse_contact, parse_invite,
+    parse_peer_addr, peer_addr, short,
 };
 use airc_crypto::suites::{Classic, Hybrid};
 use airc_crypto::{Digest, PublicKey, Registry, SecretKey, SeededEntropy, Suite, SuiteId};
@@ -23,12 +26,15 @@ use airc_proto::{ChannelId, SignedName};
 use cucumber::{World, given, then, when};
 
 /// The state of one scenario: the value the caller writes, the token that
-/// the caller wrote, and the result of the last parse.
+/// the caller wrote, the result of the last parse, and the token the caller
+/// shortens with its short form.
 #[derive(Debug, Default, World)]
 struct Api {
     value: Option<Value>,
     written: Option<String>,
     parsed: Option<Option<Value>>,
+    token: Option<String>,
+    short: Option<String>,
 }
 
 /// A value that has a token form.
@@ -217,6 +223,38 @@ fn refused(world: &mut Api, kind: String) {
         None => {}
         Some(value) => panic!("expected the reader to refuse the {kind}, got {value:?}"),
     }
+}
+
+#[given(regex = r#"^a token with the prefix "([^"]+)" and a value of (\d+) bytes$"#)]
+fn given_token(world: &mut Api, prefix: String, bytes: usize) {
+    let value: Vec<u8> = (0..=u8::MAX).cycle().take(bytes).collect();
+    world.token = Some(format!("{prefix}:{}", hex(&value)));
+}
+
+#[when("the caller shortens the token")]
+fn shorten(world: &mut Api) {
+    let token = world.token.as_deref().expect("name a token first");
+    world.short = Some(short(token).to_owned());
+}
+
+#[then("the short form is shorter than the token and begins it")]
+fn short_begins(world: &mut Api) {
+    let token = world.token.as_deref().expect("name a token first");
+    let short = world.short.as_deref().expect("shorten the token first");
+    assert!(
+        short.len() < token.len(),
+        "{short} is not shorter than {token}"
+    );
+    assert!(token.starts_with(short), "{short} does not begin {token}");
+}
+
+#[then("the short form has the shape of a token")]
+fn short_is_token(world: &mut Api) {
+    let short = world.short.as_deref().expect("shorten the token first");
+    assert!(
+        is_token(short),
+        "{short} does not have the shape of a token"
+    );
 }
 
 #[test]
