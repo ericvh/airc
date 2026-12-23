@@ -587,11 +587,16 @@ pub(super) fn contact(
             }
             for item in page.handoffs {
                 lines.push(if let Some(contact) = item.contact {
-                    format!(
+                    let mut line = format!(
                         "received\t{}\t{}",
                         printable(&contact),
                         printable(&item.endpoint.unwrap_or_default())
-                    )
+                    );
+                    for hint in &item.route_hints {
+                        line.push('\t');
+                        line.push_str(&printable(hint));
+                    }
+                    line
                 } else {
                     format!("private\t{}", printable(&item.request))
                 });
@@ -611,15 +616,17 @@ pub(super) fn contact(
                 value,
                 &page.requests,
                 |item| {
-                    vec![
+                    let mut fields = vec![
                         item.request.clone(),
                         item.introducer.clone(),
                         item.expires_ms.to_string(),
                         item.approved.to_string(),
-                    ]
+                    ];
+                    fields.extend(item.route_hints.iter().cloned());
+                    fields
                 },
                 |item| {
-                    format!(
+                    let mut line = format!(
                         "{}  Introducer {}  Expires {}  {}",
                         printable(&item.request),
                         printable(&item.introducer),
@@ -629,12 +636,27 @@ pub(super) fn contact(
                         } else {
                             "Awaiting decision"
                         }
-                    )
+                    );
+                    if !item.route_hints.is_empty() {
+                        let hints: Vec<_> = item.route_hints.iter().map(|h| printable(h)).collect();
+                        line.push_str(&format!(
+                            "  --share-route-hints would share {}",
+                            hints.join(", ")
+                        ));
+                    }
+                    line
                 },
                 Some("No pending introductions on this page."),
             );
             if !page.requests.is_empty() {
                 output.text.push_str("\nOnly after both approvals will the other participant receive your signing key, encryption key and endpoint. Choose --private-root for a separate identity. Primary approval cannot replace a reserved private identity. Trust applies only to that request. A dishonest introducer could substitute keys.");
+            }
+            if page
+                .requests
+                .iter()
+                .any(|item| !item.route_hints.is_empty())
+            {
+                output.text.push_str("\nWith --share-route-hints the other participant also receives the listed relays, for that request only, and can reach you through them. For a private identity, a relay shared with the primary identity can link the two.");
             }
             if let Some(next) = page.next {
                 output
@@ -696,6 +718,7 @@ pub(super) fn contact(
             private_root,
             private_passphrase_file,
             trust_introducer,
+            share_route_hints,
         } => {
             if let Some(root) = private_root {
                 return private(
@@ -705,6 +728,7 @@ pub(super) fn contact(
                     PrivateIntroduction::Accept {
                         trust_introducer,
                         permission,
+                        share_route_hints,
                     },
                 );
             }
@@ -713,6 +737,7 @@ pub(super) fn contact(
                     request,
                     permission,
                     trust_introducer,
+                    share_route_hints,
                 }),
                 "Primary contact approved locally for this request.",
             );

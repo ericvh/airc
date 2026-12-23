@@ -516,6 +516,10 @@ source: crates/cli/tests/cli/output.rs
                       "null"
                     ]
                   },
+                  "share_route_hints": {
+                    "description": "Consent to share this daemon's configured relays as route hints\nwith the other participant, for this exchange only. A relay\nshared with the primary identity can link the two.",
+                    "type": "boolean"
+                  },
                   "trust_introducer": {
                     "description": "Verified introducer trusted only for this exchange.",
                     "type": "string"
@@ -2052,6 +2056,10 @@ source: crates/cli/tests/cli/output.rs
           "request": {
             "description": "Local reference to the exact request.",
             "type": "string"
+          },
+          "share_route_hints": {
+            "description": "Consent to share this daemon's configured relays as route hints with\nthe other participant, for this exchange only. Absent means no\nconsent. Refused for an agent.",
+            "type": "boolean"
           },
           "trust_introducer": {
             "description": "Verified signing identity trusted to confirm the opposite contact for this exchange.",
@@ -9561,6 +9569,13 @@ source: crates/cli/tests/cli/output.rs
             "request": {
               "description": "Request selector for private installation.",
               "type": "string"
+            },
+            "route_hints": {
+              "description": "Relay URLs the other participant signed with that contact. The\ndaemon dials through those it is configured with itself.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -9588,6 +9603,13 @@ source: crates/cli/tests/cli/output.rs
             "request": {
               "description": "Stable local reference to this exact signed request.",
               "type": "string"
+            },
+            "route_hints": {
+              "description": "The route hints an acceptance with `share_route_hints` would share:\nthis daemon's configured relays. Empty when there are none to share:\non the public relays or without relays, for an agent, for an\napproved request, or when the exchange does not allow route hints.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -9764,6 +9786,13 @@ source: crates/cli/tests/cli/output.rs
             "request": {
               "description": "Stable local reference to this exact signed request.",
               "type": "string"
+            },
+            "route_hints": {
+              "description": "The route hints an acceptance with `share_route_hints` would share:\nthis daemon's configured relays. Empty when there are none to share:\non the public relays or without relays, for an agent, for an\napproved request, or when the exchange does not allow route hints.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [

@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/introductions/delivery.rs
++++ b/crates/daemon/src/server/introductions/delivery.rs
+@@ -216,7 +216,7 @@
+             request,
+             contact: Some(contact),
+             endpoint,
+-            route_hints,
++            route_hints: Vec::new(),
+         }))
+     }
+ 

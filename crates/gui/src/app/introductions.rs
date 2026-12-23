@@ -17,6 +17,8 @@ pub(super) struct Panel {
     result: Option<String>,
     pair: Option<[String; 2]>,
     trust: Option<String>,
+    /// The request whose acceptance shares route hints, by explicit choice.
+    share: Option<String>,
     private: Option<String>,
     root: String,
     passphrase: String,
@@ -156,6 +158,7 @@ impl Panel {
         egui::Window::new("Contact introductions")
             .open(&mut open)
             .default_width(470.)
+            .default_height((ctx.content_rect().height() - 96.0).max(360.0))
             .vscroll(true)
             .show(ctx, |ui| {
                 if let Some(error) = &self.error {
@@ -266,6 +269,12 @@ impl Panel {
         if let Some(peer) = airc_api::text::parse_contact(contact) {
             ui.monospace(airc_api::text::identity(&peer.identity));
         }
+        if !handoff.route_hints.is_empty() {
+            ui.label("The other participant shared these relays. AiRC dials through those this daemon also uses.");
+            for hint in &handoff.route_hints {
+                ui.monospace(literal(hint, false));
+            }
+        }
         if let Some(endpoint) = &handoff.endpoint {
             ui.label("If you need a route, look up this endpoint or add the peer address in Settings → Peers.");
             ui.monospace(literal(endpoint, false));
@@ -363,6 +372,7 @@ impl Panel {
                         .hint_text("Signed owner permission for this request and identity"),
                 );
             }
+            let share_route_hints = self.route_hints(ui, item, agent);
             let permission = agent.then(|| self.permission.clone());
             let enabled = trust && (!agent || !self.permission.is_empty());
             let trust_introducer = item.introducer.clone();
@@ -380,6 +390,7 @@ impl Panel {
                             request: request.clone(),
                             trust_introducer: trust_introducer.clone(),
                             permission: permission.clone(),
+                            share_route_hints,
                         }),
                     )
                 }
@@ -388,12 +399,19 @@ impl Panel {
                 }
             });
             if self.private.as_ref() == Some(&request) {
+                if share_route_hints {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        "A relay you also share with your primary identity can link the two identities.",
+                    );
+                }
                 self.private_fields(
                     ui,
                     &request,
                     PrivateIntroduction::Accept {
                         trust_introducer,
                         permission,
+                        share_route_hints,
                     },
                     enabled,
                     actions,
@@ -430,6 +448,41 @@ impl Panel {
             }
         });
     }
+    /// The unticked choice to share this daemon's relays as route hints for
+    /// this exchange only, with the relays it would share (ADR 0094).
+    /// Returns whether the participant chose to share them.
+    fn route_hints(&mut self, ui: &mut Ui, item: &IntroductionRequest, agent: bool) -> bool {
+        let mut share = self.share.as_ref() == Some(&item.request);
+        let available = !agent && !item.route_hints.is_empty();
+        if ui
+            .add_enabled(
+                available,
+                egui::Checkbox::new(
+                    &mut share,
+                    "Share my relays so the other participant can reach me",
+                ),
+            )
+            .changed()
+        {
+            self.share = share.then(|| item.request.clone());
+        }
+        if agent {
+            ui.label(caption(
+                "An agent cannot share relays: the owner's permission does not cover them.",
+            ));
+        } else if available {
+            ui.label(caption(
+                "For this exchange only. The other participant receives these relays:",
+            ));
+            for hint in &item.route_hints {
+                ui.monospace(literal(hint, false));
+            }
+        } else {
+            ui.label(caption("No relays to share. This daemon uses the public relays, which discovery covers, or no relays, or a build in this exchange cannot carry relays."));
+        }
+        available && share
+    }
+
     fn select_private(&mut self, id: &str) {
         self.private = Some(id.to_owned());
         self.passphrase.clear();

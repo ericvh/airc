@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/introductions.rs
++++ b/crates/daemon/src/server/introductions.rs
+@@ -140,7 +140,7 @@
+             let route_hints = if approved {
+                 Vec::new()
+             } else {
+-                self.route_hints(core, handle.request().route_hints)
++                self.route_hints(core, true)
+             };
+             requests.push(api::IntroductionRequest {
+                 approved,

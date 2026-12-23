@@ -1,0 +1,11 @@
+--- a/crates/cli/src/commands/channels.rs
++++ b/crates/cli/src/commands/channels.rs
+@@ -728,7 +728,7 @@
+                     PrivateIntroduction::Accept {
+                         trust_introducer,
+                         permission,
+-                        share_route_hints,
++                        share_route_hints: !share_route_hints,
+                     },
+                 );
+             }

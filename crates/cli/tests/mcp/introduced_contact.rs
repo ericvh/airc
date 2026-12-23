@@ -151,6 +151,11 @@ fn a_damaged_contact_is_not_a_missing_contact() {
 
 // Stage signed requests offline for deterministic expiry and paging.
 fn requests(party: &Party, alice: &Party, count: u8) -> Vec<Value> {
+    requests_allowing(party, alice, count, false)
+}
+
+// Staged requests of version 2 allow route hints (ADR 0094).
+fn requests_allowing(party: &Party, alice: &Party, count: u8, route_hints: bool) -> Vec<Value> {
     use airc_node::introduction::{RecipientRequest, Response, ResponseStatus};
     use airc_proto::{
         Signed,
@@ -182,7 +187,7 @@ fn requests(party: &Party, alice: &Party, count: u8) -> Vec<Value> {
             nonce: [n + 1; 32],
             expires_ms,
             link: link.clone(),
-            route_hints: false,
+            route_hints,
         };
         let signed = Signed::seal(&request, &alice.identity, node.registry()).unwrap();
         let handle = RecipientRequest::new(signed, &actor, node.registry()).unwrap();
@@ -383,6 +388,11 @@ fn trio() -> (Party, Party, Party) {
     let (alice, bob, _) = pair(("alice", "bob"));
     let mut charlie = Party::new("charlie");
     charlie.start();
+    introduce_after(alice, bob, charlie)
+}
+/// Alice, who has a channel with Bob, invites Charlie to another and
+/// introduces Charlie to Bob.
+fn introduce_after(alice: Party, bob: Party, charlie: Party) -> (Party, Party, Party) {
     let other = alice.json(&["channel", "create", "other"]);
     invite_writer(&alice, &charlie, &text(&other, "channel"));
     alice.json(&[
@@ -549,6 +559,22 @@ fn live_exchange_second_private_identity_survives_install_and_hides_the_primary(
     private_exchange(false);
 }
 
+/// An owner-only private root and a passphrase file in it.
+fn private_root() -> (tempfile::TempDir, String, String) {
+    let temp = daemon_tempdir("airc-p-", &"a".repeat(32));
+    let dir = temp.path();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let file = dir.join("pass");
+    std::fs::write(&file, "private test passphrase").unwrap();
+    let pass = file.to_str().unwrap().to_owned();
+    let root = dir.to_str().unwrap().to_owned();
+    (temp, root, pass)
+}
+
 fn private_exchange(private_first: bool) {
     let (alice, second, first) = trio();
     // Charlie chooses the private identity in either order.
@@ -561,17 +587,8 @@ fn private_exchange(private_first: bool) {
         approve(&bob, &alice, &pending(&bob, &alice));
     }
     let private_request = pending(&charlie, &alice);
-    let temp = daemon_tempdir("airc-p-", &"a".repeat(32));
-    let dir = temp.path();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let file = dir.join("pass");
-    std::fs::write(&file, "private test passphrase").unwrap();
-    let pass = file.to_str().unwrap();
-    let root = dir.to_str().unwrap();
+    let (_temp, root, pass) = private_root();
+    let (root, pass) = (root.as_str(), pass.as_str());
     let reserved = text(
         &charlie.json(&[
             "contact",
@@ -918,4 +935,180 @@ fn live_exchange_waits_for_both_capabilities_while_ordinary_chat_keeps_working()
     alice.until(&["contact", "introductions"], |v| {
         v["outgoing"][0]["status"] == "Delivered"
     });
+}
+
+/// A relay URL that a contact can carry. Nothing listens there: the
+/// participants reach each other over loopback.
+const RELAY: &str = "https://relay.invalid";
+
+/// Alice introduces Charlie to Bob, both on `relays` (`--relay RELAY`, else
+/// `--no-relay`) over loopback, once routes are established, so that the
+/// exchange allows route hints. Charlie consents to share route hints with
+/// the private identity when `private` and Bob does not.
+fn route_hint_exchange(relays: bool, private: bool) {
+    let options: &[&str] = if relays {
+        &["--relay", RELAY, "--loopback"]
+    } else {
+        &["--no-relay", "--loopback"]
+    };
+    let hints = if relays { json!([RELAY]) } else { Value::Null };
+    let mut alice = Party::new("alice");
+    let mut bob = Party::new("bob");
+    let mut charlie = Party::new("charlie");
+    alice.start();
+    bob.start_daemon(options);
+    charlie.start_daemon(options);
+    let work = alice.json(&["channel", "create", "work"]);
+    invite_writer(&alice, &bob, &text(&work, "channel"));
+    let (alice, bob, charlie) = introduce_after(alice, bob, charlie);
+    // The first exchange was fixed before Alice may have learned that both
+    // support route hints. A request reaches Charlie only after both
+    // advertised, so the exchange started after the refusal allows them.
+    let first = charlie.until(&["contact", "requests"], |v| {
+        v["requests"][0]["approved"] == false
+    });
+    let refused = text(&first["requests"][0], "request");
+    charlie.json(&["contact", "decline", &refused]);
+    alice.until(&["contact", "introductions"], |v| {
+        v["outgoing"][0]["status"] == "Declined"
+    });
+    let pair = [participant(&charlie), participant(&bob)];
+    alice.json(&["contact", "introduce", &pair[0], &pair[1]]);
+    let request = charlie.until(&["contact", "requests"], |v| {
+        v["requests"][0]["approved"] == false && v["requests"][0]["request"] != refused
+    });
+    let row = &request["requests"][0];
+    assert_eq!(row["route_hints"], hints);
+    let id = text(row, "request");
+    let mut mcp = Mcp::start(&charlie);
+    assert_eq!(mcp.call("introduction_requests", json!({})), request);
+    assert_eq!(mcp.close(), 0);
+    let (shown, _, _) = charlie.plain(&["contact", "requests"], None);
+    let (plain, _, _) = charlie.plain(&["--plain", "contact", "requests"], None);
+    if relays {
+        assert!(shown.contains(&format!("--share-route-hints would share {RELAY}")));
+        assert!(shown.contains("a relay shared with the primary identity can link the two"));
+        assert!(plain.ends_with(&format!("\tfalse\t{RELAY}\n")), "{plain}");
+    } else {
+        assert!(!shown.contains("--share-route-hints"));
+        assert!(plain.ends_with("\tfalse\n"), "{plain}");
+    }
+    let trust = participant(&alice);
+    let mut accept = vec![
+        "contact",
+        "accept",
+        &id,
+        "--trust-introducer",
+        &trust,
+        "--share-route-hints",
+    ];
+    let (_temp, root, pass) = private_root();
+    if private {
+        accept.extend(["--private-root", &root, "--private-passphrase-file", &pass]);
+    }
+    charlie.json(&accept);
+    // An approval lists nothing to share: consent was given or refused.
+    let approved = charlie.json(&["contact", "requests"]);
+    assert_eq!(approved["requests"][0]["approved"], true);
+    assert!(approved["requests"][0].get("route_hints").is_none());
+    let second = bob.until(&["contact", "requests"], |v| {
+        v["requests"][0]["approved"] == false
+    });
+    assert_eq!(second["requests"][0]["route_hints"], hints);
+    let second = text(&second["requests"][0], "request");
+    bob.json(&["contact", "accept", &second, "--trust-introducer", &trust]);
+    let received = bob.until(&["contact", "introductions"], |v| {
+        v["handoffs"][0]["contact"].is_string()
+    });
+    assert_eq!(received["handoffs"][0]["route_hints"], hints);
+    let (listed, _, _) = bob.plain(&["contact", "introductions"], None);
+    if relays {
+        assert!(listed.contains(&format!("\t{RELAY}")), "{listed}");
+    }
+    // Bob did not consent: Charlie's handoff carries no route hints.
+    let delivered = charlie.until(&["contact", "introductions"], |v| {
+        v["handoffs"][0]["request"] == id
+    });
+    assert!(delivered["handoffs"][0].get("route_hints").is_none());
+}
+
+#[test]
+fn live_exchange_shares_configured_relays_only_by_consent() {
+    route_hint_exchange(true, false);
+}
+
+#[test]
+fn live_exchange_shares_configured_relays_of_a_private_identity_by_consent() {
+    route_hint_exchange(true, true);
+}
+
+#[test]
+fn live_exchange_without_relays_has_no_route_hints_to_share() {
+    route_hint_exchange(false, false);
+}
+
+#[test]
+fn route_hints_follow_the_request_version_and_are_refused_for_an_agent() {
+    let mut owner = Party::new("owner");
+    let mut agent = Party::new("agent");
+    let mut bob = Party::new("bob");
+    let alice = Party::new("alice");
+    let contact = text(&agent.json(&["identity", "show"]), "contact");
+    let delegation = text(
+        &owner.json(&["identity", "delegate", &contact, "--kind", "agent"]),
+        "delegation",
+    );
+    agent.json(&["identity", "adopt", &delegation]);
+    let staged = requests_allowing(&agent, &alice, 1, true);
+    let mut version_2 = requests_allowing(&bob, &alice, 1, true);
+    let version_1 = requests(&bob, &alice, 1);
+    owner.start();
+    let relay = ["--relay", RELAY, "--loopback"];
+    agent.start_daemon(&relay);
+    bob.start_daemon(&relay);
+    // Bob's listing names what consent would share, only under version 2.
+    version_2[0]["route_hints"] = json!([RELAY]);
+    let mut listed = [version_2, version_1].concat();
+    listed.sort_by_key(|item| text(item, "request"));
+    assert_eq!(
+        bob.json(&["contact", "requests"]),
+        json!({"requests":listed})
+    );
+    // An agent shares none: its owner's permission does not cover them.
+    assert_eq!(
+        agent.json(&["contact", "requests"]),
+        json!({"requests":staged})
+    );
+    let request = text(&staged[0], "request");
+    let accept = [
+        "contact",
+        "accept",
+        &request,
+        "--trust-introducer",
+        &participant(&alice),
+        "--share-route-hints",
+    ];
+    assert_eq!(
+        agent.plain(&accept, None),
+        (
+            String::new(),
+            "airc: an agent cannot share route hints: its owner's permission does not cover them\n"
+                .to_owned(),
+            1
+        )
+    );
+    assert_eq!(agent.error(&accept).0, "invalid_argument");
+    let (_temp, root, pass) = private_root();
+    let private = [
+        &accept[..],
+        &["--private-root", &root, "--private-passphrase-file", &pass],
+    ]
+    .concat();
+    assert_eq!(agent.error(&private).0, "invalid_argument");
+    // No private identity was reserved: the root holds only the passphrase.
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    assert_eq!(
+        agent.json(&["contact", "requests"]),
+        json!({"requests":staged})
+    );
 }

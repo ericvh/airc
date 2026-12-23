@@ -234,7 +234,7 @@ tools! {
     "request_keys" => ChannelRequestKeys [Writes]
         "Asks the group operators and admins to resend the channel keys this identity is entitled to. Each call writes a separate request entry.";
     "introduction_requests" => IntroductionRequests [Local]
-        "Lists pending requests and withdrawable approvals for the primary identity. Records expiry locally. Continue with after set to next even on empty pages. Local references only. No consent or contact exchange. A dishonest introducer could substitute keys.";
+        "Lists pending requests and withdrawable approvals for the primary identity. Records expiry locally. Continue with after set to next even on empty pages. Local references only. No consent or contact exchange. route_hints lists the relays an acceptance would share if the operator consents. A dishonest introducer could substitute keys.";
     "introduced_contact" => ContactIntroduced [Reads]
         "Reads the peer contact saved for this private identity for use with dm. Only the primary connection can read it. Does not start or approve an introduction or connect to the peer.";
     "resolve_contact" => ContactResolveReference [Writes]

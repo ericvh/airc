@@ -219,10 +219,11 @@ impl Shared {
                     request,
                     contact: None,
                     endpoint: None,
+                    route_hints: Vec::new(),
                 }),
             );
         }
-        let (peer, _) = decode_contact(&bytes).map_err(api::Error::internal)?;
+        let (peer, route_hints) = decode_contact(&bytes).map_err(api::Error::internal)?;
         let contact = super::text::contact(&peer.route.identity, &peer.kem_key, &[]);
         let endpoint = (peer.route.not_after_ms > now())
             .then(|| super::text::peer(&airc_net::PeerId(peer.route.node_id)));
@@ -230,6 +231,7 @@ impl Shared {
             request,
             contact: Some(contact),
             endpoint,
+            route_hints,
         }))
     }
 

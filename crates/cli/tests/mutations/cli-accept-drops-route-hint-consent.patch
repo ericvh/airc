@@ -1,0 +1,11 @@
+--- a/crates/cli/src/commands/channels.rs
++++ b/crates/cli/src/commands/channels.rs
+@@ -737,7 +737,7 @@
+                     request,
+                     permission,
+                     trust_introducer,
+-                    share_route_hints,
++                    share_route_hints: false,
+                 }),
+                 "Primary contact approved locally for this request.",
+             );

@@ -4,10 +4,16 @@
 
 Proposed on 2026-12-22. Accepted on 2026-12-22 with the consent rule below:
 an introducee shares route hints only when they agree to, in the accept
-step. Amended on 2026-12-22 after the field run: the introducer waits, up
-to a bound, for capabilities it has not yet received before it fixes the
-request version, and for a version 2 capability that can follow a version
-1 capability out of order. Not implemented. Raised by the field run of
+step. On 2026-12-22 the owner also decided that an agent cannot share
+route hints, that accepting stays outside MCP, and that a recipient dials
+only through hinted relays it is configured with. Amended on 2026-12-22
+after the field run: the introducer waits, up to a bound, for capabilities
+it has not yet received before it fixes the request version, and for a
+version 2 capability that can follow a version 1 capability out of order.
+Implemented in [#132](https://github.com/hugoferreira/airc/pull/132),
+[#133](https://github.com/hugoferreira/airc/pull/133) and
+[#136](https://github.com/hugoferreira/airc/pull/136), and verified in the
+field on 2026-12-22. Raised by the field run of
 [ADR 0078](0078-private-references-and-introductions.md) recorded in
 [#69](https://github.com/hugoferreira/airc/issues/69) and
 [#124](https://github.com/hugoferreira/airc/issues/124).
@@ -52,8 +58,11 @@ for that exchange.
   participant can reach me", unticked, beside the per-exchange trust choice.
   It applies to this exchange only, like the trust choice. Without it the
   list is empty and the contact is the same as today. The same rule holds
-  for primary and private identities, and for the CLI, MCP and desktop.
-  An agent needs the owner's permission for it, as for the accept itself.
+  for primary and private identities, and for the CLI and desktop.
+  Accepting stays outside MCP, which only lists what consent would share.
+- **Agents.** An agent cannot share route hints. The owner's
+  [`Permission`](../../crates/proto/src/introduction/consent.rs) for the
+  accept does not cover them, and the daemon refuses an agent's consent.
 - **Content when consented.** The relays the daemon is configured with. A
   daemon on the public relays sends none, since discovery already covers
   them. The step shows the list before approval.
@@ -135,9 +144,9 @@ Required before release:
   across restart, and an absent list falls back to discovery.
 - Consent: without it the released contact carries no hints, for primary
   and private identities. Consent on one side alone lets the pair connect.
-  An agent cannot consent without the owner's permission.
-- Desktop, CLI and MCP: the choice is unticked by default and shows the
-  relays it would share.
+  An agent's consent is refused.
+- Desktop and CLI: the choice is unticked by default and shows the relays
+  it would share. MCP lists them.
 - A field run with `scripts/field/intro.sh` without its `peer add` step:
   the introduced pair exchanges a DM through the dedicated relay.
 - A mixed-version run with a build that predates the new version: the
@@ -174,9 +183,57 @@ Stage 2 (node, journal and daemon) covers these with scenarios:
   endpoint a sync target, as a saved peer is, on handoff, after a repeated
   handoff and after the startup scan, until the endpoint claim ends.
 
-The local API, CLI, MCP and desktop do not yet carry the consent, so a
-daemon accepts without hints. Dialing through hints end to end, and the
-calls from the handoff and the startup scan into the route and the sync
-targets, are not exercised: they need the consent in the API and a
-self-hosted relay. The scenarios cover the wait's decision; no test runs
-the start request's wait on received capabilities in a daemon.
+Stage 3 (local API, CLI, MCP and desktop) carries the consent:
+
+- `introduction_accept` and the accept action of `introduction_private`
+  take `share_route_hints`, false when absent, so an earlier client keeps
+  today's behaviour. Each pending request lists, as `route_hints`, the
+  relays consent would share; a delivered contact lists the hints it
+  carried. On the public relays, without relays, or under a version 1
+  request, the list is empty and consent shares nothing without an error.
+  An agent's consent is refused with `invalid_argument`.
+- The CLI takes `--share-route-hints` on `contact accept`, with or without
+  `--private-root`. MCP lists `route_hints` on `introduction_requests`;
+  accepting stays outside MCP, so it has no consent parameter.
+- [CLI process tests](../../crates/cli/tests/mcp/introduced_contact.rs)
+  with live loopback daemons on `--relay`: consent on one side alone
+  delivers its relays to the other, for primary and private identities,
+  and the side that did not consent shares none; without relays nothing
+  is listed or shared; staged requests list the relays only under
+  version 2 and never for an agent, whose consent is refused.
+- [Desktop test](../../crates/gui/src/app/tests/revisions.rs): the choice
+  is unticked and lists the relays, the private path shows the warning,
+  only the ticked side's relays arrive, and without relays the step says
+  there is nothing to share.
+
+No test in the repository dials through hints end to end, runs the
+start request's wait on received capabilities in a daemon, or calls the
+handoff and the startup scan into the route and the sync targets. The
+field run covers the first three:
+
+Field run on 2026-12-22 with three NATs and a dedicated relay on one
+Linux host (the topology of [network-test.md](../network-test.md)).
+Release builds of #136 on 915bd54a. Every daemon was on the relay. The
+introduction started right after the channel joins, with no `peer add`
+between the introduced pair. Six runs, each on a fresh topology:
+
+| Consent | Runs | Request version | Hints received by Bob / Charlie | Direct message from Bob to Charlie |
+|---|---:|---|---|---|
+| Both | 2 | 2 | relay / relay | delivered 0.17 and 0.18 s after sending |
+| Charlie only | 2 | 2 | relay / none | delivered 0.17 s after sending, both runs |
+| Bob only | 1 | 2 | none / relay | delivered 0.17 s after sending |
+| Neither | 1 | 2 | none / none | not delivered in 60 s |
+
+All traffic between the pair went through the relay. Bob's router sent no
+packet to Charlie's. Before 915bd54a, two of three such runs fixed
+version 1, because a version 1 capability arrived first. Before dc8e390d,
+nothing dialed the hinted endpoint, and a direct message waited for a
+manual `peer add`. The startup scan after a restart is still not
+exercised.
+
+Agent consent is refused by decision. The owner's
+[`Permission`](../../crates/proto/src/introduction/consent.rs) names the
+owner, agent, request (with its introducer) and chosen contact but not
+route hints. Allowing it would need a permission format that carries that
+consent, with an upgrade, and the owner's review of the relays in
+`contact permit`.

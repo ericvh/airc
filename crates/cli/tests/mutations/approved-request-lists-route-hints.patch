@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/introductions.rs
++++ b/crates/daemon/src/server/introductions.rs
+@@ -137,7 +137,7 @@
+                 } => true,
+                 _ => continue,
+             };
+-            let route_hints = if approved {
++            let route_hints = if false {
+                 Vec::new()
+             } else {
+                 self.route_hints(core, handle.request().route_hints)

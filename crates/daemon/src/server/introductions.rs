@@ -144,11 +144,17 @@ impl Shared {
                 } => true,
                 _ => continue,
             };
+            let route_hints = if approved {
+                Vec::new()
+            } else {
+                self.route_hints(core, handle.request().route_hints)
+            };
             requests.push(api::IntroductionRequest {
                 approved,
                 request: text::hex(&handle.journal_key()),
                 introducer: text::identity(&handle.request().introducer),
                 expires_ms: handle.request().expires_ms,
+                route_hints,
             });
         }
         let next = page
@@ -424,6 +430,7 @@ impl Shared {
             request,
             trust_introducer,
             permission: proof,
+            share_route_hints,
         }: api::op::IntroductionAccept,
     ) -> Result<Value, api::Error> {
         self.introduction_request(&request, |core, handle| {
@@ -437,7 +444,7 @@ impl Shared {
                     &trusted,
                     ContactChoice::Primary,
                     permission.as_ref(),
-                    false,
+                    share_route_hints,
                 )?,
                 ResponseStatus::Decision(_)
             ))
@@ -483,11 +490,24 @@ impl Shared {
         })
     }
 
+    /// The route hints this identity would share under a request that
+    /// `allowed` them: this daemon's [configured relays](crate::introduction::shared_route_hints),
+    /// or none for an agent, whose owner's permission does not cover them
+    /// (ADR 0094).
+    fn route_hints(&self, core: &Core, allowed: bool) -> Vec<String> {
+        if allowed && !agent(core) {
+            crate::introduction::shared_route_hints(&self.relays)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Accepts an introduction request with the chosen contact. With
     /// `share_route_hints`, the participant's consent for this exchange,
-    /// the contact carries this daemon's [route hints](crate::introduction::shared_route_hints)
-    /// when the request allows them (ADR 0094). An agent shares none: its
-    /// owner's permission does not cover them.
+    /// the contact carries this daemon's [route hints](Self::route_hints)
+    /// when the request allows them (ADR 0094); none on the public relays
+    /// or without relays. An agent cannot consent: its owner's permission
+    /// does not cover route hints.
     pub(super) fn accept(
         &self,
         core: &mut Core,
@@ -497,9 +517,9 @@ impl Shared {
         permission: Option<&airc_proto::Signed<airc_proto::introduction::Permission>>,
         share_route_hints: bool,
     ) -> Result<ResponseStatus, api::Error> {
-        let agent = core.identity.kind == Some(airc_proto::ParticipantKind::Agent);
-        let route_hints = if share_route_hints && !agent && handle.request().route_hints {
-            crate::introduction::shared_route_hints(&self.relays)
+        refuse_agent_route_hints(core, share_route_hints)?;
+        let route_hints = if share_route_hints {
+            self.route_hints(core, handle.request().route_hints)
         } else {
             Vec::new()
         };
@@ -537,6 +557,22 @@ impl Shared {
             .map_err(|_| missing_introduction())?;
         respond(&mut core, &handle)
     }
+}
+
+/// Whether the identity is an agent.
+fn agent(core: &Core) -> bool {
+    core.identity.kind == Some(airc_proto::ParticipantKind::Agent)
+}
+
+/// Refuses an agent's consent to share route hints: its owner's
+/// permission does not cover them (ADR 0094).
+fn refuse_agent_route_hints(core: &Core, share_route_hints: bool) -> Result<(), api::Error> {
+    if share_route_hints && agent(core) {
+        return Err(api::Error::invalid(
+            "an agent cannot share route hints: its owner's permission does not cover them",
+        ));
+    }
+    Ok(())
 }
 
 /// The error for an introduction request this daemon does not hold.

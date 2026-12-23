@@ -126,6 +126,11 @@ pub struct IntroductionAccept {
     /// Signed owner permission for an agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<String>,
+    /// Consent to share this daemon's configured relays as route hints with
+    /// the other participant, for this exchange only. Absent means no
+    /// consent. Refused for an agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub share_route_hints: bool,
 }
 
 /// The arguments of [`Request::IntroductionDecline`].

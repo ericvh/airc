@@ -1,0 +1,10 @@
+--- a/crates/daemon/src/server/introductions/private.rs
++++ b/crates/daemon/src/server/introductions/private.rs
+@@ -106,7 +106,6 @@
+                     .filter(|k| k == &handle.request().introducer)
+                     .ok_or_else(|| api::Error::argument("introducer identity"))?;
+                 // Before a private identity is reserved for a refused choice.
+-                super::refuse_agent_route_hints(core, share_route_hints)?;
+                 Some((trusted, permission(proof.as_deref())?, share_route_hints))
+             }
+             Prepare => None,

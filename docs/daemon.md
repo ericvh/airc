@@ -358,8 +358,8 @@ A successful local operation records a choice. Check delivery separately.
 |---|---|---|
 | `introduce FIRST SECOND` | `introduction_start` | Queue the pair. Repeating an active pair in either order keeps the original exchange. While the daemon holds no route to a recipient, and every route it holds allows route hints, the answer waits up to `ROUTE_HINT_WAIT_MS` for the recipients' capabilities, which decide the [request version](adr/0094-route-hints-in-introduced-contacts.md). |
 | `introductions [--after CURSOR]` | `introduction_activity` | Check progress, refusal receipts and delivered contacts. |
-| `requests [--after CURSOR]` | `introduction_requests` | Record expiry and list pending requests and approvals that can still be withdrawn. |
-| `accept REQUEST --trust-introducer IDENTITY` | `introduction_accept` | Choose the primary contact and trust this exact introducer for this request only. |
+| `requests [--after CURSOR]` | `introduction_requests` | Record expiry and list pending requests and approvals that can still be withdrawn, with the relays `--share-route-hints` would share. |
+| `accept REQUEST --trust-introducer IDENTITY [--share-route-hints]` | `introduction_accept` | Choose the primary contact and trust this exact introducer for this request only. With `--share-route-hints`, also share this daemon's relays with the other participant for this request only. |
 | `decline REQUEST` | `introduction_decline` | Store a refusal or withdraw consent before release. |
 | `dismiss REQUEST` | `introduction_dismiss` | Close a pending request silently. |
 | `block-introducer REQUEST` | `introduction_block` | Block requests from the signed introducer for this identity, including future requests. |
@@ -382,6 +382,29 @@ Changing the agent, request or chosen identity invalidates that grant.
 Use `contact prepare-private REQUEST --root DIR` first if the owner needs
 to approve a new private signing key. Preparation alone grants nothing.
 
+With `--share-route-hints` (`share_route_hints: true`) the chosen contact
+also carries this daemon's configured relays as signed
+[route hints](adr/0094-route-hints-in-introduced-contacts.md), for that
+request only, so that the other participant can reach you without
+discovery or a peer address. Without it, which is the default, the contact
+carries none. The other participant then learns which relays you use.
+
+- `contact requests` lists the relays consent would share as `route_hints`,
+  after `approved` in plain mode. The list is empty on the public relays,
+  which discovery covers, without relays, for an agent, for an approved
+  request, and when the exchange does not allow route hints because a
+  participant runs an earlier build. Accepting with consent then shares
+  nothing and succeeds. Socket addresses are never shared.
+- An agent cannot consent: its owner's permission does not cover route
+  hints. The accept refuses `--share-route-hints` from an agent with
+  `invalid_argument`.
+- For a private identity, a relay it shares that the primary identity also
+  uses can link the two.
+- `contact introductions` shows the route hints a delivered contact
+  carried, after its endpoint, as `route_hints` in JSON. The daemon dials
+  through those of them it is configured with itself, while the endpoint
+  claim is current and no other address is known.
+
 For a delivered primary contact, use `airc message dm CONTACT TEXT`. A
 live endpoint is a lookup hint. Use `airc peer lookup ENDPOINT` and
 `airc peer add ADDRESS` if you need a route. If discovery is unavailable,
@@ -395,11 +418,13 @@ decisions. An undetected rollback of every copy of a decision cannot be
 distinguished from the earlier state.
 
 The list returns `requests` with `request`, `introducer`, `expires_ms` and
-`approved` in that order in tab-separated plain mode. `next` and its
+`approved` in that order in tab-separated plain mode, followed by the
+`route_hints` consent would share, one per field, when there are any. `next` and its
 opaque cursor form a separate plain record. Pass `next` as `after` even
 on an empty page. Restart the scan to see concurrent inserts. Keep
 references and cursors local. The decision operations take `request`,
-and acceptance requires `trust_introducer`. Success returns an empty
+and acceptance requires `trust_introducer` and takes an optional
+`share_route_hints`, false when absent. Success returns an empty
 object. Missing local requests return `not_found`, malformed input
 and invalid choices return `invalid_argument`, and helper calls return
 `sub_identity`. Listing, retrying a saved decision or restarting never
@@ -417,13 +442,14 @@ profile. The primary directory stores the reservation in its encrypted
 recipient row. Back up each directory separately.
 
 Use `airc contact accept REQUEST --trust-introducer IDENTITY --private-root
-DIR` to reserve or reopen the keys and approve their use. Use a separate
+DIR [--share-route-hints]` to reserve or reopen the keys and approve their use. Use a separate
 passphrase at the prompt or supply `--private-passphrase-file FILE` for
 unattended use. Keep it available for installation. When `airc contact
 introductions` shows a private handoff, run `airc contact install-private
 REQUEST --root DIR` with the same passphrase. Use the returned state
 directory for the independent daemon. The local operation
-`introduction_private` accepts prepare, accept and install actions.
+`introduction_private` accepts prepare, accept and install actions; the
+accept action takes the same optional `share_route_hints`.
 Keep the passphrase on the trusted local connection.
 
 Once both recipients have consented and exchanged contacts, the

@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/introductions.rs
++++ b/crates/daemon/src/server/introductions.rs
+@@ -447,7 +447,7 @@
+     /// or none for an agent, whose owner's permission does not cover them
+     /// (ADR 0094).
+     fn route_hints(&self, core: &Core, allowed: bool) -> Vec<String> {
+-        if allowed && !agent(core) {
++        if allowed {
+             crate::introduction::shared_route_hints(&self.relays)
+         } else {
+             Vec::new()
