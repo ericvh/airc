@@ -45,7 +45,7 @@ tokio = { workspace = true, optional = true, features = ["sync", "rt", "macros",
 airc-crypto = { workspace = true, features = ["test-utils"] }
 airc-proto.workspace = true
 cucumber = { package = "airc-testing", path = "../testing" }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
 
 [lints]
 workspace = true

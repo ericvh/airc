@@ -1,0 +1,11 @@
+--- a/crates/api/src/text.rs
++++ b/crates/api/src/text.rs
+@@ -137,7 +137,7 @@
+ pub fn parse_contact(text: &str) -> Option<Contact> {
+     let ((identity, kem, chain), name) = match parse::<(ContactV1, u8, SignedName)>(CONTACT, text) {
+         Some((v1, CONTACT_VERSION, name)) => (v1, Some(name)),
+-        Some(_) => return None,
++        Some((v1, _, name)) => (v1, Some(name)),
+         None => (parse::<ContactV1>(CONTACT, text)?, None),
+     };
+     if let Some(name) = &name

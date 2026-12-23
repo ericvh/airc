@@ -66,33 +66,39 @@ impl Mailbox {
         result["result"].clone()
     }
 
+    /// The output of one `airc` command on the mailbox's state directory.
+    pub(super) fn run(&self, args: &[&str]) -> std::process::Output {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
+        command.arg("--state-dir").arg(self.state.path()).args(args);
+        command_output(command, None).unwrap()
+    }
+
     /// The standard output of `mailbox status` with the output `mode`
     /// options, which succeeds with no diagnostics.
-    fn status_output(&self, mode: &[&str]) -> String {
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
-        command
-            .arg("--state-dir")
-            .arg(self.state.path())
-            .args(mode)
-            .args(["mailbox", "status"]);
-        let output = command_output(command, None).unwrap();
+    pub(super) fn status_output(&self, mode: &[&str]) -> String {
+        let output = self.run(&[mode, &["mailbox", "status"]].concat());
         assert!(output.status.success(), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
     }
 
     /// `mailbox status` of the mailbox's state directory.
-    fn status(&self) -> Value {
+    pub(super) fn status(&self) -> Value {
         let result: Value = serde_json::from_str(&self.status_output(&["--json"])).unwrap();
         result["result"].clone()
     }
 
     /// Whether the mailbox's journal holds `id` now.
-    fn holds_now(&self, addr: &str, channel: &str, id: &str) -> bool {
+    pub(super) fn holds_now(&self, addr: &str, channel: &str, id: &str) -> bool {
         self.held_entry(addr, channel, id).is_some()
     }
 
-    fn held_entry(&self, addr: &str, channel: &str, id: &str) -> Option<Signed<Envelope>> {
+    pub(super) fn held_entry(
+        &self,
+        addr: &str,
+        channel: &str,
+        id: &str,
+    ) -> Option<Signed<Envelope>> {
         self.replica(addr)?.export(
             &parse_channel(channel).unwrap(),
             &parse_message(id).unwrap(),
@@ -118,7 +124,7 @@ impl Mailbox {
         Some(replica)
     }
 
-    fn holds(&self, addr: &str, channel: &str, id: &str) {
+    pub(super) fn holds(&self, addr: &str, channel: &str, id: &str) {
         eventually(
             "mailbox did not store the entry",
             || self.holds_now(addr, channel, id),
@@ -197,97 +203,19 @@ impl Mailbox {
 }
 
 #[test]
-fn mailbox_delivers_across_restarts_with_the_members_offline_in_turn() {
-    let mut alice = Party::new("off-alice");
-    let mut bob = Party::new("off-bob");
-    let mut mailbox = Mailbox::new();
-    alice.start();
-    let dial = text(&alice.json(&["daemon", "status"]), "addr");
-    let channel = text(&alice.json(&["channel", "create", "offline"]), "channel");
-    let contact = text(&bob.json(&["identity", "show"]), "contact");
-    alice.json(&["channel", "grant", &channel, &contact, "--history", "full"]);
-
-    let address = mailbox.start(&channel, &dial);
-    alice.json(&["mailbox", "allow", &channel, &address]);
-    alice.json(&["peer", "add", &address]);
-    let first = text(
-        &alice.json(&["message", "send", &channel, "Alice was here"]),
-        "id",
-    );
-    mailbox.holds(&address, &channel, &first);
-    mailbox.stop();
-    alice.stop();
-
-    let restarted = mailbox.start(&channel, &dial);
-    assert_eq!(
-        parse_peer_addr(&restarted).unwrap().peer,
-        parse_peer_addr(&address).unwrap().peer
-    );
-    bob.start();
-    bob.json(&["peer", "add", &restarted]);
-    bob.json(&["channel", "join", &channel]);
-    bob.sees(&channel, &["Alice was here"]);
-    let second = text(
-        &bob.json(&["message", "send", &channel, "Bob was here"]),
-        "id",
-    );
-    mailbox.holds(&restarted, &channel, &second);
-    bob.stop();
-
-    alice.start();
-    alice.json(&["peer", "add", &restarted]);
-    alice.sees(&channel, &["Alice was here", "Bob was here"]);
-    assert!(!mailbox.state.path().join("keys.json").exists());
-    mailbox.stop();
-    alice.stop();
-}
-
-#[test]
-fn mailbox_delivers_to_members_that_require_peer_authentication() {
-    strict_mailbox_delivery(None);
-}
-
-#[test]
 #[ignore = "requires AIRC_TEST_RELAY pointing at a running iroh relay"]
 fn mailbox_delivers_hybrid_history_through_a_self_hosted_relay() {
     let relay = std::env::var("AIRC_TEST_RELAY").expect("give the relay URL");
-    strict_mailbox_delivery(Some(&relay));
-}
-
-fn strict_mailbox_delivery(relay: Option<&str>) {
-    let suite = if relay.is_some() {
-        Hybrid::ID
-    } else {
-        Classic::ID
-    };
-    let transport = relay.map_or_else(Vec::new, |url| {
-        vec!["--relay", url, "--relay-only", "--require-hybrid"]
-    });
-    let mut members = if relay.is_some() {
-        transport.clone()
-    } else {
-        vec!["--no-relay", "--loopback"]
-    };
-    members.push("--require-peer-auth");
-    let mut alice = Party::new_with_suite("strict-mail-alice", suite);
-    let mut bob = Party::new_with_suite("strict-mail-bob", suite);
+    let transport = ["--relay", &relay, "--relay-only", "--require-hybrid"];
+    let members = [&transport[..], &["--require-peer-auth"]].concat();
+    let mut alice = Party::new_with_suite("strict-mail-alice", Hybrid::ID);
+    let mut bob = Party::new_with_suite("strict-mail-bob", Hybrid::ID);
     let mut mailbox = Mailbox::new();
     // The key exists, and can be pinned, before the mailbox first runs.
     let shown = mailbox.status();
     assert_eq!(shown["running"], false);
     let endpoint = text(&shown, "endpoint");
     let key = text(&shown, "peer_auth_key");
-    assert!(key.starts_with("0003:"), "{key}");
-    assert_eq!(
-        mailbox.status_output(&[]),
-        format!(
-            "Endpoint {endpoint}\nPeer authentication key {key}\nNot running\nStorage 0 bytes\n"
-        )
-    );
-    assert_eq!(
-        mailbox.status_output(&["--plain"]),
-        format!("{endpoint}\t{key}\tfalse\t0\t-\t-\n")
-    );
     let pin = ["peer", "pin", endpoint.as_str(), key.as_str()];
 
     alice.start_daemon(&members);
@@ -311,9 +239,7 @@ fn strict_mailbox_delivery(relay: Option<&str>) {
         peer["peer_auth"] == "authenticated"
     });
     assert_eq!(peer["peer_auth_key"], key.as_str());
-    if relay.is_some() {
-        assert_eq!(peer["key_exchange"], "X25519MLKEM768");
-    }
+    assert_eq!(peer["key_exchange"], "X25519MLKEM768");
     mailbox.stop();
     alice.stop();
 
@@ -329,9 +255,7 @@ fn strict_mailbox_delivery(relay: Option<&str>) {
     bob.json(&["channel", "join", &channel]);
     bob.sees(&channel, &["Alice was here"]);
     let peer = peer_entry(&bob, &endpoint, |peer| peer["peer_auth"] == "authenticated");
-    if relay.is_some() {
-        assert_eq!(peer["key_exchange"], "X25519MLKEM768");
-    }
+    assert_eq!(peer["key_exchange"], "X25519MLKEM768");
     let second = text(
         &bob.json(&["message", "send", &channel, "Bob was here"]),
         "id",
@@ -346,116 +270,7 @@ fn strict_mailbox_delivery(relay: Option<&str>) {
     alice.stop();
 }
 
-#[test]
-fn a_mailbox_at_its_storage_ceiling_serves_held_entries_and_resumes_with_a_higher_one() {
-    let mut alice = Party::new("ceiling-alice");
-    let mut bob = Party::new("ceiling-bob");
-    let mut mailbox = Mailbox::new();
-    alice.start();
-    let dial = text(&alice.json(&["daemon", "status"]), "addr");
-    let first = text(&alice.json(&["channel", "create", "busy"]), "channel");
-    let second = text(&alice.json(&["channel", "create", "quiet"]), "channel");
-    let contact = text(&bob.json(&["identity", "show"]), "contact");
-    alice.json(&["channel", "grant", &second, &contact, "--history", "full"]);
-    let address = text(&mailbox.start_with(&[&first, &second], &dial, &[]), "addr");
-    for channel in [&first, &second] {
-        alice.json(&["mailbox", "allow", channel, &address]);
-    }
-    alice.json(&["peer", "add", &address]);
-    let held = text(&alice.json(&["message", "send", &second, "held"]), "id");
-    let busy = text(&alice.json(&["message", "send", &first, "busy"]), "id");
-    mailbox.holds(&address, &second, &held);
-    mailbox.holds(&address, &first, &busy);
-    mailbox.stop();
-
-    // A ceiling at the size the journal has now: the mailbox starts
-    // stalled and reports it.
-    let size = mailbox.status()["storage_bytes"].as_u64().unwrap();
-    let ceiling = size.to_string();
-    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let metrics = probe.local_addr().unwrap();
-    let listen = metrics.to_string();
-    drop(probe);
-    let stalled = text(
-        &mailbox.start_with(
-            &[&first, &second],
-            &dial,
-            &["--max-storage", &ceiling, "--metrics-listen", &listen],
-        ),
-        "addr",
-    );
-    let shown = mailbox.status();
-    assert_eq!(shown["max_storage_bytes"], size);
-    assert!(shown["stalled_since_ms"].is_u64(), "{shown}");
-    let scrape = scrape_metrics(metrics);
-    assert!(scrape.contains("airc_mailbox_storage_stalled 1\n"));
-    assert!(scrape.contains(&format!("airc_mailbox_storage_limit_bytes {size}\n")));
-    assert!(!scrape.contains("airc_mailbox_last_commit_timestamp_seconds"));
-    assert!(!scrape.contains(&first) && !scrape.contains(&second) && !scrape.contains(&stalled));
-    alice.json(&["peer", "add", &stalled]);
-    let refused = text(&alice.json(&["message", "send", &first, "refused"]), "id");
-    std::thread::sleep(std::time::Duration::from_secs(5));
-    assert!(!mailbox.holds_now(&address, &first, &refused));
-    // Control entries are still stored: a retraction, which can shrink
-    // the journal, and an ACL operation, which can change the scope.
-    let retraction = text(
-        &alice.json(&["message", "retract", &first, &busy, "--reason", "spam"]),
-        "id",
-    );
-    mailbox.holds(&address, &first, &retraction);
-    let carol = Party::new("ceiling-carol");
-    let carol_contact = text(&carol.json(&["identity", "show"]), "contact");
-    let grant = text(
-        &alice.json(&["channel", "grant", &second, &carol_contact]),
-        "id",
-    );
-    mailbox.holds(&address, &second, &grant);
-    assert!(!mailbox.holds_now(&address, &first, &refused));
-    alice.stop();
-
-    // The other group's held entry still reaches a member who was never
-    // online with alice; its new entry waits as well.
-    bob.start();
-    bob.json(&["peer", "add", &stalled]);
-    bob.json(&["channel", "join", &second]);
-    bob.sees(&second, &["held"]);
-    let waiting = text(&bob.json(&["message", "send", &second, "waiting"]), "id");
-    std::thread::sleep(std::time::Duration::from_secs(5));
-    assert!(!mailbox.holds_now(&address, &second, &waiting));
-    let stderr = mailbox.stop();
-    assert!(
-        stderr.contains("mailbox storage reached its ceiling"),
-        "{stderr}"
-    );
-
-    // With the default ceiling the mailbox stores again, and the members
-    // offer what it refused.
-    let resumed = text(
-        &mailbox.start_with(&[&first, &second], &dial, &["--metrics-listen", &listen]),
-        "addr",
-    );
-    let scrape = scrape_metrics(metrics);
-    assert!(scrape.contains("airc_mailbox_storage_stalled 0\n"));
-    assert!(!scrape.contains("airc_mailbox_storage_stalled_since_timestamp_seconds"));
-    let shown = mailbox.status();
-    assert_eq!(shown["stalled_since_ms"], Value::Null);
-    assert_eq!(
-        shown["max_storage_bytes"],
-        airc_mailbox::DEFAULT_MAX_STORAGE
-    );
-    bob.json(&["peer", "add", &resumed]);
-    mailbox.holds(&address, &second, &waiting);
-    assert!(scrape_metrics(metrics).contains("airc_mailbox_last_commit_timestamp_seconds"));
-    alice.start();
-    alice.json(&["peer", "add", &resumed]);
-    mailbox.holds(&address, &first, &refused);
-    alice.sees(&second, &["held", "waiting"]);
-    mailbox.stop();
-    alice.stop();
-    bob.stop();
-}
-
-fn scrape_metrics(address: std::net::SocketAddr) -> String {
+pub(super) fn scrape_metrics(address: std::net::SocketAddr) -> String {
     use std::io::{Read as _, Write as _};
     let mut socket = std::net::TcpStream::connect_timeout(&address, WAIT).unwrap();
     socket.set_read_timeout(Some(WAIT)).unwrap();
@@ -466,135 +281,6 @@ fn scrape_metrics(address: std::net::SocketAddr) -> String {
     socket.read_to_string(&mut response).unwrap();
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
     response
-}
-
-#[cfg(unix)]
-#[test]
-fn mailbox_reports_busy_compaction_and_keeps_its_checkpoint() {
-    let mut alice = Party::new("busy-mailbox");
-    let mut mailbox = Mailbox::new();
-    alice.start();
-    let dial = text(&alice.json(&["daemon", "status"]), "addr");
-    let channel = text(&alice.json(&["channel", "create", "stored"]), "channel");
-    let addr = mailbox.start(&channel, &dial);
-    alice.json(&["mailbox", "allow", &channel, &addr]);
-    alice.json(&["peer", "add", &addr]);
-    let id = text(&alice.json(&["message", "send", &channel, "stored"]), "id");
-    mailbox.holds(&addr, &channel, &id);
-
-    let paths = Paths::at(mailbox.state.path());
-    let mut reader = rusqlite::Connection::open_with_flags(
-        paths.journal(),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .unwrap();
-    let snapshot = reader.transaction().unwrap();
-    let held_tail: bool = snapshot
-        .query_row("SELECT EXISTS (SELECT 1 FROM records)", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert!(
-        held_tail,
-        "the read transaction pins an uncheckpointed tail"
-    );
-
-    let stderr = mailbox.stop();
-    assert!(stderr.contains("database compaction failed"), "{stderr}");
-    drop(snapshot);
-    drop(reader);
-
-    let (_, contents) = Journal::open(&paths).unwrap();
-    assert!(contents.checkpoint.is_some());
-    assert!(contents.records.is_empty());
-    mailbox.holds(&addr, &channel, &id);
-    alice.stop();
-}
-
-#[test]
-fn retention_uses_the_grant_epoch_and_fetch_does_not_retain_old_content() {
-    let mut alice = Party::new("history-a");
-    let mut bob = Party::new("history-b");
-    alice.start();
-    bob.start();
-    let channel = text(&alice.json(&["channel", "create", "history"]), "channel");
-    let old = text(
-        &alice.json(&["message", "send", &channel, "previous epoch"]),
-        "id",
-    );
-    let contact = text(&bob.json(&["identity", "show"]), "contact");
-    let grant = text(
-        &alice.json(&["channel", "grant", &channel, &contact, "--history", "full"]),
-        "id",
-    );
-    let entries = alice.json(&["message", "read", &channel]);
-    let epoch = entries["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["id"] == grant)
-        .unwrap()["timestamp_ms"]
-        .as_u64()
-        .unwrap();
-    bob.json(&[
-        "channel",
-        "retain",
-        &channel,
-        "--since-ms",
-        &epoch.to_string(),
-    ]);
-    let peer = text(&alice.json(&["daemon", "status"]), "addr");
-    bob.json(&["peer", "add", &peer]);
-    bob.json(&["channel", "join", &channel]);
-    alice.json(&["message", "send", &channel, "current epoch"]);
-    bob.sees(&channel, &["current epoch"]);
-    let search = ["message", "fetch", &channel, &old];
-    let found = bob.json(&search);
-    assert_eq!(found["text"], "previous epoch");
-    assert_eq!(found["position"], 0);
-    assert_eq!(bob.chats(&channel), ["current epoch"]);
-    bob.stop();
-    bob.start();
-    let policy = bob.json(&["channel", "retention", &channel]);
-    assert_eq!(policy["since_ms"], epoch);
-    assert_eq!(policy["epoch_ms"], epoch);
-    assert_eq!(bob.chats(&channel), ["current epoch"]);
-    assert_eq!(bob.json(&search)["id"], old);
-    bob.stop();
-    alice.stop();
-}
-
-#[test]
-fn a_mailbox_discards_the_body_of_a_retracted_message() {
-    let mut alice = Party::new("retract-alice");
-    let mut bob = Party::new("retract-bob");
-    let mut mailbox = Mailbox::new();
-    alice.start();
-    bob.start();
-    let dial = text(&alice.json(&["daemon", "status"]), "addr");
-    let channel = text(&alice.json(&["channel", "create", "moderated"]), "channel");
-    invite_writer(&alice, &bob, &channel);
-    let address = mailbox.start(&channel, &dial);
-    alice.json(&["mailbox", "allow", &channel, &address]);
-    alice.json(&["peer", "add", &address]);
-    let spam = text(&bob.json(&["message", "send", &channel, "buy now"]), "id");
-    alice.until(&["message", "read", &channel, "--after", "0"], |value| {
-        value["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["id"] == spam)
-    });
-    bob.stop();
-    let ciphertext = journal::chat_ciphertext(&Paths::at(&bob.dir), &spam);
-    mailbox.until_stores(&ciphertext, true);
-    alice.json(&["message", "retract", &channel, &spam, "--reason", "spam"]);
-    // The mailbox holds no key: it checks the admin's authority from the
-    // membership, discards the body, and the checkpoint that follows
-    // removes its bytes from the database.
-    mailbox.until_stores(&ciphertext, false);
-    mailbox.stop();
-    alice.stop();
 }
 
 fn pin_members(admin: &Party, writer: &Party) {

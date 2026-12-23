@@ -255,6 +255,9 @@ struct Shared {
     /// One admitted connection per peer, used for sending. Datagrams are
     /// received on every connection, including ones not listed here.
     connections: Mutex<HashMap<EndpointId, Arc<Admitted>>>,
+    /// Signalled when a connection in `connections` is replaced, so that a
+    /// send waiting for acknowledgement on the old one can end.
+    reselected: tokio::sync::Notify,
     /// The latest dial in progress to each peer. Locked before
     /// `connections` when both are held.
     dialing: Mutex<HashMap<EndpointId, Dial>>,
@@ -634,6 +637,7 @@ impl Shared {
             .and_modify(|held| {
                 if held.connection.close_reason().is_some() {
                     *held = Arc::clone(&admission.entry);
+                    self.reselected.notify_waiters();
                 }
             })
             .or_insert_with(|| Arc::clone(&admission.entry));
@@ -672,6 +676,7 @@ impl Shared {
                     {
                         *held = Arc::clone(&admission.entry);
                         selected = true;
+                        shared.reselected.notify_waiters();
                     }
                 }
                 let size = bytes.len() as u64;
@@ -697,21 +702,45 @@ impl Shared {
     }
 
     async fn send_on(
+        &self,
         connection: &Connection,
         bytes: Frame<'_>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {
         let Some(permit) = permit else {
-            return Self::send_frame(connection, bytes, None).await;
+            return self.send_frame(connection, bytes, None).await;
         };
         tokio::select! {
             biased;
             () = permit.revoked() => Ok(()),
-            sent = Self::send_frame(connection, bytes, Some(permit)) => sent,
+            sent = self.send_frame(connection, bytes, Some(permit)) => sent,
+        }
+    }
+
+    /// Whether a connection other than `connection` is now held for its
+    /// peer.
+    fn replaced(&self, connection: &Connection) -> bool {
+        self.connections
+            .lock()
+            .expect("lock")
+            .get(&connection.remote_id())
+            .is_some_and(|held| held.connection.stable_id() != connection.stable_id())
+    }
+
+    /// Waits until another connection is held for the peer of
+    /// `connection`.
+    async fn until_replaced(&self, connection: &Connection) {
+        loop {
+            let reselected = self.reselected.notified();
+            if self.replaced(connection) {
+                return;
+            }
+            reselected.await;
         }
     }
 
     async fn send_frame(
+        &self,
         connection: &Connection,
         bytes: Frame<'_>,
         permit: Option<&DatagramPermit>,
@@ -740,18 +769,35 @@ impl Shared {
         } else {
             bytes.write(stream).await?;
         }
-        let mut finish = || {
-            pending
-                .0
-                .take()
-                .expect("open stream")
-                .finish()
-                .map_err(|e| failed(&e))
+        let mut finish = || -> Result<SendStream, Error> {
+            let mut stream = pending.0.take().expect("open stream");
+            stream.finish().map_err(|e| failed(&e))?;
+            Ok(stream)
         };
-        match permit {
-            Some(permit) => permit.while_valid(finish).unwrap_or(Ok(())),
-            None => finish(),
-        }
+        let stream = match permit {
+            Some(permit) => match permit.while_valid(finish) {
+                Some(finished) => finished?,
+                None => return Ok(()),
+            },
+            None => finish()?,
+        };
+        // The send ends when the receiver has acknowledged every byte, so
+        // that a driver's bytes in flight are on the link, not in QUIC's
+        // buffers (ADR 0086). A stopped stream was refused and is not sent
+        // again. A peer that moved to a newer connection does not
+        // acknowledge on this one, which lives until its idle timeout, so
+        // the send fails and a retry takes the newer connection.
+        let acked = if self.replaced(connection) {
+            stream.stopped().await
+        } else {
+            tokio::select! {
+                acked = stream.stopped() => acked,
+                () = self.until_replaced(connection) => {
+                    return Err(Error::Send("the peer moved to a newer connection".to_owned()));
+                }
+            }
+        };
+        acked.map(|_| ()).map_err(|e| failed(&e))
     }
 }
 
@@ -872,6 +918,7 @@ impl Transport {
             mailbox_pins: Mutex::default(),
             admitted: Mutex::default(),
             connections: Mutex::default(),
+            reselected: tokio::sync::Notify::new(),
             dialing: Mutex::default(),
             addresses: Mutex::default(),
             ingress: Ingress::new(config.limits),
@@ -1198,8 +1245,9 @@ impl Transport {
         peers
     }
 
-    /// Sends `bytes` to `to`, connecting first if needed. One further
-    /// attempt is made on a new connection if the held one has failed.
+    /// Sends `bytes` to `to`, connecting first if needed, and returns once
+    /// the receiver has acknowledged every byte. One further attempt is
+    /// made on a new connection if the held one has failed.
     pub async fn send(&self, to: &PeerId, bytes: &[u8]) -> Result<(), Error> {
         self.send_if(to, Frame::Borrowed(bytes), None).await
     }
@@ -1220,7 +1268,12 @@ impl Transport {
             Some(held) => held.connection.clone(),
             None => self.shared.connection(endpoint_id(to)?).await?,
         };
-        if Shared::send_on(&connection, bytes, permit).await.is_ok() {
+        if self
+            .shared
+            .send_on(&connection, bytes, permit)
+            .await
+            .is_ok()
+        {
             return Ok(());
         }
         if permit.is_some_and(|permit| !permit.is_valid()) {
@@ -1229,7 +1282,7 @@ impl Transport {
         let remote = connection.remote_id();
         self.shared.forget(remote, &connection);
         let connection = self.shared.connection(remote).await?;
-        Shared::send_on(&connection, bytes, permit).await
+        self.shared.send_on(&connection, bytes, permit).await
     }
 
     /// Sends a datagram requiring a peer authentication proof on an already
@@ -1327,7 +1380,7 @@ impl Transport {
                     .map(|held| held.connection.clone())
             })
             .ok_or(Error::PeerAuthUnpinned)?;
-        Shared::send_on(&connection, bytes, permit).await
+        self.shared.send_on(&connection, bytes, permit).await
     }
 
     /// The next received datagram. `None` after [`Transport::close`].

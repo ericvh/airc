@@ -32,7 +32,7 @@ pub(crate) struct Recorded {
 }
 
 impl Recorded {
-    /// Reads the status file; `None` if there is none. A file of a newer
+    /// Reads the status file; `None` if there is none. A file of another
     /// version is refused.
     pub(crate) fn read(paths: &Paths) -> Result<Option<Self>, Error> {
         let path = paths.dir.join(STATUS_FILE);
@@ -70,6 +70,7 @@ pub(crate) fn used(paths: &Paths) -> u64 {
 /// Whether the mailbox stores new entries, by the journal's size against
 /// the ceiling. New entries are refused from the time the journal holds
 /// the ceiling until it holds less than nine tenths of it.
+#[derive(Debug)]
 pub(crate) struct Ceiling {
     max: u64,
     stalled_since_ms: Option<u64>,
@@ -147,43 +148,4 @@ impl Ceiling {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_ceiling_stalls_at_the_maximum_and_resumes_below_nine_tenths() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::at(dir.path());
-        fs::write(paths.journal(), vec![0; 1_000]).unwrap();
-        let mut ceiling = Ceiling::new(&paths, 1_000).unwrap();
-        assert!(!ceiling.stalled());
-        ceiling.check(&paths, 5).unwrap();
-        assert!(ceiling.stalled());
-        let recorded = Recorded::read(&paths).unwrap().unwrap();
-        assert_eq!(recorded.stalled_since_ms, Some(5));
-        assert_eq!(recorded.max_storage_bytes, 1_000);
-        fs::write(paths.journal(), vec![0; 950]).unwrap();
-        ceiling.check(&paths, 6).unwrap();
-        assert!(ceiling.stalled(), "950 bytes is above nine tenths");
-        fs::write(paths.journal(), vec![0; 899]).unwrap();
-        ceiling.check(&paths, 7).unwrap();
-        assert!(!ceiling.stalled());
-        assert_eq!(
-            Recorded::read(&paths).unwrap().unwrap().stalled_since_ms,
-            None
-        );
-    }
-
-    #[test]
-    fn a_status_file_of_another_version_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::at(dir.path());
-        assert_eq!(Recorded::read(&paths).unwrap(), None);
-        fs::write(
-            dir.path().join(STATUS_FILE),
-            br#"{"version":2,"max_storage_bytes":1,"stalled_since_ms":null}"#,
-        )
-        .unwrap();
-        assert!(matches!(Recorded::read(&paths), Err(Error::Status)));
-    }
-}
+mod behaviour;

@@ -1,0 +1,11 @@
+--- a/crates/proto/src/migration/roster.rs
++++ b/crates/proto/src/migration/roster.rs
+@@ -231,7 +231,7 @@ impl MigrationRoster {
+                 ));
+             }
+         };
+-        if derived != self.successor {
++        if derived.is_direct() != self.successor.is_direct() {
+             return Err(Error::Invalid(
+                 "successor ID does not follow from the roster",
+             ));

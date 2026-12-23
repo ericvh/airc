@@ -19,6 +19,7 @@ pub(super) struct Example {
     proofs: BTreeMap<String, Vec<u8>>,
     prepared: Option<(String, Option<Stored>)>,
     outcome: Option<Result<(), Error>>,
+    replayed: Option<Result<(), Error>>,
     history_archives: Option<(airc_node::HistoryExport, airc_node::HistoryExport)>,
     queued_history: Option<airc_node::OutboundDatagram>,
     latest_claim_ms: Option<u64>,
@@ -539,6 +540,47 @@ fn replay_receipt(s: &mut Scenario) {
     }
 }
 
+/// Replays `actor`'s journal on a new node, followed by the listed
+/// records: `the prepared receipt`, or `a malformed record`, which stops
+/// the replay where it stands.
+#[when(regex = r"^(\w+) restarts from the journal followed by (.+)$")]
+fn restart_with_records(s: &mut Scenario, actor: String, records: String) {
+    let c = s.channel.as_mut().unwrap();
+    let peer = c.participants[&actor].0.clone();
+    let mut journal = c.world.node(&peer).take_stored();
+    for record in names(&records) {
+        journal.push(match record {
+            "the prepared receipt" => {
+                let (preparer, record) = s.lifecycle.prepared.take().unwrap();
+                assert_eq!(
+                    preparer, actor,
+                    "the receipt was prepared on another replica"
+                );
+                record.expect("the prepared receipt is a new record")
+            }
+            "a malformed record" => Stored::MigrationBootstrapPin { bootstrap: vec![] },
+            _ => panic!("unknown journal record {record:?}"),
+        });
+    }
+    let mut node = delivery::restarted_node(c, &actor);
+    let replayed = node.restore_journal(None, journal);
+    if replayed.is_ok() {
+        node.restored();
+    }
+    s.lifecycle.replayed = Some(replayed);
+    c.world.nodes.insert(peer, node);
+}
+
+#[then(regex = r"^the journal replay (succeeds|stops at the malformed record)$")]
+fn journal_replay(s: &mut Scenario, outcome: String) {
+    let replayed = s
+        .lifecycle
+        .replayed
+        .take()
+        .expect("restart from the journal first");
+    assert_eq!(replayed.is_ok(), outcome == "succeeds", "{replayed:?}");
+}
+
 #[then("the retry prepares no new receipt record")]
 fn receipt_repeat(s: &mut Scenario) {
     assert!(s.lifecycle.prepared.as_ref().unwrap().1.is_none());
@@ -771,7 +813,7 @@ fn receive_certified_cutover(s: &mut Scenario, actor: String, different_history:
 }
 
 #[then(
-    regex = r"^the certified cutover is (applied|retained|unavailable|refused for mismatched history) on (\w+)'s replica$"
+    regex = r"^the certified cutover is (applied|retained|unavailable|refused for (?:mismatched|missing) history) on (\w+)'s replica$"
 )]
 fn certified_cutover_result(s: &mut Scenario, outcome: String, actor: String) {
     let (expected, successor) = match outcome.as_str() {
@@ -782,6 +824,10 @@ fn certified_cutover_result(s: &mut Scenario, outcome: String, actor: String) {
         "unavailable" => (Err(Error::DeletedChannel), None),
         "refused for mismatched history" => (
             Err(airc_proto::Error::Invalid("migration history does not match the proposal").into()),
+            None,
+        ),
+        "refused for missing history" => (
+            Err(airc_proto::Error::Invalid("migration history has a missing log position").into()),
             None,
         ),
         _ => unreachable!("outcome restricted by the step pattern"),

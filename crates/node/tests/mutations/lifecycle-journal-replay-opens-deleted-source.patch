@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/ingest.rs
++++ b/crates/node/src/node/ingest.rs
+@@ -179,7 +179,7 @@ impl Node {
+         }
+         let replica = self.channels.get_mut(&channel).expect("replica exists");
+         let no_keys = std::collections::BTreeMap::new();
+-        let keys = if self.replay_deletions.contains(&channel) {
++        let keys = if false && self.replay_deletions.contains(&channel) {
+             &no_keys
+         } else {
+             &self.kem_secrets

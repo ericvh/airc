@@ -1,0 +1,11 @@
+--- a/crates/proto/src/migration/archive.rs
++++ b/crates/proto/src/migration/archive.rs
+@@ -184,7 +184,7 @@ impl HistoryArchive {
+             self.envelopes.len(),
+         )?;
+         for signed in &self.envelopes {
+-            if Envelope::open(signed, registry)?.envelope.channel != self.source {
++            if Envelope::open(signed, registry)?.envelope.channel.is_direct() != self.source.is_direct() {
+                 return Err(Error::Invalid(
+                     "history archive envelope belongs to another channel",
+                 ));

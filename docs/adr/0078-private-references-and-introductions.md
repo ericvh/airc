@@ -483,6 +483,25 @@ has no target and stays plain alongside the earlier highlight. The same
 test failed at the rendered highlight before the local card lookup was
 added. This checks Activity and the painted text, with no packet capture.
 
+[Reference traffic scenarios](../../crates/node/tests/features/sim/membership/references.feature)
+run with `cargo xtask scenario node private_references`. The node
+simulator records every datagram, with its endpoints, while Alice sends
+Bob a DM that refers to Charlie and only Alice and Bob start sync rounds.
+With the evidence group held by Alice and Charlie in either order of
+creation, Bob's decoded copy carries no reference and no other
+participant's identity key or author name. With Alice, Bob and Charlie
+in the group, it carries the reference to Charlie. In all three cases
+no recorded datagram is addressed to or from Charlie's endpoint or
+contains his identity key, author name or endpoint. A control scenario
+records Charlie's admission to a group and finds datagrams to or from
+his endpoint and carrying his identity key in the unsealed ACL body.
+Returning from the filter at once, or checking only Alice's membership,
+fails both unshared cases. The simulator carries datagrams in memory, so
+this is not a capture of UDP or iroh traffic. Message bodies are
+encrypted on the network and the byte scan cannot inspect them: in the
+shared case the key travels inside the DM ciphertext, and disclosure is
+checked in Bob's decoded copy.
+
 The [live process cases](../../crates/cli/tests/mcp/introduced_contact.rs)
 exercise three independent daemons with loopback addresses. They cover
 both declines, independent trust, withdrawal, a killed recipient, a
@@ -502,6 +521,80 @@ arrives before the upgrade. Repeat with a path to the earlier executable.
 ```sh
 AIRC_TEST_BEFORE_INTRODUCTIONS=/path/to/airc cargo test --locked -p airc-cli --test mcp introduced_contact -- --include-ignored
 ```
+
+A field run on 2026-12-22 used release 0.5.1 with the hybrid suite, three
+daemons behind separate NAT routers and a dedicated relay on one Debian host
+([network test](../network-test.md#three-nats-on-one-linux-host)). The
+introduction completed with both approvals and both handoffs, and the
+introducer reported `Delivered` after 9.8 s. The introduced pair exchanged a
+DM, which the introducer could not read. The pair first needed a manually
+added peer address, because the contact carries no route
+([#124](https://github.com/hugoferreira/airc/issues/124),
+[ADR 0094](0094-route-hints-in-introduced-contacts.md)). All traffic was
+relayed, so the run did not exercise hole punching.
+
+A `tcpdump` capture on Charlie's router compared three rounds of 30-second
+windows. Packets per window were 171 to 228 for idle, for an ordinary DM
+from Alice to Bob, and for a DM from Alice to Bob naming Charlie without a
+shared group. Bob's copies of that DM carried no mention. After a group with
+all three existed, Bob's copies carried Charlie's identity key. Charlie's
+windows then matched idle windows in that state. The capture counts packets
+and bytes, and cannot inspect the encrypted bodies.
+
+With `netem` loss on every router interface, the introduction reached
+`Delivered` after 9.8 s at 10 % per interface (about 19 % end to end) and
+after 23.1 s at 20 % (about 36 %). At 30 % (about 51 %) Charlie's approval
+did not reach Alice within 600 s, Bob received no request, and neither
+recipient received a contact. After the loss was removed the exchange
+completed with both handoffs. At 40 % (about 64 %) the first request did not
+arrive within 600 s. No run left one leg delivered while the other stayed
+pending. Repeat with `scripts/field/loss.sh` and `scripts/field/legs.sh`.
+
+The same topology ran the Linux desktop on a virtual display with Mesa
+software rendering, driven by `xdotool`.
+- **Item 1.** Without a shared group, Alice's reference to Charlie appeared
+  as plain text on both desktops. Bob's decoded copy had no mention, and
+  Charlie's Activity stayed empty. With a shared group, Bob's desktop
+  highlighted the new reference and the earlier one stayed plain.
+- **Item 2.** With Charlie's daemon stopped, the introduction suggestion
+  appeared only on Alice's desktop. "Just mention" dismissed it, and the
+  dismissal held after Alice's desktop and daemon restarted.
+- **Item 3.** Charlie declined from his desktop. Alice's desktop showed "An
+  introduction was declined." and Bob received nothing.
+- **Item 4.** "Accept with primary identity" stayed disabled until each
+  recipient ticked the trust checkbox. After both accepted, Bob sent a DM
+  from the desktop and Charlie read it.
+
+A second desktop pass the same day covered the remaining choices.
+- **Reversal of the pair.** "Just mention" in Bob's DM suppressed the
+  suggestion for a reference to Bob in Charlie's DM. Without the dismissal,
+  that reversed reference showed "Introduce Bob to Charlie?".
+- **Completed introduction.** After the introduction completed, a new
+  reference to Charlie in Bob's DM showed no suggestion.
+- **Explicit request.** "Introduce to…" in Bob's participant pane, with
+  Charlie's identity pasted and his daemon stopped, completed after his
+  daemon returned and both accepted.
+- **Dismiss silently.** Bob's request closed, and Alice stayed at "Waiting
+  for first participant" with no notice.
+- **Withdraw.** After Charlie approved, his "Withdraw" closed Bob's pending
+  request. Charlie's desktop showed "Refusal confirmed (Closed)" and Alice's
+  status became `Withdrawn`.
+- **Block introducer.** After Charlie blocked Alice from the desktop, a
+  later request for Charlie and a fourth participant did not reach him in
+  90 s. The same request without a block reached him in 2 s.
+- **Private identity.** Charlie approved with a private identity in an
+  owner-only folder. After installation with `airc contact install-private`,
+  that identity had its own key and exchanged a DM with Bob. Alice and
+  Charlie's primary identity could not read that DM.
+
+The composer suggested Charlie only after the desktop had opened a channel
+holding his card. The "Introduce to…" chooser listed only participants of
+the open channel, and the introductions window showed Charlie as a bare key
+([#123](https://github.com/hugoferreira/airc/issues/123)). Two message
+toolbar icons rendered as missing glyphs
+([#125](https://github.com/hugoferreira/airc/issues/125)). The runs did not
+cover the macOS package, agent permission, which has no desktop control, or
+expiry, which needs 24 hours of wall clock; runtime scenarios cover expiry.
 
 Use this checklist for further desktop and network verification.
 

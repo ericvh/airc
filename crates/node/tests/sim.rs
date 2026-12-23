@@ -101,6 +101,9 @@ struct World {
     kems: BTreeMap<PublicKey, KemPublicKey>,
     /// Every datagram put on the network.
     sent: Vec<Vec<u8>>,
+    /// Every datagram put on the network, with its endpoints, once a
+    /// scenario starts recording. `None` records nothing.
+    recorded: Option<Vec<Datagram>>,
     /// Nodes whose datagrams travel as sync 9, that drop sync 10, and whose
     /// release advertisements report sync 9, as a build of that version
     /// would.
@@ -154,6 +157,7 @@ impl World {
             nodes: BTreeMap::new(),
             kems: BTreeMap::new(),
             sent: Vec::new(),
+            recorded: None,
             sync9: BTreeSet::new(),
             next_idem: 1 << 32,
             now_ms: NOW,
@@ -243,6 +247,9 @@ impl World {
                     }
                 }
                 self.sent.push(datagram.bytes.to_vec());
+                if let Some(recorded) = &mut self.recorded {
+                    recorded.push(datagram.clone());
+                }
                 self.net.send(datagram);
             }
         }

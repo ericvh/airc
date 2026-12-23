@@ -284,6 +284,7 @@ impl Chat {
             Event::Write(result) => self.finish_write(result),
             Event::References(keys, result) => self.receive_references(keys, result),
             Event::DirectNames(peers, result) => self.receive_direct_names(peers, result),
+            Event::GroupNames(cards, failed) => self.receive_group_names(cards, failed),
             Event::Avatar(request, face) => self.receive_avatar(request, face),
             Event::AvatarPrepared(result) => self.avatar_prepared(result),
             Event::AttachmentSaved(result) => self.attachment_saved(result),

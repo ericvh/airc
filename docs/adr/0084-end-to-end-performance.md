@@ -134,6 +134,61 @@ every send at once in one unbounded queue.
 [ADR 0086](0086-paced-catch-up.md) proposes answering each summary once
 and queuing sends per peer. It is the next experiment for this workload.
 
+Release daemons through the local API, with ADR 0086 steps 1 to 3 in
+place: [`scripts/field/catchup.py`](../../scripts/field/catchup.py) ran
+the workload with the 0.5.1 release image (tag `v0.5.1`) on a two-core
+x86-64 Debian host in the
+[three-NAT topology](../network-test.md#three-nats-on-one-linux-host),
+where every packet crosses the topology's iroh relay. Bob holds 8
+messages, then misses 1,325 entries and 128 attachment pieces: 1,200
+messages, four 1 MiB attachments, the removal of Dave, which starts a new
+epoch, and 120 messages under it. The mailbox journal holds 6.49 MB. Bob's
+router shapes each direction to 131,072 bytes per second with 40 ms
+delay and a 64-packet `netem` queue. The window opens when Bob's
+`peer list` first reports the source connected, 5.0–5.2 s after the
+daemon starts, and closes 30 s later. Medians of three alternating runs
+per source, range in brackets, 1-minute load 1.04–1.48:
+
+| Source | First recent message readable | Recent messages readable at 30 s | Runs with none | Bytes to Bob in the window | Unlimited reconnect to all entries |
+|---|---:|---:|---:|---:|---:|
+| Alice, a member | 10.92 s (10.61–11.14) | 7 of 120 in every run | 0 of 3 | 3.09 MB (3.07–3.20) | 8.1 s (8.0–10.0) |
+| Restarted mailbox | 11.65 s (11.14–12.18) | 7 of 120 in every run | 0 of 3 | 3.51 MB (3.08–3.81) | 8.3 s (7.9–10.1) |
+
+Bob retrieved and verified all four attachments after every reconnect.
+The simulator read 120 of 120 under the same budget. In one further run
+per source with `AIRC_LOG=airc_node=debug`, Bob's node completed one
+datagram of 8 envelopes in the window, 9.7 s (Alice) and 11.7 s
+(mailbox) after the source's first response, and no other. Each source
+put all 1,453 entries in transit within 0.1 s of that response. Bob's
+next summary covering them, 3.1 s and 3.8 s later, marked all 1,453
+lost, and the source queued the backlog again. Each datagram is a QUIC
+stream, and a send ends when QUIC accepts the bytes
+([`send_frame`](../../crates/net/src/iroh.rs)), so the 64 KiB per-peer
+bound does not bound bytes on the link. Up to 16 streams are open at
+once, and iroh schedules streams of equal priority round robin. The
+probable effect is that both copies share the link and datagrams finish
+late and together, where the simulator delivers each datagram whole in
+send order. Stream tracing confirmed this, except that up to 84 streams,
+not 16, were open at once; the
+[amendment of ADR 0086](0086-paced-catch-up.md#amendment-a-send-ends-when-the-receiver-acknowledges-it)
+records the trace and the runs with sends that end on acknowledgement. Single
+supplementary runs from Alice: at 262,144 bytes per second the first
+recent message was readable at 4.96 s and all 120 by the cutoff, with
+121 of 1,325 entries held; at 524,288 bytes per second the first was
+readable at 2.42 s, every entry arrived within the window, and Bob
+received 3,154 envelopes for 1,453 stored, 54% repeats, after two loss
+declarations.
+
+These runs have no baseline build, so they do not compare response
+orders or ADR 0086 against earlier behaviour. All peers share two cores
+with the relay and Bob's poller, which reads Bob's history every 0.2 s,
+so first-readable times have about 0.3 s resolution. The relay runs in
+`--dev` mode over plain HTTP. No direct path, real wide-area route,
+repeated short connections or conflicting heads were exercised, and the
+queue length and delay are one choice. Restored state directories make
+each daemon log that its journal may be an older copy; no source writes
+during the window.
+
 #### Batch by encoded size and priority
 
 [Sync already packs](../../crates/node/src/node/sync.rs) up to eight signed

@@ -5,7 +5,7 @@ use std::fs;
 use std::time::Duration;
 
 use airc_api::{
-    api::{History, Invite, Request, Role, Status, op},
+    api::{ChannelLifecycle, History, Invite, LifecyclePurge, Request, Role, Status, op},
     client, text,
 };
 use airc_crypto::{OsEntropy, PublicKey, Registry, SecretKey, suites::Hybrid};
@@ -390,15 +390,24 @@ async fn invite(
     })
 }
 
+/// Waits until the group is deleted and the journal and managed state have
+/// finished its local purge.
 async fn wait_for_deletion(paths: &Paths, group: &ChannelId) {
     let members = Request::ChannelMembers(op::ChannelMembers {
+        channel: text::channel(group),
+    });
+    let lifecycle = Request::ChannelLifecycleStatus(op::ChannelLifecycleStatus {
         channel: text::channel(group),
     });
     wait_for(|| async {
         matches!(
             client::call(paths, &members).await,
             Err(client::Error::Api(error)) if error.code == "deleted_channel"
-        )
+        ) && client::call(paths, &lifecycle)
+            .await
+            .ok()
+            .and_then(|reply| serde_json::from_value::<ChannelLifecycle>(reply).ok())
+            .is_some_and(|reply| reply.purge == LifecyclePurge::Complete)
     })
     .await;
 }

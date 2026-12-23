@@ -133,7 +133,10 @@ For 0.3.0 → 0.4.0, also check guide recovery, deletion while a member
 is offline, and introductions that wait for both recipients to upgrade.
 These process tests use the downloaded 0.3.0 executable and the CLI
 built by Cargo from the checkout. Run them separately from the packaged
-upgrade rehearsal.
+upgrade rehearsal. The guide and introduction tests put the earlier build
+in a group with the current one, which 0.5.0 supports only with 0.5
+members: run them from the `v0.4.0` tag. The deletion test upgrades both
+peers before they meet again and runs from any later checkout.
 
 ```sh
 old_airc="$scratch/previous/$previous_cli/airc"

@@ -1,0 +1,11 @@
+--- a/crates/proto/src/encoding.rs
++++ b/crates/proto/src/encoding.rs
+@@ -216,7 +216,7 @@ impl Detached {
+     pub(crate) fn payload<'a>(&self, bytes: &'a [u8]) -> Result<&'a [u8]> {
+         check_max(self.what, self.max, bytes.len())?;
+         match bytes.split_first() {
+-            Some((&version, payload)) if version == self.version => Ok(payload),
++            Some((&version, payload)) if version >= self.version => Ok(payload),
+             _ => Err(Error::Invalid(self.unsupported)),
+         }
+     }
