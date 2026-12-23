@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -1238,7 +1238,7 @@
+         // representation, including detached bodies. Share only encoded
+         // bytes, after each peer's filtering and proof boundaries are known.
+         let mut encoded = BTreeMap::new();
+-        self.sending = crate::SendClass::Live;
++        self.sending = crate::SendClass::Bulk;
+         for (peer, positions, batches) in &out {
+             let version = self.sync_version_for(peer);
+             let mut remaining = positions.as_slice();

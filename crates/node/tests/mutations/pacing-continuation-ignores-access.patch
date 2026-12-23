@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -530,7 +530,7 @@
+                 version,
+                 &identities,
+                 seat.as_ref(),
+-                mailbox,
++                crate::channel::MailboxAccess::Active,
+                 transit.pacing(),
+             );
+             transit.sent_from(replica);

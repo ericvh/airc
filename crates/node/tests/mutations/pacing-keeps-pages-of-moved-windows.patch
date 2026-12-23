@@ -1,0 +1,10 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -810,7 +810,6 @@
+         // Pages saved from earlier summaries of these channels may name
+         // windows that have since moved.
+         if let Some(pages) = self.pending_pages.get_mut(from) {
+-            pages.retain(|page| !summaries.iter().any(|s| s.channel == page.summary.channel));
+         }
+         // Envelopes answering the pages, sent after the control frames.
+         let mut bulk = Vec::new();

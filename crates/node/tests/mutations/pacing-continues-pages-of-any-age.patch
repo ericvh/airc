@@ -1,0 +1,12 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -485,8 +485,7 @@
+                 ref summary,
+                 received_ms,
+             } = page;
+-            if now_ms.saturating_sub(received_ms) > IN_TRANSIT_MS
+-                || !self.mailbox_tracks(&summary.channel)
++            if !self.mailbox_tracks(&summary.channel)
+                 || !self.archived_peer_ready(peer, &summary.channel, now_ms)
+             {
+                 continue;

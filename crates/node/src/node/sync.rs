@@ -59,9 +59,15 @@ impl OpenedBindings {
     }
 }
 
-const PAGE_RANGES: usize = 128;
-const PAGE_SUBSCRIPTIONS: usize = 128;
-const PAGES_PER_SYNC: usize = 4;
+/// Held ranges one summary page reports, at most: a channel's windows are
+/// cut every this many ranges.
+pub const PAGE_RANGES: usize = 128;
+/// Subscriptions one summary page names, at most: a window is summarized
+/// once per this many subscriptions.
+pub const PAGE_SUBSCRIPTIONS: usize = 128;
+/// Summary pages one round sends a peer, across the channels shared with
+/// it; a per-peer offset rotates through the rest.
+pub const PAGES_PER_SYNC: usize = 4;
 const BINDINGS_PER_FRAME: usize = 32;
 /// Longest time a peer goes without this node's transport bindings while
 /// rounds continue, in case a frame that carried them was lost.
@@ -219,38 +225,67 @@ struct Pruned {
 }
 
 /// How long entries sent to a peer are passed over in later responses to
-/// it, at most: the transport's limit for one send.
-const IN_TRANSIT_MS: u64 = 30_000;
+/// it, at most: the transport's limit for one send. A summary page kept to
+/// continue is forgotten once more than this has passed since it arrived.
+pub const IN_TRANSIT_MS: u64 = 30_000;
 /// Most summary pages kept per peer to continue once responses leave.
 const MAX_PENDING_PAGES: usize = 16;
 /// Entries remembered as sent to one peer in one channel at which no
 /// further entries are sent to it in that channel until some leave. One
 /// response can pass the bound by at most [`crate::MAX_SYNC_RESPONSE`].
-const MAX_IN_TRANSIT: usize = 4_096;
+pub const MAX_IN_TRANSIT: usize = 4_096;
 /// Summaries of a peer that cover an entry's position without reporting
 /// it, after which the entry counts as lost and is offered again.
 const LOST_AFTER_SUMMARIES: u8 = 2;
+
+/// A peer's summary page whose response was full or held back, answered
+/// again once earlier responses to that peer have left (ADR 0086).
+pub(super) struct KeptPage {
+    /// The sync version the peer summarized with.
+    version: u8,
+    summary: Summary,
+    /// When the summary arrived. A page is not continued once more than
+    /// [`IN_TRANSIT_MS`] have passed since: a connected peer summarizes
+    /// more often, so it has stalled or left.
+    received_ms: u64,
+}
 
 /// Entries sent to one peer in one channel that later responses to it pass
 /// over while they may still be in transit (ADR 0086). An entry leaves
 /// when the peer reports holding it, when [`LOST_AFTER_SUMMARIES`] of its
 /// summaries cover the entry's position without reporting it, or with
 /// every other entry [`IN_TRANSIT_MS`] after the oldest was sent.
-#[derive(Default)]
 pub(super) struct InTransit {
     /// What `missing_for` passes over and adds to.
     sent: BTreeSet<MsgId>,
     /// Position of each sent entry and the summaries since that covered it.
     positions: BTreeMap<MsgId, (PublicKey, u64, u8)>,
+    /// When the oldest entry in `sent` was sent, or when `sent` was last
+    /// found empty.
     since_ms: u64,
 }
 
 impl InTransit {
+    /// No entries in transit, as of `now_ms`.
+    fn new(now_ms: u64) -> Self {
+        Self {
+            sent: BTreeSet::new(),
+            positions: BTreeMap::new(),
+            since_ms: now_ms,
+        }
+    }
+
+    /// Whether the next summary would offer every entry again: none are in
+    /// transit, or the oldest was sent more than [`IN_TRANSIT_MS`] ago.
+    fn expired(&self, now_ms: u64) -> bool {
+        self.sent.is_empty() || now_ms.saturating_sub(self.since_ms) > IN_TRANSIT_MS
+    }
+
     /// Prepares for a response to `summary`: drops entries the peer now
     /// holds or has lost, and all of them once the oldest is old.
     fn prune(&mut self, summary: &Summary, now_ms: u64) -> Pruned {
         let mut pruned = Pruned::default();
-        if now_ms.saturating_sub(self.since_ms) > IN_TRANSIT_MS {
+        if self.expired(now_ms) {
             pruned.expired = self.sent.len();
             self.sent.clear();
             self.positions.clear();
@@ -348,6 +383,7 @@ impl Node {
     /// Starts an anti-entropy round with `peer`.
     pub fn sync(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
         self.lifecycle_transfers.expire(now_ms);
+        self.expire_pacing(now_ms);
         let frames = self.sync_messages(peer, false, now_ms)?;
         let pages: usize = frames
             .iter()
@@ -374,6 +410,38 @@ impl Node {
             self.offer_lifecycle(peer, &channel, now_ms);
         }
         self.sync_owner_contact(peer, now_ms)
+    }
+
+    /// Forgets pacing state no rule uses any longer (ADR 0086): a kept page
+    /// more than [`IN_TRANSIT_MS`] after its summary arrived, a peer's
+    /// entries in transit in a channel once its next summary would offer
+    /// them all again and no page of the channel is kept, and the time of a
+    /// round once it no longer holds back a counter-summary. The node is not
+    /// told when a peer leaves, so the state of one that left goes when it
+    /// expires, and a peer that returns sooner is paced as if it had stayed.
+    pub(super) fn expire_pacing(&mut self, now_ms: u64) {
+        self.pending_pages.retain(|_, pages| {
+            pages.retain(|page| now_ms.saturating_sub(page.received_ms) <= IN_TRANSIT_MS);
+            !pages.is_empty()
+        });
+        let kept = &self.pending_pages;
+        self.in_transit.retain(|(peer, channel), transit| {
+            !transit.expired(now_ms)
+                || kept
+                    .get(peer)
+                    .is_some_and(|pages| pages.iter().any(|page| page.summary.channel == *channel))
+        });
+        self.own_rounds
+            .retain(|_, at| now_ms.saturating_sub(*at) <= ROUND_INTERVAL_MS);
+    }
+
+    /// Whether the node holds pacing state for `peer`: entries in transit,
+    /// kept summary pages, or a recent round (ADR 0086).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn keeps_pacing_state(&self, peer: &PeerId) -> bool {
+        self.own_rounds.contains_key(peer)
+            || self.pending_pages.contains_key(peer)
+            || self.in_transit.keys().any(|(paced, _)| paced == peer)
     }
 
     /// Tells the node whether responses it produced earlier for `peer` still
@@ -411,8 +479,14 @@ impl Node {
         let mut keep = Vec::new();
         let mut witnesses = Vec::new();
         let mut bulk = Vec::new();
-        for (version, summary) in pages {
-            if !self.mailbox_tracks(&summary.channel)
+        for page in pages {
+            let KeptPage {
+                version,
+                ref summary,
+                received_ms,
+            } = page;
+            if now_ms.saturating_sub(received_ms) > IN_TRANSIT_MS
+                || !self.mailbox_tracks(&summary.channel)
                 || !self.archived_peer_ready(peer, &summary.channel, now_ms)
             {
                 continue;
@@ -435,10 +509,12 @@ impl Node {
                 &peer.0,
                 self.mailbox_peer_keys.get(peer),
             );
+            // A page kept while responses waited may have no entries in
+            // transit yet: those sent now are the oldest.
             let transit = self
                 .in_transit
                 .entry((peer.clone(), summary.channel.clone()))
-                .or_default();
+                .or_insert_with(|| InTransit::new(now_ms));
             if transit.full() {
                 tracing::debug!(
                     node = %self.peer.short(), peer = %peer.short(),
@@ -446,11 +522,11 @@ impl Node {
                     in_transit = transit.sent.len(),
                     "page waits: entries in transit at their bound"
                 );
-                keep.push((version, summary));
+                keep.push(page);
                 continue;
             }
             let missing = replica.missing_for(
-                &summary,
+                summary,
                 version,
                 &identities,
                 seat.as_ref(),
@@ -470,7 +546,7 @@ impl Node {
                 replica.note_mailbox_transfer(0, missing.len() as u64, now_ms);
             }
             if missing.len() >= crate::channel::MAX_SYNC_RESPONSE {
-                keep.push((version, summary));
+                keep.push(page);
             }
             witnesses.extend(envelope_batches(missing.witnesses));
             bulk.extend(envelope_batches(missing.entries));
@@ -734,7 +810,7 @@ impl Node {
         // Pages saved from earlier summaries of these channels may name
         // windows that have since moved.
         if let Some(pages) = self.pending_pages.get_mut(from) {
-            pages.retain(|(_, page)| !summaries.iter().any(|s| s.channel == page.channel));
+            pages.retain(|page| !summaries.iter().any(|s| s.channel == page.summary.channel));
         }
         // Envelopes answering the pages, sent after the control frames.
         let mut bulk = Vec::new();
@@ -782,7 +858,7 @@ impl Node {
                 let transit = self
                     .in_transit
                     .entry((from.clone(), summary.channel.clone()))
-                    .or_default();
+                    .or_insert_with(|| InTransit::new(now_ms));
                 pruned = transit.prune(summary, now_ms);
                 transit.pacing()
             } else {
@@ -815,7 +891,11 @@ impl Node {
                 let pages = self.pending_pages.entry(from.clone()).or_default();
                 let saved = unanswered && pages.len() < MAX_PENDING_PAGES;
                 if saved {
-                    pages.push((version, summary.clone()));
+                    pages.push(KeptPage {
+                        version,
+                        summary: summary.clone(),
+                        received_ms: now_ms,
+                    });
                 }
                 tracing::debug!(
                     node = %self.peer.short(), peer = %from.short(),

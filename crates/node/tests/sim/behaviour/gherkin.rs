@@ -13,6 +13,7 @@ mod leases;
 mod lifecycle;
 mod membership;
 mod notices;
+mod pacing;
 mod quorum;
 mod recovery;
 mod references;
@@ -66,6 +67,8 @@ struct Scenario {
     last_answer: Vec<Wire>,
     /// Frames of the last summary that step sent.
     last_summary: Vec<Wire>,
+    /// What crossed the scenario's connections.
+    traffic: pacing::Traffic,
 }
 
 impl fmt::Debug for Scenario {
