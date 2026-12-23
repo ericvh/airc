@@ -1,0 +1,9 @@
+--- a/crates/proto/src/ids.rs
++++ b/crates/proto/src/ids.rs
+@@ -38,5 +38,5 @@
+             return Err(Error::Invalid("direct channel needs two distinct members"));
+         }
+-        let pair = if a < b { (a, b) } else { (b, a) };
++        let pair = (a, b);
+         Ok(Self::Direct(domain_hash(
+             registry,

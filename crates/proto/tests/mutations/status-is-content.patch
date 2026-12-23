@@ -1,0 +1,8 @@
+--- a/crates/proto/src/body.rs
++++ b/crates/proto/src/body.rs
+@@ -832,5 +832,4 @@
+             Self::Acl(_)
+             | Self::Card(_)
+-            | Self::Status(_)
+             | Self::KeyRequest { .. }
+             | Self::Contract(_)

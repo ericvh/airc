@@ -18,9 +18,9 @@ with a link to the Rust binding for each runner.
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | When | `the author writes the body` | [Protocol](../behaviour/main.rs) |
-| Then | `the protocol accepts the body` | [Protocol](../behaviour/main.rs) |
-| Then | `^the protocol refuses the body: "([^"]+)"$` | [Protocol](../behaviour/main.rs) |
-| Then | `^the protocol refuses the body: the (.+) (?:is\|are) too large$` | [Protocol](../behaviour/main.rs) |
+| Then | `^the protocol accepts the (?:body\|entry)$` | [Protocol](../behaviour/main.rs) |
+| Then | `^the protocol refuses the (?:body\|entry\|channel): "([^"]+)"$` | [Protocol](../behaviour/main.rs) |
+| Then | `^the protocol refuses the (?:body\|entry): the (.+) (?:is\|are) too large$` | [Protocol](../behaviour/main.rs) |
 
 ## Check quorum thresholds
 
@@ -80,6 +80,34 @@ with a link to the Rust binding for each runner.
 | When | `^I compute the (classic\|post-quantum\|hybrid) commitment for (two voters\|no voters\|the attachment)$` | [Protocol](../behaviour/signing.rs) |
 | Then | `^the commitment bytes are ([0-9a-f]+)$` | [Protocol](../behaviour/signing.rs) |
 
+## Sign an entry with a header and a version
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^a (group\|direct) channel entry with (.+)$` | [Protocol](../behaviour/envelope.rs) |
+| Given | `^the entry's (.+?) (?:is\|are) (.+)$` | [Protocol](../behaviour/envelope.rs) |
+| Given | `^the entry has (the most\|1 more than the most) (parents\|ACL references)$` | [Protocol](../behaviour/envelope.rs) |
+| Given | `the author does not seal the body` | [Protocol](../behaviour/envelope.rs) |
+| Given | `the author seals the body` | [Protocol](../behaviour/envelope.rs) |
+| When | `the author signs the entry` | [Protocol](../behaviour/envelope.rs) |
+| When | `^the author writes the body in (version \d+\|the version after the newest\|the version before the oldest)$` | [Protocol](../behaviour/envelope.rs) |
+| Then | `^the author writes it in version (\d+)$` | [Protocol](../behaviour/envelope.rs) |
+| Then | `^the author cannot write it in version (\d+): "([^"]+)"$` | [Protocol](../behaviour/envelope.rs) |
+| Then | `^a reader cannot decode it from an entry of version (\d+)$` | [Protocol](../behaviour/envelope.rs) |
+| Then | `^it is a (control\|content) entry$` | [Protocol](../behaviour/envelope.rs) |
+| Then | `the same entry without the sub-channel has another ID` | [Protocol](../behaviour/envelope.rs) |
+
+## Compute channel IDs
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `Alice computes the ID of a group channel from its genesis` | [Protocol](../behaviour/channel.rs) |
+| Given | `^(\w+) computes the ID of the direct channel with (\w+)$` | [Protocol](../behaviour/channel.rs) |
+| When | `^Alice computes the ID again from (the same genesis\|a genesis with another nonce\|a genesis with another name\|a genesis of another creator)$` | [Protocol](../behaviour/channel.rs) |
+| When | `^(\w+) computes the ID of the direct channel with (\w+)$` | [Protocol](../behaviour/channel.rs) |
+| Then | `^the two IDs are (the same\|different)$` | [Protocol](../behaviour/channel.rs) |
+| Then | `^each ID is of a (group\|direct) channel$` | [Protocol](../behaviour/channel.rs) |
+
 ## Introduction consent
 
 | Keyword | Step or matcher | Binding |
@@ -132,6 +160,7 @@ with a link to the Rust binding for each runner.
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | Then | `^a group chat with (plain text\|a bot mention\|an owner mention\|an everyone mention) (addresses\|skips) (bot\|sibling\|author\|stranger)$` | [Protocol](../behaviour/content.rs) |
+| Then | `^((?:an? )?[a-z -]+) in the direct channel (addresses\|skips) (the other member\|its author)$` | [Protocol](../behaviour/content.rs) |
 | When | `^the author signs "([^"]+)" with mention spans ([0-9., ]+)$` | [Protocol](../behaviour/content.rs) |
 | When | `^the author seals and reopens a (PNG\|JPEG\|WebP) avatar containing (maximum PNG\|oversized PNG\|PNG\|JPEG\|WebP) bytes$` | [Protocol](../behaviour/content.rs) |
 | When | `^the author seals and reopens a status with (.+) on the (control\|content) chain$` | [Protocol](../behaviour/content.rs) |

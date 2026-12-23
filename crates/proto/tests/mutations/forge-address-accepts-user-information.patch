@@ -1,0 +1,9 @@
+--- a/crates/proto/src/text.rs
++++ b/crates/proto/src/text.rs
+@@ -45,5 +45,5 @@
+         || !address
+             .bytes()
+-            .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'?' | b'#' | b'@' | b'\\'))
++            .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'?' | b'#' | b'\\'))
+     {
+         return Err(AddressFault::Shape);

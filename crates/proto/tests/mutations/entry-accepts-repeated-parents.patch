@@ -1,0 +1,9 @@
+--- a/crates/proto/src/envelope.rs
++++ b/crates/proto/src/envelope.rs
+@@ -200,5 +200,5 @@
+         }
+         check_max("parents", limits::MAX_PARENTS, self.parents.len())?;
+-        if !self.parents.is_sorted_by(|a, b| a < b) {
++        if !self.parents.is_sorted_by(|a, b| a <= b) {
+             return Err(Error::Invalid("parents are not strictly ascending"));
+         }

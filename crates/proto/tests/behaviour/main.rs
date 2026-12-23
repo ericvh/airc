@@ -7,8 +7,10 @@
 //! position in the author's log.
 
 mod body;
+mod channel;
 mod content;
 mod delegation;
+mod envelope;
 mod introduction;
 mod lifecycle;
 mod lifecycle_proof;
@@ -33,6 +35,8 @@ use cucumber::{World, given, then, when};
 #[derive(Debug, Default, World)]
 struct Protocol {
     case: Option<body::Case>,
+    entry: Option<Box<envelope::Case>>,
+    channels: Vec<airc_proto::ChannelId>,
     signing: Option<signing::Case>,
     sealing: Option<airc_crypto::SuiteId>,
     wrap: Option<Box<sealing::Wrapped>>,
@@ -96,14 +100,14 @@ fn write(world: &mut Protocol) {
     world.outcome = Some(world.case.as_ref().expect("name a body first").write());
 }
 
-#[then("the protocol accepts the body")]
+#[then(regex = r"^the protocol accepts the (?:body|entry)$")]
 fn accepted(world: &mut Protocol) {
     if let Err(error) = world.outcome() {
         panic!("expected the body to be accepted, got {error:?}");
     }
 }
 
-#[then(regex = r#"^the protocol refuses the body: "([^"]+)"$"#)]
+#[then(regex = r#"^the protocol refuses the (?:body|entry|channel): "([^"]+)"$"#)]
 fn refused(world: &mut Protocol, reason: String) {
     match world.outcome() {
         Err(Error::Invalid(found)) => assert_eq!(*found, reason),
@@ -112,7 +116,7 @@ fn refused(world: &mut Protocol, reason: String) {
     }
 }
 
-#[then(regex = r"^the protocol refuses the body: the (.+) (?:is|are) too large$")]
+#[then(regex = r"^the protocol refuses the (?:body|entry): the (.+) (?:is|are) too large$")]
 fn too_large(world: &mut Protocol, what: String) {
     match world.outcome() {
         Err(Error::TooLarge { what: found, .. }) => assert_eq!(*found, what),

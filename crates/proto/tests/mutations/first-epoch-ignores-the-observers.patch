@@ -1,0 +1,9 @@
+--- a/crates/proto/src/body/validate.rs
++++ b/crates/proto/src/body/validate.rs
+@@ -291,5 +291,5 @@
+                     .chain([&genesis.creator])
+                     .collect();
+-                if !keys.fresh || !keys.is_for(expected) {
++                if !keys.fresh || !keys.delivers_to(expected[expected.len() - 1]) {
+                     return Err(Error::Invalid(
+                         "first epoch must be wrapped to the creator and every observer",

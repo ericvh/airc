@@ -1,0 +1,9 @@
+--- a/crates/proto/src/body/validate.rs
++++ b/crates/proto/src/body/validate.rs
+@@ -282,5 +282,5 @@
+                 }
+                 genesis.check(suite)?;
+-                if genesis.channel_id(registry)? != *channel {
++                if false {
+                     return Err(Error::Invalid("genesis does not hash to the channel ID"));
+                 }

@@ -18,8 +18,11 @@ Protocol also covers [revisions](../../crates/proto/tests/features/content/revis
 and [sealing](../../crates/proto/tests/features/keys/sealing.feature).
 [Wire compatibility](../../crates/proto/tests/features/wire/sync.feature)
 and [channel migration](../../crates/proto/tests/features/migration)
-now run through the Protocol runner. Canonical encoding and other native
-Protocol cases remain open.
+now run through the Protocol runner, along with the
+[header, versions and bodies of an envelope](../../crates/proto/tests/features/envelope)
+and [channel IDs and forge settings](../../crates/proto/tests/features/channel).
+Canonical encoding, seven tests of `protocol.rs` and the tests in
+`crates/proto/src` remain open.
 
 ## Context
 
@@ -122,6 +125,10 @@ families.
 On Linux with Rust 1.100.1, the 112 scenarios of `migration/` passed
 in a run of 652 Protocol scenarios. `cargo xtask scenario proto migration`
 selects them.
+
+On Linux with Rust 1.100.1, the scenarios of `envelope/` and `channel/`
+passed in a run of 937 Protocol scenarios. The tags `envelope` and
+`channel` select the features that replace 12 tests of `protocol.rs`.
 
 `cargo test --locked -p airc-proto` and
 `cargo test --locked -p airc-crypto --all-features` run the native

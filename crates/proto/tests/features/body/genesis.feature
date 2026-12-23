@@ -130,3 +130,26 @@ Feature: Stateless rules of a genesis
       And its name has 1 more than the most bytes
       When the author writes the body
       Then the protocol refuses the body: the channel name is too large
+
+  Rule: The first epoch goes to the creator and to every observer, and to no other identity
+
+    Scenario: The protocol accepts a genesis whose first epoch goes to the creator and the observer
+      Given a genesis in a group channel
+      And its observers are identity 1
+      And its first epoch recipients are the author, identity 1
+      When the author writes the body
+      Then the protocol accepts the body
+
+    Scenario Outline: The protocol refuses a genesis with the observer identity 1 whose first epoch goes to <recipients>
+      Given a genesis in a group channel
+      And its observers are identity 1
+      And its first epoch recipients are <recipients>
+      When the author writes the body
+      Then the protocol refuses the body: "first epoch must be wrapped to the creator and every observer"
+
+      Examples:
+        | recipients                         |
+        | the author                         |
+        | identity 1                         |
+        | the author, identity 2             |
+        | the author, identity 1, identity 2 |

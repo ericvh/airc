@@ -3,6 +3,9 @@
 //!
 //! A step sets one field to one value. The forms of a value:
 //!
+//! - The recipients of a key update: a list of identities, or
+//!   `named by their fingerprints` or `named by their keys` for the form
+//!   that names each of them.
 //! - An identity: `the author`, `the successor`, or `identity N`. The
 //!   numbered identities are in ascending order of their keys. The suffix
 //!   ` of another suite` gives an identity of the other suite.
@@ -35,13 +38,14 @@ use airc_crypto::suites::insecure::Insecure;
 use airc_crypto::{KemPublicKey, PublicKey, SeededEntropy, SuiteId, SymmetricKey};
 use airc_proto::migration::MigrationId;
 use airc_proto::{
-    AclOp, BlobChunk, Body, Chain, ChannelChange, ChannelId, Consistency, Content, ContractOp,
-    Decision, Declaration, Dependent, EVIDENCE_BATCH, Electorate, EndReason, EntryRef, Envelope,
-    EpochKeys, Error, ForgeLink, ForgeProvider, Genesis, Grant, HistoryAccess, IdemKey, KeyBundle,
-    KeyUpdate, Mention, MentionTarget, MsgId, Observer, Outcome, QuorumClaim, QuorumDeclaration,
-    QuorumKind, QuorumOp, QuorumPosition, QuorumProposal, QuorumRequest, QuorumStatement, Reason,
-    ReasonCode, Role, Rotation, Sealed, Signable, Signed, Slot, SubChange, SubOp, Threshold,
-    TransportKind, Wrap, encode, limits, signing_input,
+    AclOp, BlobChunk, Body, Card, Chain, ChannelChange, ChannelId, Consistency, Content,
+    ContractOp, Decision, Declaration, Dependent, EVIDENCE_BATCH, Electorate, EndReason, EntryRef,
+    Envelope, EpochKeys, Error, ForgeLink, ForgeProvider, Genesis, Grant, HistoryAccess, IdemKey,
+    KeyBundle, KeyUpdate, Mention, MentionTarget, MsgId, Observer, Outcome, ParticipantKind,
+    QuorumClaim, QuorumDeclaration, QuorumKind, QuorumOp, QuorumPosition, QuorumProposal,
+    QuorumRequest, QuorumStatement, Reason, ReasonCode, Role, Rotation, Sealed, Signable, Signed,
+    Slot, Status, SubChange, SubOp, Threshold, TransportKind, Visibility, Wrap, encode, limits,
+    signing_input,
 };
 
 /// The suite of the channels of a scenario.
@@ -80,6 +84,7 @@ fn most(items: &str) -> usize {
         "text bytes" => limits::MAX_TEXT_BYTES,
         "reason bytes" => limits::MAX_REASON_BYTES,
         "description bytes" => limits::MAX_ABOUT_BYTES,
+        "forge address bytes" | "forge repository bytes" => limits::MAX_FORGE_URL_BYTES,
         "guide bytes" => limits::MAX_CHANNEL_GUIDE_BYTES,
         other => panic!("no limit for the number of {other:?}"),
     }
@@ -123,7 +128,7 @@ fn suite(value: &str) -> (&str, SuiteId) {
 
 use super::support::{key as key_pair, registry};
 
-fn identity(value: &str) -> PublicKey {
+pub(super) fn identity(value: &str) -> PublicKey {
     let (name, suite) = suite(value);
     match name {
         "the author" => key_pair(suite, "author").1,
@@ -157,7 +162,7 @@ fn numbered(suite: SuiteId) -> &'static [PublicKey] {
 }
 
 /// The numbered references of the channel suite, in ascending order.
-fn messages() -> &'static [MsgId] {
+pub(super) fn messages() -> &'static [MsgId] {
     static MESSAGES: OnceLock<Vec<MsgId>> = OnceLock::new();
     MESSAGES.get_or_init(|| {
         let registry = registry();
@@ -195,7 +200,7 @@ fn kem(value: &str) -> KemPublicKey {
 
 /// The reference that `value` names: a numbered message, or the reference
 /// that stands for any other entry of the suite that `value` names.
-fn reference(value: &str) -> MsgId {
+pub(super) fn reference(value: &str) -> MsgId {
     let (name, suite) = suite(value);
     let position = name
         .strip_prefix("message ")
@@ -207,7 +212,7 @@ fn reference(value: &str) -> MsgId {
     }
 }
 
-fn references(value: &str) -> Vec<MsgId> {
+pub(super) fn references(value: &str) -> Vec<MsgId> {
     if value == "none" {
         return Vec::new();
     }
@@ -221,6 +226,16 @@ fn several(first: usize, count: usize) -> Vec<PublicKey> {
 
 fn filler(value: &str) -> String {
     "a".repeat(number(value, &[]))
+}
+
+fn named_role(value: &str) -> Role {
+    match value {
+        "reader" => Role::Reader,
+        "writer" => Role::Writer,
+        "operator" => Role::Operator,
+        "admin" => Role::Admin,
+        other => panic!("expected a role, got {other:?}"),
+    }
 }
 
 fn yes(value: &str) -> bool {
@@ -267,11 +282,11 @@ fn genesis(nonce: u8) -> Genesis {
     }
 }
 
-fn another_group() -> ChannelId {
+pub(super) fn another_group() -> ChannelId {
     genesis(1).channel_id(&registry()).unwrap()
 }
 
-fn epoch() -> EpochKeys {
+pub(super) fn epoch() -> EpochKeys {
     EpochKeys::generate(SUITE, &registry(), &mut SeededEntropy::new(b"epoch")).unwrap()
 }
 
@@ -298,6 +313,12 @@ pub struct Case {
     recipients: Vec<PublicKey>,
     /// Whether the key update starts an epoch.
     fresh: bool,
+    /// Whether the key update names its recipients by the fingerprints of
+    /// their keys.
+    named: bool,
+    /// The recipients of the first epoch of a genesis, when they are not the
+    /// creator and the observers.
+    first_epoch: Option<Vec<PublicKey>>,
     /// Whether the author signs the consent of a seat rotation in place
     /// of the successor.
     consent_by_author: bool,
@@ -311,6 +332,8 @@ impl Case {
             draft: Draft::KeyExchange,
             recipients: vec![identity("the author")],
             fresh: true,
+            named: false,
+            first_epoch: None,
             consent_by_author: false,
         };
         let channel = case.channel();
@@ -330,6 +353,35 @@ impl Case {
             "a message" => Body::Chat {
                 content: Content::text("hello"),
                 reply_to: None,
+            },
+            "a task request" => Body::Request {
+                content: Content::text("do"),
+                deadline_ms: None,
+            },
+            "a card" => Body::Card(Card {
+                display_name: "author".into(),
+                kind: ParticipantKind::Human,
+                chain: Vec::new(),
+                model: None,
+                skills: Vec::new(),
+                about: String::new(),
+                avatar: None,
+            }),
+            "a status" => Body::Status(Status {
+                emoji: None,
+                text: "away".into(),
+                until_ms: None,
+            }),
+            "a key request" => Body::KeyRequest { delivery: None },
+            "a leave" => Body::Acl(AclOp::Leave),
+            "a channel policy" => Body::Acl(AclOp::ChannelPolicy {
+                edits: true,
+                operator_retraction: false,
+            }),
+            "a retraction" => Body::Retract {
+                target: here,
+                visibility: Visibility::Shown,
+                reason: None,
             },
             "a reaction" => Body::Reaction {
                 target: here,
@@ -490,6 +542,11 @@ impl Case {
                 previous: here,
                 change: SubChange::Rename("design".into()),
             }),
+            "a sub-channel forge edit" => Body::Subchannel(SubOp::Edit {
+                sub: here.clone(),
+                previous: here,
+                change: SubChange::Forge(None),
+            }),
             "a forge change" => Body::Subchannel(SubOp::Channel {
                 previous: Some(here),
                 change: ChannelChange::Forge(None),
@@ -620,7 +677,10 @@ impl Case {
             .map(|(which, rest)| format!("{which} {field}{rest}"));
         let value = relative.as_deref().unwrap_or(value);
         match field {
+            "recipients" if value == "named by their fingerprints" => return self.named = true,
+            "recipients" if value == "named by their keys" => return self.named = false,
             "recipients" => return self.recipients = identities(value),
+            "first epoch recipients" => return self.first_epoch = Some(identities(value)),
             "number of recipients" => {
                 return self.recipients = several(1, number(value, &[]));
             }
@@ -826,6 +886,7 @@ impl Case {
                 (Body::BlobChunk(piece), "index") => piece.index = number(value, &[]),
                 (Body::BlobChunk(piece), "size") => piece.bytes = vec![1; number(value, &[])],
                 (Body::Acl(AclOp::Grant(grant)), "subject") => grant.subject = identity(value),
+                (Body::Acl(AclOp::Grant(grant)), "role") => grant.role = named_role(value),
                 (Body::Acl(AclOp::Grant(grant)), "KEM key") => grant.kem_key = kem(value),
                 (
                     Body::Acl(AclOp::Revoke { subject, .. } | AclOp::Demote { subject, .. }),
@@ -839,12 +900,7 @@ impl Case {
                     *admission = reference(value);
                 }
                 (Body::Acl(AclOp::Demote { role, .. }), "role") => {
-                    *role = match value {
-                        "reader" => Role::Reader,
-                        "writer" => Role::Writer,
-                        "admin" => Role::Admin,
-                        other => panic!("expected a role, got {other:?}"),
-                    };
+                    *role = named_role(value);
                 }
                 (Body::Acl(AclOp::Mailbox { transport, .. }), "transport") => {
                     *transport = match value {
@@ -927,7 +983,7 @@ impl Case {
             .map(|recipient| {
                 Wrap::seal(
                     slot,
-                    airc_proto::Recipient::Key(recipient.clone()),
+                    airc_proto::Recipient::of(recipient, self.named),
                     &key,
                     &bundle,
                     &registry,
@@ -940,6 +996,70 @@ impl Case {
         KeyUpdate {
             fresh: self.fresh,
             wraps,
+        }
+    }
+
+    /// The channel of the scenario and the body that the author prepared
+    /// for it.
+    pub fn prepared(&self) -> (ChannelId, Body) {
+        let channel = self.channel();
+        let body = self.body(&channel);
+        (channel, body)
+    }
+
+    fn body(&self, channel: &ChannelId) -> Body {
+        match &self.draft {
+            Draft::Body(Body::Acl(AclOp::Revoke {
+                subject,
+                through_seq,
+                dependents,
+                ..
+            })) => Body::Acl(AclOp::Revoke {
+                subject: subject.clone(),
+                through_seq: *through_seq,
+                dependents: dependents.clone(),
+                keys: self.keys(channel),
+            }),
+            Draft::Body(body) => body.clone(),
+            Draft::Statement(_) => unreachable!("a statement is not a body"),
+            Draft::KeyExchange => Body::Acl(AclOp::Rekey(self.keys(channel))),
+            Draft::Rotation(rotation) => Body::Acl(AclOp::Rotate {
+                consent: signed_unchecked(
+                    rotation,
+                    if self.consent_by_author {
+                        "author"
+                    } else {
+                        "successor"
+                    },
+                ),
+                keys: self.keys(channel),
+            }),
+            Draft::Creation(genesis) => {
+                // The first epoch goes to the creator and to each observer
+                // that a valid key update can name, unless the scenario
+                // names its recipients.
+                let mut case = Self {
+                    direct: false,
+                    draft: Draft::KeyExchange,
+                    consent_by_author: false,
+                    named: self.named,
+                    first_epoch: None,
+                    recipients: genesis
+                        .observers
+                        .iter()
+                        .map(|observer| observer.identity.clone())
+                        .filter(|identity| identity.suite == SUITE)
+                        .chain([identity("the author")])
+                        .collect(),
+                    fresh: true,
+                };
+                if let Some(recipients) = &self.first_epoch {
+                    case.recipients.clone_from(recipients);
+                }
+                case.recipients.sort();
+                case.recipients.dedup();
+                Body::Acl(AclOp::Create(genesis.clone(), case.keys(channel)))
+            }
         }
     }
 
@@ -956,53 +1076,7 @@ impl Case {
                 || signed_unchecked(statement, "author"),
             );
         }
-        let body = match &self.draft {
-            Draft::Body(Body::Acl(AclOp::Revoke {
-                subject,
-                through_seq,
-                dependents,
-                ..
-            })) => Body::Acl(AclOp::Revoke {
-                subject: subject.clone(),
-                through_seq: *through_seq,
-                dependents: dependents.clone(),
-                keys: self.keys(&channel),
-            }),
-            Draft::Body(body) => body.clone(),
-            Draft::Statement(_) => unreachable!("a statement is not a body"),
-            Draft::KeyExchange => Body::Acl(AclOp::Rekey(self.keys(&channel))),
-            Draft::Rotation(rotation) => Body::Acl(AclOp::Rotate {
-                consent: signed_unchecked(
-                    rotation,
-                    if self.consent_by_author {
-                        "author"
-                    } else {
-                        "successor"
-                    },
-                ),
-                keys: self.keys(&channel),
-            }),
-            Draft::Creation(genesis) => {
-                // The first epoch goes to the creator and to each observer
-                // that a valid key update can name.
-                let mut case = Self {
-                    direct: false,
-                    draft: Draft::KeyExchange,
-                    consent_by_author: false,
-                    recipients: genesis
-                        .observers
-                        .iter()
-                        .map(|observer| observer.identity.clone())
-                        .filter(|identity| identity.suite == SUITE)
-                        .chain([author.clone()])
-                        .collect(),
-                    fresh: true,
-                };
-                case.recipients.sort();
-                case.recipients.dedup();
-                Body::Acl(AclOp::Create(genesis.clone(), case.keys(&channel)))
-            }
-        };
+        let body = self.body(&channel);
         let slot = Slot {
             channel: &channel,
             author: &author,
@@ -1014,7 +1088,10 @@ impl Case {
             Chain::Content
         };
         let (epoch_id, keys) = (reference("an epoch"), epoch());
-        let signed = matches!(body, Body::Acl(_) | Body::Sealed(_));
+        let signed = matches!(
+            body,
+            Body::Acl(_) | Body::KeyRequest { .. } | Body::Sealed(_)
+        );
         let mut envelope = Envelope::new(channel.clone(), author.clone(), 0, None, body.clone());
         if !channel.is_direct() && !matches!(body, Body::Acl(AclOp::Create(..))) {
             envelope.auth = vec![reference("an ACL head")];
@@ -1032,34 +1109,39 @@ impl Case {
                 assert_eq!(sealed.open(slot, &keys, &registry)?, body);
                 Ok(())
             },
-            || {
-                // The entry key and the padding, as `docs/crypto.md` states
-                // them for a sealed body.
-                let suite = registry.get(SUITE).unwrap();
-                let mut material = keys.key(chain).unwrap().to_vec();
-                material.extend(encode(&author).unwrap());
-                let key = suite.derive_key("airc entry key v1", &material, suite.aead_key_len());
-                let key = SymmetricKey::new(SUITE, key.expose().to_vec());
-                let mut nonce = vec![0; suite.aead_nonce_len()];
-                nonce[..8].copy_from_slice(&slot.seq.to_le_bytes());
-                let aad = encode(&(&channel, &author, slot.seq, chain, &epoch_id)).unwrap();
-                let encoded = encode(&body).unwrap();
-                let mut plaintext = u32::try_from(encoded.len()).unwrap().to_le_bytes().to_vec();
-                plaintext.extend(encoded);
-                plaintext.resize(plaintext.len().next_multiple_of(256), 0);
-                Sealed {
-                    chain,
-                    epoch: epoch_id,
-                    ciphertext: suite.seal(&key, &nonce, &aad, &plaintext).unwrap(),
-                }
-            },
+            || sealed_unchecked(slot, chain, &body),
         )
+    }
+}
+
+/// Seals `body` for `slot` in the epoch of the scenario, without the checks
+/// of [`Sealed::seal`].
+pub(super) fn sealed_unchecked(slot: Slot<'_>, chain: Chain, body: &Body) -> Sealed {
+    // The entry key and the padding, as `docs/crypto.md` states them for a
+    // sealed body.
+    let (registry, epoch_id, keys) = (registry(), reference("an epoch"), epoch());
+    let suite = registry.get(SUITE).unwrap();
+    let mut material = keys.key(chain).unwrap().to_vec();
+    material.extend(encode(slot.author).unwrap());
+    let key = suite.derive_key("airc entry key v1", &material, suite.aead_key_len());
+    let key = SymmetricKey::new(SUITE, key.expose().to_vec());
+    let mut nonce = vec![0; suite.aead_nonce_len()];
+    nonce[..8].copy_from_slice(&slot.seq.to_le_bytes());
+    let aad = encode(&(slot.channel, slot.author, slot.seq, chain, &epoch_id)).unwrap();
+    let encoded = encode(body).unwrap();
+    let mut plaintext = u32::try_from(encoded.len()).unwrap().to_le_bytes().to_vec();
+    plaintext.extend(encoded);
+    plaintext.resize(plaintext.len().next_multiple_of(256), 0);
+    Sealed {
+        chain,
+        epoch: epoch_id,
+        ciphertext: suite.seal(&key, &nonce, &aad, &plaintext).unwrap(),
     }
 }
 
 /// A successful write must open. A refused write must also be refused by
 /// a reader when the same value is encoded without the writer's checks.
-fn check_author_and_reader<T>(
+pub(super) fn check_author_and_reader<T>(
     written: Result<T, Error>,
     read: impl FnOnce(&T) -> Result<(), Error>,
     unchecked: impl FnOnce() -> T,
@@ -1097,7 +1179,7 @@ fn rotation_position() -> QuorumPosition {
 
 /// Signs `value` as the key named `name` of the suite of its signer,
 /// without the checks of [`Signed::seal`].
-fn signed_unchecked<T: Signable>(value: &T, name: &str) -> Signed<T> {
+pub(super) fn signed_unchecked<T: Signable>(value: &T, name: &str) -> Signed<T> {
     let registry = registry();
     let suite = value.signer().suite;
     let payload = encode(value).unwrap();
@@ -1111,6 +1193,12 @@ fn signed_unchecked<T: Signable>(value: &T, name: &str) -> Signed<T> {
         .unwrap()
         .unwrap();
     Signed::from_parts(payload, signature)
+}
+
+/// A text of the size that `value` states and that starts with `start`.
+fn padded(start: &str, value: &str) -> String {
+    let size: usize = number(value, &[]);
+    format!("{start}{}", "a".repeat(size - start.len()))
 }
 
 /// Sets `field` of a sub-channel operation.
@@ -1141,6 +1229,10 @@ fn set_sub_channel(op: &mut SubOp, field: &str, value: &str) {
             SubOp::Channel {
                 change: ChannelChange::Forge(forge),
                 ..
+            }
+            | SubOp::Edit {
+                change: SubChange::Forge(forge),
+                ..
             },
             _,
         ) => {
@@ -1158,7 +1250,9 @@ fn set_sub_channel(op: &mut SubOp, field: &str, value: &str) {
                     };
                 }
                 "forge address" => link.base_url = text(value),
+                "forge address size" => link.base_url = padded("https://", value),
                 "forge repository" => link.repository = Some(text(value)),
+                "forge repository size" => link.repository = Some(padded("owner/", value)),
                 other => panic!("a forge change has no field {other:?}"),
             }
         }
@@ -1190,6 +1284,9 @@ fn set_quorum(op: &mut QuorumOp, field: &str, value: &str, channel: &ChannelId) 
             ("roster", _) => *roster = reference(value),
             ("name", _) => declaration.name = text(value),
             ("name size", _) => declaration.name = filler(value),
+            ("electorate role", _) => {
+                declaration.electorate = Electorate::Role(named_role(value));
+            }
             ("owners", _) => declaration.electorate = Electorate::Owners(identities(value)),
             ("number of owners", _) => {
                 declaration.electorate = Electorate::Owners(several(1, number(value, &[])));

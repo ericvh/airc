@@ -856,7 +856,6 @@ sync 11 summary fingerprint size. The fetch round trip uses the same
 steps. `the_sync_9_mirror_follows_the_sync_tag` stays in Rust: a byte
 layout check against an internal tag. The unsupported-version mutation
 checks that the rejection scenarios can detect a wrong decoder decision.
-Canonical encoding and the other native Protocol cases remain.
 
 The 20 native tests of `migration.rs` became 112 scenarios in
 [`migration/`](../crates/proto/tests/features/migration), eight features
@@ -914,6 +913,76 @@ and `airc_proto::owner`.
   same Linux host the migration scenarios took 4.8 s, and the
   20 native tests took 0.4 s.
 
+Twelve of the 19 native tests that were left in `protocol.rs` became
+scenarios for [envelopes](../crates/proto/tests/features/envelope) and
+[channels](../crates/proto/tests/features/channel). The tags `envelope`
+and `channel` select these features, and the signing and run features
+keep their own tags. The obligations come from [Envelope](protocol.md#envelope),
+[Encoding](protocol.md#encoding), [Bodies](protocol.md#bodies),
+[Channels](protocol.md#channels) and the rustdoc of `airc_proto::Envelope`
+and `airc_proto::ForgeLink`.
+
+| Native test | Now |
+|---|---|
+| `log_position_rules` | `envelope/header.feature`, the rules for the previous entry, the previous control entry and the parents |
+| `auth_is_required_exactly_outside_direct_channels_and_genesis` | `envelope/header.feature`, *A group channel entry has ACL references, and a genesis and a direct channel entry have none* |
+| `sub_channel_tag_is_signed_and_limited_to_group_content` | `envelope/header.feature`, *Only content of a group channel can be in a sub-channel*; a reference of another suite is a row of the suite rule |
+| `genesis_must_match_channel_and_author` | `envelope/header.feature`, last rule |
+| `only_acl_operations_travel_unencrypted` | `envelope/bodies.feature`; a key request in a sub-channel is a row of `envelope/header.feature` |
+| `membership_and_cards_are_control_entries` | `envelope/bodies.feature`, first rule |
+| `demotions_use_version_18_and_keep_earlier_envelopes_compatible` | `envelope/versions.feature` |
+| `forwards_keep_their_version_and_chat_moves_to_version_21` | `envelope/versions.feature`; a source of another suite was already in `body/messages.feature`, and the text of a forward is a row of `content/targets.feature` |
+| `forge_settings_take_envelope_version_20_and_plain_addresses` | The versions are in `envelope/versions.feature`, the addresses in `channel/forge.feature`, and the repositories in `body/sub-channels.feature` and `channel/forge.feature` |
+| `group_channel_id_is_idempotent_in_the_genesis` | `channel/identity.feature`, first rule |
+| `direct_channel_is_symmetric_and_has_no_acl` | `channel/identity.feature`; the refused operations are in `body/membership.feature` and the addressing in `content/targets.feature` |
+| `key_carrying_operations_are_checked_without_state` | The first epoch is in `body/genesis.feature`, the removal and the direct channel in `body/membership.feature` |
+
+- **Bodies.** The version and the header steps take a body from the
+  steps of `body/`, so a row names a body and not its fields. Eight
+  bodies, the form of the recipients of a key update, and the recipients
+  of a first epoch were added to `tests/behaviour/body.rs`.
+- **Author and reader.** The author seals and signs the entry, and a
+  reader opens the envelope, opens the body and checks it against the
+  version. When the author is refused, a reader must refuse the entry
+  made without the checks of the author, for the same reason. A key
+  update whose recipients have the form of another version is the
+  exception: the author states the reason, and a reader cannot decode the
+  entry. Its scenarios state both.
+- **Gaps closed.** The version table has rows for history keys at version
+  19, for each body that this build writes in versions 21 and 23, and for
+  a version below the oldest. Each control body has a row. The first
+  epoch, each operation that a direct channel refuses, the order and
+  number of ACL references, the number of parents, and a genesis after log
+  position 0 had few cases or none. A forge address and a forge
+  repository are accepted at the size limit and refused above it. The
+  forge setting of a sub-channel has rows.
+- **Failure output.** Version 20 for a message failed at
+  `tests/features/envelope/versions.feature:16:7` with `left: 21` and `right: 20`. An empty tag selection
+  failed.
+- **Mutations.** 13 [patches](../crates/proto/tests/mutations) each
+  remove or change one rule: the order of parents, the previous entry as a
+  parent, the presence of ACL references, a control entry in a
+  sub-channel, an unsealed body, a key request in a direct channel, an
+  operator grant in version 15, the bodies of version 18, the kind of a
+  status, the order of the members in a direct channel ID, a genesis for
+  another channel, the observers of the first epoch, and user information
+  in a forge address. Each made at least one scenario fail.
+- **Limits.** A clear body in version 23 other than a channel policy has
+  no row: a reader refuses its signature before it checks the body. The
+  rustdoc of `Envelope::addresses` states that each entry of the other
+  member of a direct channel addresses the reader. The code excludes a
+  body without text, such as a reaction. The scenarios state only the
+  bodies with text.
+- **Size and time.** The five new features have 635 lines and the two new
+  bindings 331. The 12 native tests and their helpers had 660 lines. On
+  the same Linux host the scenarios with the tags `envelope` and
+  `channel` took 4.3 s.
+
+Seven native tests remain in `protocol.rs`: the largest post-quantum
+bodies, a grant with a delegation chain, the size and the wraps of a
+version 22 key update, the bytes of a role, two encodings, and the
+introduction frames. The tests in `crates/proto/src` also remain.
+
 - **First family.** `tests/features/body/`: the stateless rules of the
   bodies, in eight features with 63 rules and 336 scenarios. A
   `cargo-mutants` run on `body/validate.rs` and `limits.rs` chose it:
@@ -965,8 +1034,6 @@ and `airc_proto::owner`.
   in forge repository paths. Each has scenarios now, and the run
   with them misses only the 51 in `limits.rs`.
 - **Not covered.**
-  - Forge addresses, forge links of a sub-channel edit, cards,
-    statuses and key requests remain with `tests/protocol.rs`.
   - Canonical encoding has not moved.
   - A list of recipients, dependents, or observers that is out of
     order in a key update: the binding sorts the wraps, so a scenario

@@ -1,0 +1,9 @@
+--- a/crates/proto/src/envelope.rs
++++ b/crates/proto/src/envelope.rs
+@@ -262,5 +262,5 @@
+             .prev
+             .as_ref()
+-            .is_some_and(|prev| self.parents.contains(prev))
++            .is_some_and(|_| false)
+         {
+             return Err(Error::Invalid("prev repeated in parents"));

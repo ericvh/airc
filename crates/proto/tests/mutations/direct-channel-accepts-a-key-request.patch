@@ -1,0 +1,9 @@
+--- a/crates/proto/src/envelope.rs
++++ b/crates/proto/src/envelope.rs
+@@ -232,5 +232,5 @@
+             }
+             Body::KeyRequest { delivery } => {
+-                if self.channel.is_direct() {
++                if false {
+                     return Err(Error::Invalid("key request in a direct channel"));
+                 }

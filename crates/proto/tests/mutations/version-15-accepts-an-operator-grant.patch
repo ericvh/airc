@@ -1,0 +1,9 @@
+--- a/crates/proto/src/envelope.rs
++++ b/crates/proto/src/envelope.rs
+@@ -424,5 +424,5 @@
+                 | Body::HistoryKeys { .. } => false,
+                 Body::Subchannel(op) if op.admin_only() => false,
+-                Body::Acl(AclOp::Grant(grant)) => grant.role != Role::Operator,
++                Body::Acl(AclOp::Grant(_)) => true,
+                 Body::Quorum(op) => match &**op {
+                     QuorumOp::Declare { declaration, .. } => {

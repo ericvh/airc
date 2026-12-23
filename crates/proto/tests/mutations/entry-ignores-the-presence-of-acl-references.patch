@@ -1,0 +1,9 @@
+--- a/crates/proto/src/envelope.rs
++++ b/crates/proto/src/envelope.rs
+@@ -241,5 +241,5 @@
+         let rootless =
+             self.channel.is_direct() || matches!(self.body, Body::Acl(AclOp::Create(..)));
+-        if rootless != self.auth.is_empty() {
++        if false && rootless != self.auth.is_empty() {
+             return Err(Error::Invalid(
+                 "auth must be empty in direct channels and on the genesis, and present otherwise",

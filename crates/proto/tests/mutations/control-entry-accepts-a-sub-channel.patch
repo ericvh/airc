@@ -1,0 +1,9 @@
+--- a/crates/proto/src/envelope.rs
++++ b/crates/proto/src/envelope.rs
+@@ -246,5 +246,5 @@
+             ));
+         }
+-        if self.sub.is_some() && (self.channel.is_direct() || self.body.is_control()) {
++        if self.sub.is_some() && self.channel.is_direct() {
+             return Err(Error::Invalid("sub-channel tag outside group content"));
+         }

@@ -306,3 +306,28 @@ Feature: Stateless rules of membership operations
       And it has 1 more than the most links
       When the author writes the body
       Then the protocol refuses the body: "invalid identity rotation"
+
+  Rule: A removal starts an epoch
+
+    Scenario: The protocol refuses a removal that gives earlier keys
+      Given a removal in a group channel
+      And its keys are earlier
+      When the author writes the body
+      Then the protocol refuses the body: "revoke must create an epoch"
+
+  Rule: A rekey is the only membership operation in a direct channel
+
+    Scenario Outline: The protocol refuses <operation> in a direct channel
+      Given <operation> in a direct channel
+      When the author writes the body
+      Then the protocol refuses the body: "ACL operation in a direct channel"
+
+      Examples:
+        | operation               |
+        | a grant                 |
+        | a removal               |
+        | a demotion              |
+        | a leave                 |
+        | a mailbox authorization |
+        | a seat rotation         |
+        | a channel policy        |

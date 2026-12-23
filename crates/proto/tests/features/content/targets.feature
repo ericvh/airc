@@ -30,3 +30,17 @@ Feature: Signed group message targets
       | é     | 0..1       | mention span splits a character        |
       | @a @b | 3..5, 0..2 | mention spans overlap or are unordered |
       | @a @b | 0..4, 3..5 | mention spans overlap or are unordered |
+
+  Rule: Text in a direct channel addresses the other member
+
+    Scenario Outline: <body> in a direct channel <result> <reader>
+      Then <body> in the direct channel <result> <reader>
+
+      Examples:
+        | body            | result    | reader           |
+        | a message       | addresses | the other member |
+        | a message       | skips     | its author       |
+        | a forward       | addresses | the other member |
+        | a task request  | addresses | the other member |
+        | a task progress | addresses | the other member |
+        | a task result   | addresses | the other member |

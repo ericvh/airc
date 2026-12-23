@@ -1,0 +1,9 @@
+--- a/crates/proto/src/envelope.rs
++++ b/crates/proto/src/envelope.rs
+@@ -408,5 +408,5 @@
+             FORGE_ENVELOPE_VERSION => setting,
+             HISTORY_KEYS_ENVELOPE_VERSION => matches!(body, Body::HistoryKeys { .. }),
+-            DEMOTION_ENVELOPE_VERSION => matches!(body, Body::Acl(AclOp::Demote { .. })),
++            DEMOTION_ENVELOPE_VERSION => matches!(body, Body::Acl(_)),
+             OPERATOR_ENVELOPE_VERSION => {
+                 !setting

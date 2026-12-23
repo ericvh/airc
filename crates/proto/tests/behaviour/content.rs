@@ -2,8 +2,8 @@
 use super::{Protocol, support::*};
 use airc_crypto::suites::Classic;
 use airc_proto::{
-    Avatar, AvatarFormat, Body, Card, Chain, Content, Mention, MentionTarget, ParticipantKind,
-    Sealed, Span, Status, limits,
+    Avatar, AvatarFormat, Body, Card, Chain, Content, Envelope, Mention, MentionTarget,
+    ParticipantKind, Sealed, Span, Status, limits,
 };
 use cucumber::{then, when};
 
@@ -43,6 +43,23 @@ fn addresses(_: &mut Protocol, kind: String, expected: String, who: String) {
     };
     assert_eq!(
         envelope.addresses(&opened(&envelope), &identity, root),
+        expected == "addresses"
+    );
+}
+
+#[then(
+    regex = r"^((?:an? )?[a-z -]+) in the direct channel (addresses|skips) (the other member|its author)$"
+)]
+fn addresses_directly(_: &mut Protocol, kind: String, expected: String, who: String) {
+    let (channel, body) = super::body::Case::new(&kind, true).prepared();
+    let author = super::body::identity("the author");
+    let reader = match who.as_str() {
+        "the other member" => super::body::identity("identity 1"),
+        _ => author.clone(),
+    };
+    let envelope = Envelope::new(channel, author, 0, None, body.clone());
+    assert_eq!(
+        envelope.addresses(&body, &reader, &reader),
         expected == "addresses"
     );
 }

@@ -1,14 +1,14 @@
-//! Stateless protocol rules, exercised on two suites with different key,
-//! signature, and digest lengths.
+//! Protocol cases that are not in `tests/features/`: post-quantum bodies, key
+//! updates, encodings, and introduction frames.
 
+#[allow(dead_code, reason = "the behaviour runner uses the other fixtures")]
 mod support;
 use airc_crypto::suites::Classic;
-use airc_crypto::suites::insecure::Insecure;
 use airc_crypto::{KemPublicKey, KemSecretKey, PublicKey, SeededEntropy};
 use airc_proto::{
-    AclOp, Body, Chain, ChannelId, Content, Envelope, EpochKeys, Error, FORWARD_VERSION, Grant,
-    HistoryAccess, KeyBundle, KeyUpdate, MAX_ENVELOPE_VERSION, Mention, MentionTarget, MsgId,
-    Observer, ParticipantKind, Role, Sealed, Signed, Slot, Wrap, decode_strict, encode,
+    AclOp, Body, Chain, ChannelId, Content, Envelope, EpochKeys, Grant, HistoryAccess, KeyBundle,
+    KeyUpdate, Mention, MentionTarget, ParticipantKind, Role, Sealed, Signed, Slot, Wrap,
+    decode_strict, encode,
 };
 
 use airc_proto::verify_chain;
@@ -21,37 +21,24 @@ fn kem(seed: &str) -> (KemSecretKey, KemPublicKey) {
         .unwrap()
 }
 
-/// Key update at entry `seq` of `author`, wrapped to `recipients`.
+/// The key update of a new epoch at entry 0 of `author`, wrapped to `recipients`, which it
+/// names by fingerprint when `named`.
 fn update(
     channel: &ChannelId,
     author: &PublicKey,
-    seq: u64,
-    fresh: bool,
-    recipients: &[(&PublicKey, &KemPublicKey)],
-) -> KeyUpdate {
-    update_as(channel, author, seq, fresh, recipients, false)
-}
-
-/// As [`update`], with the recipients named when `named`.
-fn update_as(
-    channel: &ChannelId,
-    author: &PublicKey,
-    seq: u64,
-    fresh: bool,
     recipients: &[(&PublicKey, &KemPublicKey)],
     named: bool,
 ) -> KeyUpdate {
     let registry = registry();
     let mut entropy = SeededEntropy::new(b"keys");
     let bundle = KeyBundle {
-        fresh: fresh
-            .then(|| EpochKeys::generate(channel.suite(), &registry, &mut entropy).unwrap()),
+        fresh: Some(EpochKeys::generate(channel.suite(), &registry, &mut entropy).unwrap()),
         earlier: Vec::new(),
     };
     let slot = Slot {
         channel,
         author,
-        seq,
+        seq: 0,
     };
     let mut wraps: Vec<Wrap> = recipients
         .iter()
@@ -68,21 +55,7 @@ fn update_as(
         })
         .collect();
     wraps.sort_by(|a, b| a.recipient.cmp(&b.recipient));
-    KeyUpdate { fresh, wraps }
-}
-
-/// Genesis operation of `creator` with its first epoch.
-fn create(creator: &PublicKey, nonce: u8) -> Body {
-    let genesis = genesis(creator, nonce);
-    let channel = genesis.channel_id(&registry()).unwrap();
-    let keys = update(
-        &channel,
-        creator,
-        0,
-        true,
-        &[(creator, &genesis.creator_kem)],
-    );
-    Body::Acl(AclOp::Create(genesis, keys))
+    KeyUpdate { fresh: true, wraps }
 }
 
 #[test]
@@ -167,165 +140,6 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
     assert_eq!(sealed.open(chat_slot, &keys, &registry).unwrap(), chat);
 }
 
-fn invalid<T: std::fmt::Debug>(result: Result<T, Error>) -> &'static str {
-    match result {
-        Err(Error::Invalid(reason)) => reason,
-        other => panic!("expected Error::Invalid, got {other:?}"),
-    }
-}
-
-#[test]
-fn log_position_rules() {
-    let registry = registry();
-    let (secret, author) = key(Classic::ID, "alice");
-    let channel = group(&author);
-    let first = Envelope::open(
-        &chat(&channel, &author, Content::text("0"))
-            .seal(&secret, &registry)
-            .unwrap(),
-        &registry,
-    )
-    .unwrap();
-
-    let mut second = chat(&channel, &author, Content::text("1"));
-    second.seq = 1;
-    assert_eq!(
-        invalid(second.seal(&secret, &registry)),
-        "prev must be absent exactly at seq 0"
-    );
-    second.prev = Some(first.id.clone());
-    second.seal(&secret, &registry).unwrap();
-
-    let mut invalid_first = first.envelope;
-    invalid_first.control_prev = Some(first.id.clone());
-    assert_eq!(
-        invalid(invalid_first.seal(&secret, &registry)),
-        "control_prev must be absent at seq 0"
-    );
-
-    second.seq = u64::MAX;
-    assert_eq!(
-        invalid(second.seal(&secret, &registry)),
-        "log position is too large"
-    );
-    second.seq = 1;
-
-    second.parents = vec![first.id];
-    assert_eq!(
-        invalid(second.seal(&secret, &registry)),
-        "prev repeated in parents"
-    );
-
-    let mut ids: Vec<MsgId> = ["a", "b"]
-        .iter()
-        .map(|text| {
-            let signed = chat(&channel, &author, Content::text(*text))
-                .seal(&secret, &registry)
-                .unwrap();
-            Envelope::open(&signed, &registry).unwrap().id
-        })
-        .collect();
-    ids.sort();
-    second.parents = vec![ids[1].clone(), ids[0].clone()];
-    assert_eq!(
-        invalid(second.seal(&secret, &registry)),
-        "parents are not strictly ascending"
-    );
-    second.parents = vec![ids[0].clone(), ids[0].clone()];
-    assert_eq!(
-        invalid(second.seal(&secret, &registry)),
-        "parents are not strictly ascending"
-    );
-    second.parents = ids;
-    second.seal(&secret, &registry).unwrap();
-}
-
-#[test]
-fn group_channel_id_is_idempotent_in_the_genesis() {
-    let registry = registry();
-    let (_, creator) = key(Classic::ID, "alice");
-    let id = genesis(&creator, 0).channel_id(&registry).unwrap();
-    assert_eq!(id, genesis(&creator, 0).channel_id(&registry).unwrap());
-    assert_ne!(id, genesis(&creator, 1).channel_id(&registry).unwrap());
-    assert!(!id.is_direct());
-}
-
-#[test]
-fn genesis_must_match_channel_and_author() {
-    let registry = registry();
-    let (secret, creator) = key(Classic::ID, "alice");
-    let (other_secret, other) = key(Classic::ID, "bob");
-    let channel = group(&creator);
-    let create = |author: &PublicKey, nonce| {
-        Envelope::new(
-            channel.clone(),
-            author.clone(),
-            0,
-            None,
-            create(&creator, nonce),
-        )
-    };
-
-    create(&creator, 0).seal(&secret, &registry).unwrap();
-    assert_eq!(
-        invalid(create(&creator, 1).seal(&secret, &registry)),
-        "genesis does not hash to the channel ID"
-    );
-    assert_eq!(
-        invalid(create(&other, 0).seal(&other_secret, &registry)),
-        "genesis is not the creator's entry 0"
-    );
-}
-
-#[test]
-fn direct_channel_is_symmetric_and_has_no_acl() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let (_, bob) = key(Classic::ID, "bob");
-    let (_, carol) = key(Classic::ID, "carol");
-    let (_, foreign) = key(Insecure::ID, "dave");
-
-    let channel = ChannelId::direct(&alice, &bob, &registry).unwrap();
-    assert_eq!(channel, ChannelId::direct(&bob, &alice, &registry).unwrap());
-    assert_ne!(
-        channel,
-        ChannelId::direct(&alice, &carol, &registry).unwrap()
-    );
-    assert!(channel.is_direct());
-    assert_eq!(
-        invalid(ChannelId::direct(&alice, &alice, &registry)),
-        "direct channel needs two distinct members"
-    );
-    assert_eq!(
-        invalid(ChannelId::direct(&alice, &foreign, &registry)),
-        "direct channel members use different suites"
-    );
-
-    let message = chat(&channel, &alice, Content::text("hi"));
-    message.seal(&secret, &registry).unwrap();
-    assert!(message.addresses(&opened(&message), &bob, &bob));
-    assert!(!message.addresses(&opened(&message), &alice, &alice));
-
-    let grant = Envelope::new(
-        channel,
-        alice,
-        0,
-        None,
-        Body::Acl(AclOp::Grant(Grant {
-            subject: carol,
-            chain: Vec::new(),
-            role: Role::Writer,
-            history: HistoryAccess::Full,
-            kem_key: kem("carol").1,
-            keys: KeyUpdate::default(),
-        })),
-    );
-    assert_eq!(
-        invalid(grant.seal(&secret, &registry)),
-        "ACL operation in a direct channel"
-    );
-}
-
 #[test]
 fn grant_carries_history_mode_and_chain() {
     let registry = registry();
@@ -370,31 +184,6 @@ fn grant_carries_history_mode_and_chain() {
 }
 
 #[test]
-fn auth_is_required_exactly_outside_direct_channels_and_genesis() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let (_, bob) = key(Classic::ID, "bob");
-    let group = group(&alice);
-    let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
-    let rule = "auth must be empty in direct channels and on the genesis, and present otherwise";
-
-    let mut in_group = chat(&group, &alice, Content::text("x"));
-    in_group.seal(&secret, &registry).unwrap();
-    in_group.auth.clear();
-    assert_eq!(invalid(in_group.seal(&secret, &registry)), rule);
-
-    let mut in_direct = chat(&direct, &alice, Content::text("x"));
-    in_direct.seal(&secret, &registry).unwrap();
-    in_direct.auth = vec![MsgId(direct.digest().clone())];
-    assert_eq!(invalid(in_direct.seal(&secret, &registry)), rule);
-
-    let mut create = entry(&group, &alice, create(&alice, 0));
-    create.seal(&secret, &registry).unwrap();
-    create.auth = vec![MsgId(group.digest().clone())];
-    assert_eq!(invalid(create.seal(&secret, &registry)), rule);
-}
-
-#[test]
 fn version_22_key_updates_name_their_recipients() {
     let registry = registry();
     let suite = registry.get(airc_crypto::suites::Hybrid::ID).unwrap();
@@ -415,14 +204,7 @@ fn version_22_key_updates_name_their_recipients() {
         entry(
             &channel,
             &admin,
-            Body::Acl(AclOp::Rekey(update_as(
-                &channel,
-                &admin,
-                0,
-                true,
-                &recipients,
-                named,
-            ))),
+            Body::Acl(AclOp::Rekey(update(&channel, &admin, &recipients, named))),
         )
     };
     let named = rekey(true);
@@ -469,236 +251,13 @@ fn version_22_key_updates_name_their_recipients() {
         admin.clone(),
         0,
         None,
-        Body::Acl(AclOp::Rekey(update_as(
-            &direct, &admin, 0, true, &parties, true,
-        ))),
+        Body::Acl(AclOp::Rekey(update(&direct, &admin, &parties, true))),
     );
     assert!(named_direct.seal(&secret, &registry).is_err());
-    named_direct.body = Body::Acl(AclOp::Rekey(update_as(
-        &direct, &admin, 0, true, &parties, false,
-    )));
+    named_direct.body = Body::Acl(AclOp::Rekey(update(&direct, &admin, &parties, false)));
     named_direct.version = named_direct.body.version();
     assert!(named_direct.seal(&secret, &registry).is_ok());
     let _ = other_secret;
-}
-
-#[test]
-fn membership_and_cards_are_control_entries() {
-    let (_, alice) = key(Classic::ID, "alice");
-    let chat = Body::Chat {
-        content: Content::text("x"),
-        reply_to: None,
-    };
-    let card = Body::Card(airc_proto::Card {
-        display_name: "alice".into(),
-        kind: ParticipantKind::Human,
-        chain: Vec::new(),
-        model: None,
-        skills: Vec::new(),
-        about: String::new(),
-        avatar: None,
-    });
-    let status = Body::Status(airc_proto::Status {
-        emoji: None,
-        text: "away".into(),
-        until_ms: None,
-    });
-    assert!(Body::Acl(AclOp::Leave).is_control());
-    assert!(status.is_control());
-    assert!(create(&alice, 0).is_control());
-    assert!(card.is_control());
-    assert!(!chat.is_control());
-}
-
-#[test]
-fn key_carrying_operations_are_checked_without_state() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let (_, bob) = key(Classic::ID, "bob");
-    let (_, watcher) = key(Classic::ID, "watcher");
-    let (alice_kem, bob_kem, watcher_kem) = (kem("creator").1, kem("bob").1, kem("watcher").1);
-
-    // The first epoch must reach the creator and every observer.
-    let mut genesis = genesis(&alice, 0);
-    genesis.observers = vec![Observer {
-        identity: watcher.clone(),
-        kem_key: watcher_kem.clone(),
-    }];
-    let channel = genesis.channel_id(&registry).unwrap();
-    let both = update(
-        &channel,
-        &alice,
-        0,
-        true,
-        &[(&alice, &alice_kem), (&watcher, &watcher_kem)],
-    );
-    let without_observer = update(&channel, &alice, 0, true, &[(&alice, &alice_kem)]);
-    let create = |keys| {
-        entry(
-            &channel,
-            &alice,
-            Body::Acl(AclOp::Create(genesis.clone(), keys)),
-        )
-    };
-    create(both).seal(&secret, &registry).unwrap();
-    assert_eq!(
-        invalid(create(without_observer).seal(&secret, &registry)),
-        "first epoch must be wrapped to the creator and every observer"
-    );
-
-    // A revoke always starts an epoch.
-    let revoke = entry(
-        &channel,
-        &alice,
-        Body::Acl(AclOp::Revoke {
-            subject: bob.clone(),
-            through_seq: None,
-            dependents: Vec::new(),
-            keys: KeyUpdate::default(),
-        }),
-    );
-    assert_eq!(
-        invalid(revoke.seal(&secret, &registry)),
-        "revoke must create an epoch"
-    );
-
-    // A direct channel carries key exchange and no other ACL operation.
-    let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
-    let pair = update(
-        &direct,
-        &alice,
-        0,
-        true,
-        &[(&alice, &alice_kem), (&bob, &bob_kem)],
-    );
-    let alone = update(&direct, &alice, 0, true, &[(&alice, &alice_kem)]);
-    let rekey = |keys| entry(&direct, &alice, Body::Acl(AclOp::Rekey(keys)));
-    rekey(pair).seal(&secret, &registry).unwrap();
-    assert_eq!(
-        invalid(rekey(alone).seal(&secret, &registry)),
-        "direct channel epoch must be wrapped to its two members"
-    );
-    assert_eq!(
-        invalid(entry(&direct, &alice, Body::Acl(AclOp::Leave)).seal(&secret, &registry)),
-        "ACL operation in a direct channel"
-    );
-}
-
-#[test]
-fn sub_channel_tag_is_signed_and_limited_to_group_content() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let (_, bob) = key(Classic::ID, "bob");
-    let group = group(&alice);
-    let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
-    let tag = Some(MsgId(group.digest().clone()));
-    let rule = "sub-channel tag outside group content";
-
-    let untagged = chat(&group, &alice, Content::text("x"));
-    let mut tagged = untagged.clone();
-    tagged.sub = tag.clone();
-    let plain_id = Envelope::open(&untagged.seal(&secret, &registry).unwrap(), &registry)
-        .unwrap()
-        .id;
-    let opened = Envelope::open(&tagged.seal(&secret, &registry).unwrap(), &registry).unwrap();
-    assert_eq!(opened.envelope.sub, tag);
-    assert_ne!(opened.id, plain_id);
-
-    let mut in_direct = chat(&direct, &alice, Content::text("x"));
-    in_direct.sub = Some(MsgId(direct.digest().clone()));
-    assert_eq!(invalid(in_direct.seal(&secret, &registry)), rule);
-
-    let mut on_acl = entry(&group, &alice, Body::Acl(AclOp::Leave));
-    on_acl.sub = tag.clone();
-    assert_eq!(invalid(on_acl.seal(&secret, &registry)), rule);
-
-    let epoch = MsgId(group.digest().clone());
-    let keys =
-        EpochKeys::generate(Classic::ID, &registry, &mut SeededEntropy::new(b"sub")).unwrap();
-    let announcement = Body::Subchannel(airc_proto::SubOp::Create {
-        parent: None,
-        name: "build".into(),
-        description: String::new(),
-    });
-    let sealed = Sealed::seal(
-        slot(&group, &alice),
-        Chain::Control,
-        &epoch,
-        &keys,
-        &announcement,
-        &registry,
-    )
-    .unwrap();
-    let mut on_control = entry(&group, &alice, Body::Sealed(sealed));
-    on_control.seal(&secret, &registry).unwrap();
-    on_control.sub = tag;
-    assert_eq!(invalid(on_control.seal(&secret, &registry)), rule);
-
-    let (_, foreign) = key(Insecure::ID, "x");
-    let mut wrong_suite = chat(&group, &alice, Content::text("x"));
-    wrong_suite.sub = Some(MsgId(self::group(&foreign).digest().clone()));
-    assert_eq!(
-        invalid(wrong_suite.seal(&secret, &registry)),
-        "message reference uses another suite"
-    );
-}
-
-#[test]
-fn only_acl_operations_travel_unencrypted() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let channel = group(&alice);
-    let plain = entry(
-        &channel,
-        &alice,
-        Body::Chat {
-            content: Content::text("x"),
-            reply_to: None,
-        },
-    );
-    assert_eq!(
-        invalid(plain.seal(&secret, &registry)),
-        "body is not sealed"
-    );
-    entry(&channel, &alice, Body::Acl(AclOp::Leave))
-        .seal(&secret, &registry)
-        .unwrap();
-    chat(&channel, &alice, Content::text("x"))
-        .seal(&secret, &registry)
-        .unwrap();
-
-    // A key request is the one other body in the clear: its author may
-    // hold no key. It cannot be sealed, tagged, or sent in a direct channel.
-    let request = Body::KeyRequest { delivery: None };
-    entry(&channel, &alice, request.clone())
-        .seal(&secret, &registry)
-        .unwrap();
-    let (id, keys) = epoch(&channel);
-    assert_eq!(
-        invalid(Sealed::seal(
-            slot(&channel, &alice),
-            Chain::Control,
-            &id,
-            &keys,
-            &request,
-            &registry
-        )),
-        "body kind cannot be sealed"
-    );
-    let tagged = Envelope {
-        sub: Some(MsgId(registry.get(Classic::ID).unwrap().hash(&[b"sub"]))),
-        ..entry(&channel, &alice, request.clone())
-    };
-    assert_eq!(
-        invalid(tagged.seal(&secret, &registry)),
-        "sub-channel tag outside group content"
-    );
-    let (_, bob) = key(Classic::ID, "bob");
-    let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
-    assert_eq!(
-        invalid(entry(&direct, &alice, request).seal(&secret, &registry)),
-        "key request in a direct channel"
-    );
 }
 
 #[test]
@@ -711,225 +270,6 @@ fn the_operator_role_keeps_earlier_permission_bytes_and_has_its_own_rank() {
         Role::Reader < Role::Writer
             && Role::Writer < Role::Operator
             && Role::Operator < Role::Admin
-    );
-}
-
-#[test]
-fn demotions_use_version_18_and_keep_earlier_envelopes_compatible() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let (_, bob) = key(Classic::ID, "bob");
-    let channel = group(&alice);
-    let mut demotion = entry(
-        &channel,
-        &alice,
-        Body::Acl(AclOp::Demote {
-            subject: bob,
-            admission: MsgId(channel.digest().clone()),
-            role: Role::Reader,
-            through_seq: Some(2),
-            dependents: Vec::new(),
-        }),
-    );
-    assert_eq!(demotion.version, 18);
-    let signed = demotion.seal(&secret, &registry).unwrap();
-    assert_eq!(
-        Envelope::open(&signed, &registry).unwrap().envelope,
-        demotion
-    );
-    demotion.version = 17;
-    assert_eq!(
-        invalid(demotion.seal(&secret, &registry)),
-        "body is not of the envelope version"
-    );
-    let mut genesis = entry(&channel, &alice, create(&alice, 0));
-    assert_eq!(genesis.version, 17);
-    genesis.seal(&secret, &registry).unwrap();
-    genesis.version = 18;
-    assert_eq!(
-        invalid(genesis.seal(&secret, &registry)),
-        "body is not of the envelope version"
-    );
-}
-
-#[test]
-fn forge_settings_take_envelope_version_20_and_plain_addresses() {
-    use airc_proto::{
-        ChannelChange, FORGE_ENVELOPE_VERSION, ForgeLink, ForgeProvider, OPERATOR_ENVELOPE_VERSION,
-        SubChange, SubOp,
-    };
-    let (_, alice) = key(Classic::ID, "alice");
-    let channel = group(&alice);
-    let link = |provider, base_url: &str, repository: Option<&str>| ForgeLink {
-        provider,
-        base_url: base_url.to_owned(),
-        repository: repository.map(str::to_owned),
-    };
-    let github = link(
-        ForgeProvider::Github,
-        "https://github.com",
-        Some("team/project"),
-    );
-    let setting = Body::Subchannel(SubOp::Channel {
-        previous: None,
-        change: ChannelChange::Forge(Some(github.clone())),
-    });
-    let sub_setting = Body::Subchannel(SubOp::Edit {
-        sub: MsgId(channel.digest().clone()),
-        previous: MsgId(channel.digest().clone()),
-        change: SubChange::Forge(None),
-    });
-    let rename = Body::Subchannel(SubOp::Edit {
-        sub: MsgId(channel.digest().clone()),
-        previous: MsgId(channel.digest().clone()),
-        change: SubChange::Rename("web".into()),
-    });
-    assert_eq!(setting.version(), FORGE_ENVELOPE_VERSION);
-    assert_eq!(sub_setting.version(), FORGE_ENVELOPE_VERSION);
-    assert_eq!(rename.version(), OPERATOR_ENVELOPE_VERSION);
-
-    let mut envelope = entry(&channel, &alice, setting.clone());
-    envelope.opened(&setting).unwrap();
-    envelope.opened(&sub_setting).unwrap();
-    assert_eq!(
-        invalid(envelope.opened(&rename)),
-        "body is not of the envelope version"
-    );
-    for version in [
-        OPERATOR_ENVELOPE_VERSION,
-        airc_proto::LEGACY_ENVELOPE_VERSION,
-    ] {
-        envelope.version = version;
-        assert_eq!(
-            invalid(envelope.opened(&setting)),
-            "body is not of the envelope version"
-        );
-        envelope.opened(&rename).unwrap();
-    }
-
-    github.validate().unwrap();
-    link(
-        ForgeProvider::Gitlab,
-        "http://forge.lan/git/",
-        Some("a/b/c"),
-    )
-    .validate()
-    .unwrap();
-    for (forge, reason) in [
-        (
-            link(ForgeProvider::Github, "ftp://github.com", None),
-            "forge address is not HTTP or HTTPS",
-        ),
-        (
-            link(ForgeProvider::Github, "https://", None),
-            "forge address is not a plain base address",
-        ),
-        (
-            link(ForgeProvider::Github, "https://user@github.com", None),
-            "forge address is not a plain base address",
-        ),
-        (
-            link(ForgeProvider::Github, "https://github.com/?q", None),
-            "forge address is not a plain base address",
-        ),
-        (
-            link(ForgeProvider::Github, "https://git hub.com", None),
-            "forge address is not a plain base address",
-        ),
-        (
-            link(ForgeProvider::Github, "https://github.com", Some("a/b/c")),
-            "invalid forge repository",
-        ),
-        (
-            link(ForgeProvider::Gitlab, "https://gitlab.com", Some("a/../b")),
-            "invalid forge repository",
-        ),
-    ] {
-        assert_eq!(invalid(forge.validate()), reason, "{forge:?}");
-    }
-    let long = "a".repeat(airc_proto::limits::MAX_FORGE_URL_BYTES);
-    assert!(
-        link(ForgeProvider::Github, &format!("https://{long}"), None)
-            .validate()
-            .is_err()
-    );
-}
-
-#[test]
-fn forwards_keep_their_version_and_chat_moves_to_version_21() {
-    let registry = registry();
-    let (secret, alice) = key(Classic::ID, "alice");
-    let channel = group(&alice);
-    let source = group(&key(Classic::ID, "bob").1);
-    let forward = Body::Forward {
-        channel: source.clone(),
-        message: MsgId(source.digest().clone()),
-        content: Content::text("look at this"),
-    };
-    let chat = Body::Chat {
-        content: Content::text("plain"),
-        reply_to: None,
-    };
-    assert_eq!(forward.version(), airc_proto::OPERATOR_ENVELOPE_VERSION);
-    assert_eq!(chat.version(), airc_proto::DETACHABLE_ENVELOPE_VERSION);
-    assert!(!forward.is_control());
-    assert_eq!(forward.content(), Some(&Content::text("look at this")));
-
-    // Sealed as content, in an envelope of the forward version.
-    let (epoch, keys) = epoch(&channel);
-    let slot = slot(&channel, &alice);
-    let sealed = Sealed::seal(slot, Chain::Content, &epoch, &keys, &forward, &registry).unwrap();
-    let mut envelope = entry(&channel, &alice, Body::Sealed(sealed.clone()));
-    envelope.version = FORWARD_VERSION;
-    let opened = Envelope::open(&envelope.seal(&secret, &registry).unwrap(), &registry).unwrap();
-    let body = sealed.open(slot, &keys, &registry).unwrap();
-    assert_eq!(body, forward);
-    opened.envelope.opened(&body).unwrap();
-    assert_eq!(
-        invalid(opened.envelope.opened(&chat)),
-        "body is not of the envelope version"
-    );
-    // In an envelope of the ordinary version, a forward is refused.
-    envelope.version = airc_proto::LEGACY_ENVELOPE_VERSION;
-    assert_eq!(
-        invalid(envelope.opened(&forward)),
-        "body is not of the envelope version"
-    );
-
-    envelope.opened(&chat).unwrap();
-    envelope.version = airc_proto::OPERATOR_ENVELOPE_VERSION;
-    envelope.opened(&forward).unwrap();
-
-    // Future versions are refused before interpreting their payload.
-    envelope.version = MAX_ENVELOPE_VERSION + 1;
-    assert_eq!(
-        invalid(envelope.seal(&secret, &registry)),
-        "unsupported envelope version"
-    );
-    let mut genesis = entry(&channel, &alice, create(&alice, 0));
-    genesis.version = FORWARD_VERSION;
-    assert_eq!(
-        invalid(genesis.seal(&secret, &registry)),
-        "body is not of the envelope version"
-    );
-
-    // The forwarded message is of its channel's suite.
-    let (_, insecure) = key(Insecure::ID, "carol");
-    let mismatched = Body::Forward {
-        channel: group(&insecure),
-        message: MsgId(source.digest().clone()),
-        content: Content::text(""),
-    };
-    assert_eq!(
-        invalid(Sealed::seal(
-            slot,
-            Chain::Content,
-            &epoch,
-            &keys,
-            &mismatched,
-            &registry
-        )),
-        "forwarded message is not of its channel's suite"
     );
 }
 
