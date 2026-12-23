@@ -212,8 +212,13 @@ fn an_enrolled_owner_recovers_and_its_channel_moves_to_a_certified_successor() {
     invite_writer(&alice, &carol, &channel);
     alice.json(&["message", "send", &channel, "Before the recovery"]);
     carol.json(&["message", "send", &channel, "From a writer"]);
+    // The two authors write concurrently, so each replica lists their
+    // entries in its own arrival order.
     for party in [&alice, &bob, &carol] {
-        party.sees(&channel, &["Before the recovery", "From a writer"]);
+        party.until(&["message", "read", &channel, "--after", "0"], |read| {
+            read["items"].is_array()
+                && sorted(chat_texts(&read["items"])) == ["Before the recovery", "From a writer"]
+        });
     }
 
     // The first migration policy: the owner votes through the recovery
