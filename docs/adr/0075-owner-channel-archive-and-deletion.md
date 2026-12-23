@@ -680,8 +680,8 @@ checkpoint receipts on restore, left copies open that inspection
 reported deleted. The copies do not model reordered or corrupted
 sectors that keep a valid checksum, stale frames left past a shorter
 log, or devices that acknowledge a sync before the data is durable.
-The store does not set `fullfsync`, so on macOS a sync does not flush
-the drive cache ([#121](https://github.com/hugoferreira/airc/issues/121)). Repeat with `cargo xtask scenario runtime-journal power_loss`.
+On macOS the store sets `fullfsync`, so a sync also flushes the drive
+cache ([#142](https://github.com/hugoferreira/airc/pull/142)). Repeat with `cargo xtask scenario runtime-journal power_loss`.
 
 ### Managed files and snapshot admission
 
