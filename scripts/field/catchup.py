@@ -57,7 +57,7 @@ done
 echo "connected $(date +%s.%N) $(cat /sys/class/net/eth0/statistics/rx_bytes) $(cat /sys/class/net/eth0/statistics/tx_bytes)"
 while :; do
   n=$(sh /tmp/count.sh "$CH")
-  echo "count $(date +%s.%N) $n"
+  echo "count $(date +%s.%N) $n $(cat /sys/class/net/eth0/statistics/rx_bytes)"
   sleep 0.2
 done
 """
@@ -327,12 +327,15 @@ def measure(fixture_dir, fixture, args, index):
     deadline = opened + args.window
     first = None
     samples = 0
+    received = []
     while True:
         line = poller.stdout.readline().split()
         if not line:
             break
         t, n = float(line[1]), int(line[2] or 0)
         samples += 1
+        if len(line) > 3:
+            received.append((round(t - opened, 2), int(line[3]) - rx1))
         if n > 0 and first is None and t <= deadline:
             first = t - opened
         if time.time() >= deadline - 0.3:
@@ -350,6 +353,8 @@ def measure(fixture_dir, fixture, args, index):
     if first is None and readable > 0:
         first = cut_at - opened
     held = len(all_ids("bob", channel))
+    # First sample by which Bob had received 95% of the window's bytes.
+    t95 = next((t for t, b in received if b >= 0.95 * (rx2 - rx1)), None)
     if args.log:
         (fixture_dir / "logs").mkdir(exist_ok=True)
         sh("docker", "cp", "airc-ft-bob:/state/daemon.log",
@@ -393,6 +398,7 @@ def measure(fixture_dir, fixture, args, index):
         "entries_held_at_cutoff": held, "samples": samples,
         "bytes_in_window": rx2 - rx1, "bytes_out_window": tx2 - tx1,
         "bytes_in_from_start": rx2 - rx0, "cut_late_s": round(cut_at - deadline, 2),
+        "received_95_s": t95, "received": received,
         "converged_s": round(converged, 1),
         "attachments_verified": f"{verified}/{len(fixture['attachments'])}",
     }
