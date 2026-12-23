@@ -755,7 +755,7 @@ fn receive_certified_cutover(s: &mut Scenario, actor: String, different_history:
 }
 
 #[then(
-    regex = r"^the certified cutover is (applied|retained|unavailable|refused for mismatched history) on (\w+)'s replica$"
+    regex = r"^the certified cutover is (applied|retained|unavailable|refused for (?:mismatched|missing) history) on (\w+)'s replica$"
 )]
 fn certified_cutover_result(s: &mut Scenario, outcome: String, actor: String) {
     let (expected, successor) = match outcome.as_str() {
@@ -766,6 +766,10 @@ fn certified_cutover_result(s: &mut Scenario, outcome: String, actor: String) {
         "unavailable" => (Err(Error::DeletedChannel), None),
         "refused for mismatched history" => (
             Err(airc_proto::Error::Invalid("migration history does not match the proposal").into()),
+            None,
+        ),
+        "refused for missing history" => (
+            Err(airc_proto::Error::Invalid("migration history has a missing log position").into()),
             None,
         ),
         _ => unreachable!("outcome restricted by the step pattern"),

@@ -1,0 +1,15 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -580,7 +580,11 @@ impl Node {
+ 
+     /// Checks whether a selected deletion permanently retires the channel.
+     pub fn require_not_deleted(&self, channel: &ChannelId) -> Result<()> {
+-        if self.lifecycle_action(channel) == Some(&LifecycleAction::Delete) {
++        if self.lifecycle_action(channel) == Some(&LifecycleAction::Delete)
++            || self.cutovers.predecessor(channel).is_some_and(|source| {
++                self.lifecycle_action(source) == Some(&LifecycleAction::Delete)
++            })
++        {
+             return Err(crate::Error::DeletedChannel);
+         }
+         Ok(())

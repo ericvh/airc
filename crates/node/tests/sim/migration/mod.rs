@@ -133,7 +133,6 @@ pub(super) fn apply(
 
 /// A proposal fixed at the source frontier before the owner applies it.
 pub(super) struct DraftedCutover {
-    author: PeerId,
     policy: MigrationPolicy,
     pub(super) draft: airc_node::MigrationDraft,
 }
@@ -162,10 +161,19 @@ impl DraftedCutover {
                 },
             )
             .unwrap();
-        Self {
-            author: peer.clone(),
-            policy,
-            draft,
+        Self { policy, draft }
+    }
+
+    /// Pins the drafted policy on `peer`, as a member that learned the
+    /// proposal before voting does. A policy already pinned writes nothing.
+    pub(super) fn pin_on(&self, world: &mut World, peer: &PeerId) {
+        let node = world.nodes.get_mut(peer).unwrap();
+        let expected = self.policy.id(&world.registry).unwrap();
+        if let Some(record) = node
+            .prepare_migration_policy(&expected, &self.policy)
+            .unwrap()
+        {
+            node.restore(record).unwrap();
         }
     }
 
@@ -190,9 +198,7 @@ impl DraftedCutover {
     ) -> ChannelId {
         let certificate = self.certificate(signer, &world.registry);
         for peer in peers {
-            if **peer != self.author {
-                pin(world, peer, &self.policy);
-            }
+            self.pin_on(world, peer);
             apply(
                 world,
                 peer,

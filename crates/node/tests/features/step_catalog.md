@@ -176,7 +176,7 @@ remains a separate step.
 | When | `^(\w+) commits a vote lock for the drafted cutover$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | Then | `^(\w+)'s offline authority refuses a cutover vote since the group is (archived\|deleted)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | When | `^(\w+) receives the certified cutover(?: (with a mismatched history boundary))?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
-| Then | `^the certified cutover is (applied\|retained\|unavailable\|refused for mismatched history) on (\w+)'s replica$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
+| Then | `^the certified cutover is (applied\|retained\|unavailable\|refused for (?:mismatched\|missing) history) on (\w+)'s replica$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 
 ## Preview and verify archive boundaries
 
@@ -370,7 +370,7 @@ author name. See [participant references](sim/membership/references.feature).
 | When | `^Ben tries to send "([^"]+)" in the direct source$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs) |
 | When | `^Ben sends "([^"]+)" in the direct successor$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs) |
 | When | `the recovered device starts the successor channel` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
-| When | `^(\w+) sets the cutover boundary$` | [Simulator](../sim/behaviour/gherkin/resend.rs) |
+| When | `^(\w+) sets the cutover boundary(?: known to (.+))?$` | [Simulator](../sim/behaviour/gherkin/resend.rs) |
 | When | `^(\w+) applies the cutover on all replicas$` | [Simulator](../sim/behaviour/gherkin/resend.rs) |
 
 ## Recover or fetch history, and inspect retained entries
