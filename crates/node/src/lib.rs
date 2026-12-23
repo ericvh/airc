@@ -66,6 +66,8 @@ pub use node::{
 pub use node::{
     EditMessage, HoldReason, PendingNotice, RetractMessage, Retracted, SealedNotice, SigningHold,
 };
+#[cfg(any(test, feature = "test-utils"))]
+pub use node::{IN_TRANSIT_MS, MAX_IN_TRANSIT, PAGE_RANGES, PAGE_SUBSCRIPTIONS, PAGES_PER_SYNC};
 pub use owner::{OwnerConflict, OwnerResolution, resolve_owner};
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
 pub use send_queues::{SendClass, SendQueues, Sending};

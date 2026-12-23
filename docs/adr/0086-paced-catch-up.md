@@ -11,6 +11,11 @@ catch-up results of
 [ADR 0084](0084-end-to-end-performance.md#catch-up-results). No step
 changes the wire format.
 
+An [amendment](#amendment-a-send-ends-when-the-receiver-acknowledges-it),
+accepted on 2026-12-22 and implemented in
+[#140](https://github.com/hugoferreira/airc/pull/140), ends a send when
+the receiver acknowledges it, not when QUIC accepts it.
+
 The first revision added a `More` frame so that the receiver could
 request the next response. Review found that design unsound, as listed
 under [Rejected designs](#rejected-designs).
@@ -177,7 +182,24 @@ summary of a channel replaces the pages kept for it, since windows move
 as entries arrive. When the driver's queue for a peer drains, it calls
 `Node::responses_sent`, and the node answers the kept pages again,
 passing over entries in transit. A connection with spare capacity thus
-stays busy between rounds.
+stays busy between rounds. A page is not continued once more than 30 s
+have passed since its summary arrived: a connected peer summarizes more
+often, so one that has not has stalled or left.
+
+**Expiry.** The node is not told when a peer disconnects, leaves a
+channel or is revoked, so it forgets a peer's pacing state when no rule
+uses it any longer: a kept page more than 30 s after its summary arrived;
+the entries in transit to a peer in a channel once its next summary would
+offer them all again, because none remain or the oldest was sent more
+than 30 s ago, and no page of that channel is kept; and the time of a
+round once it no longer holds back a counter-summary. `Node::tick` and
+each round started with any peer apply this. A peer that leaves thus
+leaves no state 30 s after its last summary or the oldest entry sent to
+it, whichever is later. A peer that returns sooner, on the same or a new
+connection, is paced as if it had stayed: entries possibly in transit to
+it are passed over until two of its summaries cover them or 30 s have
+passed, as for a peer that never left, since a send waiting on the old
+connection is retried on the new one.
 
 ### Diagnostics
 
@@ -257,6 +279,164 @@ refuses.
 - **Inferring "more" from 256 received entries.** It needs no frame, but
   has the same problems with dropped entries and page identity.
 
+## Amendment: a send ends when the receiver acknowledges it
+
+Proposed on 2026-12-22 for [#134](https://github.com/hugoferreira/airc/issues/134).
+Accepted on 2026-12-22. Implemented in
+[#140](https://github.com/hugoferreira/airc/pull/140).
+
+### Finding
+
+Step 1 bounds each peer to 64 KiB in flight, or one larger datagram,
+and counts a datagram in flight until its send ends. In 0.5.1 a send
+ended when QUIC accepted the bytes
+([`send_frame`](../../crates/net/src/iroh.rs)). QUIC accepts up to its
+send window, 10 MB by default, so the bound did not limit bytes on the
+link. Step 3's rule for waiting responses failed for the same reason:
+the queue emptied at once, so the receiver's summaries counted towards
+loss while the whole backlog was still in QUIC's buffers.
+
+Release daemons with stream tracing, the workload of
+[ADR 0084](0084-end-to-end-performance.md#catch-up-results) at 131,072
+bytes per second from Alice, one run:
+
+- Within 0.09 s of the first response, 47 bulk datagrams of 5.96 MB were
+  handed to QUIC, each send ending in under 1 ms. After the resend, up to
+  11.2 MB were unacknowledged on up to 84 streams. The limit of 16 streams,
+  set after the handshake, did not lower the 100 the transport parameters
+  had already granted.
+- QUIC shares the link between those streams in turn, and the receiver
+  reads streams in the order they were opened. Bob read the first bulk
+  datagram, 24 KB, at 7.9 s. A datagram of 11 KB was acknowledged at
+  4.5 s and still waited behind one of 54 KB that did not complete in the
+  window.
+- At 3.4 s Bob's second summary covering them made Alice mark all 1,453
+  entries in transit lost, before any of them arrived. Datagrams of the same sizes, in the
+  same order, followed 0.02 s later on 36 further streams and shared the
+  link with the first copies.
+
+The restarted mailbox gave the same pattern: loss declared at 3.9 s, the
+first bulk datagram read at 10.7 s.
+
+### Amended rule
+
+A send ends when the receiver has acknowledged every byte of the
+datagram's stream, or when the stream or its connection fails. The 64
+KiB bound and the exception for one larger datagram are unchanged; they
+now count bytes the receiver has not acknowledged. The simulator already
+ended sends when the bytes left the link.
+
+A peer that returns on a new connection does not acknowledge on the old
+one, which stays open until its idle timeout. A send that waits on a
+connection for which a newer one is now held therefore fails, and the
+transport's retry sends the datagram on the newer connection. Without
+this, one datagram in flight when Bob's link was cut held Alice's queue
+for Bob until the 30 s send timeout, and Bob's unlimited reconnection
+took 21.3 s from Alice and 19.3 s from the mailbox, one run each.
+
+### Results
+
+The workload, fixture, link and harness of the 0.5.1 runs in
+[ADR 0084](0084-end-to-end-performance.md#catch-up-results), with this
+rule built on 0.5.1. Medians of three alternating runs per source, range
+in brackets, 1-minute load 0.69–1.30:
+
+| Build | Source | First recent message readable | Recent messages readable at 30 s | Entries held at 30 s | Bytes to Bob in the window | Unlimited reconnect to all entries |
+|---|---|---:|---:|---:|---:|---:|
+| 0.5.1 | Alice, a member | 10.92 s (10.61–11.14) | 7 of 120 | 21 | 3.09 MB (3.07–3.20) | 8.1 s (8.0–10.0) |
+| Amended | Alice, a member | 1.27 s (1.08–1.33) | 120 of 120 | 794 (781–794) | 3.43 MB (3.43–3.44) | 6.1 s (6.0–8.0) |
+| 0.5.1 | Restarted mailbox | 11.65 s (11.14–12.18) | 7 of 120 | 21 | 3.51 MB (3.08–3.81) | 8.3 s (7.9–10.1) |
+| Amended | Restarted mailbox | 0.55 s (0.55–0.55) | 120 of 120 | 795 | 3.51 MB (3.50–3.51) | 8.0 s (5.8–8.0) |
+
+Bob verified all four attachments after every reconnect. In one run from
+Alice at 524,288 bytes per second, Bob received 1,453 envelopes and
+stored all 1,453, with no loss declared; 0.5.1 received 3,154 for the
+same 1,453. The last arrived 17.2 s after the first, about 0.35 MB/s on
+a link of 0.52 MB/s.
+
+The net scenario
+[`sends.feature`](../../crates/net/tests/features/transport/sends.feature)
+sends 262,144 bytes over a paced link of 131,072 bytes per second to the
+relay. Its send ended after 50 µs when sends ended at acceptance, and
+after the link's 1.99 s with this rule. The case of a peer that returns
+on a new connection is covered by the field runs only.
+
+With tracing, every bulk datagram was on the link alone, in the order the
+node queued it, and Bob read it about 40 ms before its acknowledgement
+arrived. No summary in the window marked an entry lost.
+
+### Link with latency
+
+The bound caps catch-up throughput on a link with latency. Nearly every
+bulk datagram exceeds 64 KiB, so the bound sends one datagram per round
+trip and the link idles while its acknowledgement returns.
+
+Release daemons at `dbf2482b`, the field topology and the workload of
+[ADR 0084](0084-end-to-end-performance.md#catch-up-results), freshly
+seeded with that build, source Alice. Bob's router adds the one-way delay
+in each direction, so the round trip is twice the delay plus the
+unshaped hops on one host. The netem queue is 64 packets plus the
+packets in the delay line. Catch-up time runs from the first to the last
+stored envelope at Bob, from its `airc_node::node::sync` debug log.
+Throughput is Bob's received bytes over that time. Medians of three
+alternating runs at 1,048,576 bytes per second and two at 524,288, range
+in brackets, 45 s window, 1-minute load 0.47–1.47:
+
+| One-way delay | 64 KiB per round trip | 1,048,576 B/s: catch-up | Throughput | 524,288 B/s: catch-up | Throughput |
+|---:|---:|---:|---:|---:|---:|
+| 0 | | 6.53 s (6.46–6.72) | 956 KB/s, 91% | 12.83 s (12.82–12.84) | 488 KB/s, 93% |
+| 20 ms | 1.64 MB/s | 8.42 s (8.39–8.45) | 758 KB/s, 72% | 14.79 s (14.77–14.81) | 432 KB/s, 82% |
+| 50 ms | 655 KB/s | 11.90 s (11.85–11.97) | 538 KB/s, 51% | 18.19 s (18.18–18.20) | 353 KB/s, 67% |
+| 100 ms | 328 KB/s | 16.96 s (16.75–17.01) | 380 KB/s, 36% | 24.71 s (24.63–24.80) | 261 KB/s, 50% |
+| 200 ms | 164 KB/s | 30.47 s (30.46–30.57) | 213 KB/s, 20% | 35.45 s (35.36–35.54) | 185 KB/s, 35% |
+
+Every run stored all 1,453 envelopes, held all 1,338 entries and all 120
+recent messages before the cutoff, and verified the four attachments
+after the reconnect. One run at 524,288 bytes per second and 200 ms
+received 4 repeated envelopes; the others none. The first recent message
+was readable at 1.03–1.36 s up to 100 ms and at 2.39–2.62 s at 200 ms.
+
+Catch-up time grows linearly with the round trip at both rates: it
+exceeds the time at zero delay by 47 to 60 round trips, against 45 to 47
+datagrams that carry envelopes. Each datagram therefore costs its transmission time plus
+one round trip, whatever the link's bandwidth-delay product. At 20 ms the
+product is 42 KB at 1,048,576 bytes per second, below 64 KiB, and the
+link still carried 72% of its rate. Throughput exceeds 64 KiB per round
+trip at 200 ms, and at 100 ms at the higher rate, because a datagram
+larger than 64 KiB is sent whole.
+
+QUIC congestion control does not explain the cap. The 0.5.1 build, whose sends end when QUIC accepts
+them, put 0.93–0.96 MB/s on the same link between 5 s and 10 s at 200 ms,
+two runs, and stored all 1,453 envelopes in 21.2 s and 27.6 s, against
+30.5 s with this rule. 0.5.1 received 3,154 envelopes for them (54%
+repeats), this rule 1,453.
+
+A bound that does not cap a single peer's throughput keeps sending while
+the bytes not yet acknowledged are under the link's bandwidth-delay
+product plus one datagram: at 1,048,576 bytes per second and a 400 ms
+round trip, about 420 KB plus the largest datagram, up to 300 KB here.
+
+Raw results, logs and the fixture are on the test host under
+`~/airc-catchup/latency/`.
+
+### Consequences of the amendment
+
+- A peer's throughput is at most its bytes in flight per round trip:
+  64 KiB, or one larger datagram, per round trip and acknowledgement
+  delay. Most bulk datagrams here are 45 to 300 KB, so one is on the
+  link at a time. At 131,072 bytes per second the window carried at least
+  as many bytes as in the 0.5.1 runs. At 524,288 bytes per second the backlog arrived at about
+  two thirds of the link rate. On a link with latency the bound caps
+  throughput: each datagram adds a round trip, so at 1,048,576 bytes per
+  second a 100 ms round trip leaves 51% of the rate and 400 ms 20%, as
+  measured under [Link with latency](#link-with-latency).
+- A push or control frame waits for at most the datagram on the link.
+- Each send lasts one round trip longer, and a send to a peer that
+  stopped answering lasts until the connection's idle timeout or the
+  30 s send timeout, holding that peer's bound.
+- A datagram whose acknowledgement is lost with its connection may be
+  sent twice. The receiver drops entries it holds.
+
 ## Consequences
 
 - In the simulator at 128 KiB/s, a returning member stores 1.75 times as
@@ -269,7 +449,12 @@ refuses.
 - A node keeps, per peer and channel, up to 4,096 entry IDs in transit,
   plus one response, each with its author key and position; per peer up
   to 16 summary pages, the time of its last round, and whether responses
-  wait. These maps are not pruned when a peer leaves.
+  wait. All but the last expire within 30 s of the peer's last summary or
+  the oldest entry sent to it, so a peer that leaves leaves none behind;
+  whether responses wait is the driver's to clear. A stalled peer that
+  still summarizes is sent one further response each time its queue
+  drains, which the send timeout bounds to one per 30 s, until 4,096
+  entries are in transit.
 - Entries a receiver refuses are sent again after two of its summaries
   instead of every round.
 - The receiver's quota, not the schedule, bounds catch-up of more than
@@ -288,6 +473,44 @@ Recorded:
   a lost answer, responses that wait, a recent own round, first contact
   after the peer's identities expired, and a fork witness while responses
   wait. Each fails with its rule removed.
+- Further node scenarios, some over a connection driven as the daemon
+  drives one, with per-peer queues, in the same feature and in
+  [`pacing-large-entries.feature`](../../crates/node/tests/features/sim/sync/pacing-large-entries.feature).
+  Each but the first fails under a patch of its own in
+  [`tests/mutations`](../../crates/node/tests/mutations) (`pacing-*`,
+  `summary-pages-drop-later-subscriptions`):
+  - Windows that move during catch-up, over more than four pages: a
+    reader holding every other one of 1,026 messages catches up at
+    64 KiB/s with no envelope delivered twice, while the windows of its
+    summaries move as gaps fill. It fails when summaries count while
+    responses wait, or when expiry forgets entries in transit, but not
+    when summaries of other windows count towards the loss of an entry.
+  - A newer summary of a channel replaces the page kept for it, so a
+    continued page does not resend what the newer summary reports.
+  - More than 128 subscriptions: a reader subscribed to 129 sub-channels
+    summarizes one window on two pages and receives every sub-channel's
+    message once.
+  - Entries of more than 100 KiB in a response, key operations of a hybrid
+    channel of 70 readers, at 512 KiB/s: no datagram of envelopes starts
+    while a message pushed during the catch-up waits, and responses
+    deliver no envelope twice. Two entries pushed during the catch-up,
+    which the reader held back until their references arrived, were sent
+    again by a later response: a summary does not report held-back
+    entries, and pushes are not entries in transit.
+  - Revocation during catch-up: a page kept from before the revocation,
+    continued after it, sends the revoked reader nothing written after.
+  - A stalled peer, which summarizes but reads nothing for 60 s, is
+    queued at most three responses: the first, and one each time the
+    send timeout drains its queue.
+  - The bound: continuation stops once 4,096 entries are in transit.
+  - Expiry: a departed peer's state is kept 30 s and forgotten after; its
+    kept page is not continued after 30 s. A peer that returns within
+    30 s is not sent entries in transit until two of its summaries cover
+    them.
+  - Entries first sent by a continued page, for a summary that arrived
+    while responses waited, are passed over like others. Before this
+    change their time in transit started at zero, so the peer's next
+    summary offered them all again.
 - The catch-up benchmark at 128 KiB/s and unlimited bandwidth, and the
   8,000-message delivery benchmark, as listed under [Results](#results).
 - Mixed-version sync in both directions with the build before this
@@ -303,15 +526,15 @@ Recorded:
   footprint 7.9 MB in both. The hub sent 8 sync frames in 24 s before and
   4 after, since counter-summaries to a peer it had just summarized are
   no longer sent.
+- A link with latency, with sends that end on acknowledgement: the bound
+  caps throughput, to 51% of 1,048,576 bytes per second at a 100 ms round
+  trip and 20% at 400 ms, as listed under
+  [Link with latency](#link-with-latency).
 
 Required before acceptance:
 
-- Node scenarios: windows that move during catch-up; more than four pages
-  and more than 128 subscriptions; entries of 100 KiB or more in a
-  response; revocation during catch-up; a stalled peer, whose drained
-  queue regenerates pages every 30 s.
-- A link with latency on which a send ends only after the round trip, to
-  check that 64 KiB in flight does not cap throughput.
+- A decision on the cap measured on a link with latency: a bound that
+  follows the bandwidth-delay product, or the cap accepted.
 - Daemon and mailbox checks: push and fork latency during a bulk
   response, queue memory with a stalled peer, mailbox fairness between two
   members, and catch-up while ADR 0038 holds the sender's endpoint.

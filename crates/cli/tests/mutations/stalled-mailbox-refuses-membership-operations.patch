@@ -1,0 +1,11 @@
+--- a/crates/mailbox/src/lib.rs
++++ b/crates/mailbox/src/lib.rs
+@@ -171,7 +171,7 @@ pub fn status(paths: &Paths) -> Result<Status, Error> {
+ fn control_entry(signed: &Signed<Envelope>, registry: &Registry) -> bool {
+     signed.peek(registry).is_ok_and(|peeked| {
+         let body = &peeked.value().body;
+-        matches!(body, Body::Acl(_)) || body.retracts().is_some()
++        body.retracts().is_some()
+     })
+ }
+ 

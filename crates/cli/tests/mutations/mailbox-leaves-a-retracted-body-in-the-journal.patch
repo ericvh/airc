@@ -1,0 +1,11 @@
+--- a/crates/node/src/node.rs
++++ b/crates/node/src/node.rs
+@@ -729,7 +729,7 @@ impl Node {
+     pub fn take_compaction_request(&mut self) -> bool {
+         let mut discarded = false;
+         for channel in self.channels.values_mut() {
+-            discarded |= channel.take_pruned();
++            discarded |= channel.take_pruned() && false;
+         }
+         discarded
+     }

@@ -1,0 +1,10 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -420,6 +420,7 @@
+     /// told when a peer leaves, so the state of one that left goes when it
+     /// expires, and a peer that returns sooner is paced as if it had stayed.
+     pub(super) fn expire_pacing(&mut self, now_ms: u64) {
++        return;
+         self.pending_pages.retain(|_, pages| {
+             pages.retain(|page| now_ms.saturating_sub(page.received_ms) <= IN_TRANSIT_MS);
+             !pages.is_empty()

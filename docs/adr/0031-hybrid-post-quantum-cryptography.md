@@ -201,7 +201,7 @@ required mode, and the `keys.json` 2→3, `state.json` 4→5, and
 `owner-contacts.yaml` 1→2 upgrades. A mailbox process test delivers
 between two members in required mode that pinned the mailbox's key and are
 never online together, across a mailbox restart
-([mailbox tests](../../crates/cli/tests/cli/mailbox.rs)). Relayed paths
+([mailbox scenario](../../crates/cli/tests/features/mailbox/offline-delivery.feature)). Relayed paths
 were rehearsed on 2026-12-10 through Debian-hosted iroh-relay 1.6.0.
 Mac and Linux peers and peers on separate Docker bridge networks completed
 the signed receipt chain with `--relay-only --require-hybrid`. Both endpoints

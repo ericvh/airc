@@ -54,6 +54,15 @@ Feature: Channel history after owner recovery
       Then the recovered device holds the signed delivery in the successor
       And the recovered device refuses history requests for "Before the recovery" in the deleted source
 
+    @deleted_source_journal_replay
+    Scenario: A journal replay before purge keeps the delivery and the deleted source closed
+      When the recovered device records the source deletion before the delivery arrives
+      And the recovery replicas synchronize
+      Then the recovered device holds the signed delivery in the successor
+      When the recovered device restarts from its journal
+      Then the recovered device holds the signed delivery in the successor
+      And the recovered device refuses history requests for "Before the recovery" in the deleted source
+
     @held_source_delivery
     Scenario: Deletion closes history that the recovered device could already read
       When the recovery replicas synchronize

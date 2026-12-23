@@ -124,6 +124,106 @@ AIRC_TEST_RELAY="http://${RELAY_LAN_IP}:3340" \
   mailbox_delivers_hybrid_history_through_a_self_hosted_relay -- --ignored
 ```
 
+## Three NATs on one Linux host
+
+`scripts/field/` places three daemons, Alice, Bob and Charlie, each on its
+own internal Docker network behind a NAT router container (`iptables
+MASQUERADE`). The routers and a dedicated iroh relay in `--dev` mode share an
+internal "wan" network with no route to the internet. The daemons run the
+hybrid suite with `--relay` set to that relay, so they use no public relay.
+Every container and network is named `airc-ft-*` on the subnets
+`10.231.*`. `ft.sh`, `intro.sh` and `intro-hints.sh` take
+`AIRC_FIELD_NAME` and `AIRC_FIELD_NET` for another prefix and subnet, so
+that a second topology can run beside the first. The other scripts
+assume the defaults. Loss rules apply only
+inside the router containers. The host needs Docker and `jq`.
+
+```sh
+docker build -f scripts/field/Dockerfile -t airc-fieldtest:local .
+scripts/field/ft.sh up
+scripts/field/intro.sh 600           # introduction and the DM that follows it
+scripts/field/ft.sh down; scripts/field/ft.sh up
+scripts/field/refs.sh 30 3           # Charlie's router during DM references
+scripts/field/loss.sh 600 0 10 20 30 40
+scripts/field/ft.sh down
+```
+
+Set `AIRC_FIELD_IMAGE` to use another tag. The image also holds `airc-gui`,
+Xvfb, `xdotool` and ImageMagick for desktop checks on a virtual display:
+`gui.sh NAME start|stop|shot FILE|click X Y|type TEXT|key KEYS` drives the
+desktop in a peer container. It focuses the window before input, because
+no window manager runs. `desktop-reset.sh` builds a fresh topology with
+names, the two groups and a DM from Alice to Bob, and starts three
+desktops. `desktop-reset2.sh` adds a DM from Alice to Charlie and opens both groups on
+Alice's desktop. `gui-ref.sh NAME Y PREFIX AFTER` sends a reference from the
+DM at sidebar position Y. `desktop-accept.sh NAME` accepts a pending
+introduction with the primary identity after ticking trust. Coordinates assume the 1280×800
+display and the 0.5.1 layout.
+
+- `intro.sh` follows the CLI test `live_exchange_needs_two_independent_trust_choices`.
+  It prints the time from the introduction request to each approval, both
+  handoffs, the introducer's `Delivered`, and a DM round trip between the
+  introduced pair. It also prints whether Alice can read their DM.
+- `intro-hints.sh both|none|bob|charlie [DM_TIMEOUT_S] [TIMEOUT_S]` is
+  `intro.sh` without its `peer add` step, for the route hints of
+  [ADR 0094](adr/0094-route-hints-in-introduced-contacts.md). The
+  introduced pair has no route except the one the introduction carries.
+  The argument says who accepts with `--share-route-hints`. It prints the
+  hints each side was offered and received and whether Bob's DM reached
+  Charlie, and counts the packets on Bob's router to the relay and to
+  Charlie's router. `INTRO_DELAY` waits between the joins and the
+  introduction. `PROBE_FROM` makes one side add the other's endpoint
+  without an address when the DM is not delivered. It needs a build with
+  ADR 0094 stage 3.
+- `refs.sh` alternates captures on Charlie's router (`tcpdump` on its wan
+  interface) over equal windows. The windows are idle, an ordinary DM from
+  Alice to Bob, and a DM from Alice to Bob with `--mention` of Charlie. It
+  repeats the reference windows after a group with all three exists, and
+  prints Bob's decoded mentions. Message bodies are encrypted, so the capture
+  counts packets and bytes and cannot inspect content.
+- `legs.sh LOSS LOSSY_S RECOVERY_S` records the introducer's status and
+  each recipient's request and handoff every 30 s, under loss and then
+  without it. `recover.sh` watches a stalled introduction after the loss is
+  removed.
+- `loss.sh` builds a fresh topology for each rate. It applies `netem` loss to
+  every router interface after both groups are joined, then runs `intro.sh`.
+  A one-way path crosses two routers' egress, so a rate p drops about
+  1 − (1 − p)² of packets end to end.
+- `catchup.py` (Python 3 on the host) runs the
+  [first workload of ADR 0084](adr/0084-end-to-end-performance.md#first-workload--catch-up-during-a-30-second-connection)
+  through the local API. `seed DIR` writes the fixture once and saves the
+  stopped state directories in DIR: Bob writes 8 messages and stops; Alice
+  and Charlie write 1,200 messages and four 1 MiB attachments; Alice
+  removes Dave, a sub-identity of Charlie, which starts a new key epoch;
+  Alice and Charlie write 120 recent messages, whose IDs the fixture
+  records. A keyless mailbox in Charlie's container, authorised by Alice,
+  holds the backlog and is restarted once. `run DIR --source
+  member|mailbox` restores the saved state for each run and starts only
+  Alice or only the mailbox. Bob's router shapes both directions with
+  `netem` (`--rate` bytes per second, `--delay` ms, `--queue` packets). The
+  window opens when Bob's `peer list` first reports the source connected
+  and closes `--window` seconds later, when Bob's interface drops all
+  traffic. The script then reads Bob's local API, reconnects Bob without
+  shaping until it holds every fixture entry, and downloads and verifies
+  each attachment. It waits while the host's 1-minute load is above
+  `--max-load`. `--log FILTER` sets `AIRC_LOG` and keeps the logs. Each
+  result line carries `received`, Bob's received bytes at each poll since
+  the window opened, and `received_95_s`, when they first reached 95% of
+  the window's bytes.
+
+```sh
+scripts/field/ft.sh up
+python3 scripts/field/catchup.py seed /tmp/airc-catchup
+python3 scripts/field/catchup.py run /tmp/airc-catchup --source member --runs 3
+python3 scripts/field/catchup.py run /tmp/airc-catchup --source mailbox --runs 3
+scripts/field/ft.sh down
+```
+
+In the runs recorded below, every packet at Charlie's router went to or from
+the relay, with none between routers. The topology has not exercised hole
+punching. Whether the `--dev` relay offers the address discovery that hole
+punching needs is not established.
+
 ## Results
 
 | Date | Variant | Result |
@@ -148,3 +248,11 @@ AIRC_TEST_RELAY="http://${RELAY_LAN_IP}:3340" \
 | 2026-12-10 | macOS participant daemons and Debian writer-sponsored mailbox, Debian-hosted relay, direct paths disabled | A member fetched pre-admission history with the other participants offline. The sponsor alone received authenticated group statistics, caught up after the mailbox restarted, and saw one copy after a member reconnected. Required peer authentication used the signed registration to authenticate the mailbox |
 | 2026-12-10 | Two isolated Docker bridge networks on Debian, the same self-hosted relay, `--relay-only --require-hybrid` | Both peers passed the signed receipt chain and reported `X25519MLKEM768` |
 | 2026-12-10 | Hybrid-suite group and keyless mailbox on Debian, through the same relay, `--relay-only --require-hybrid` and both members in required peer authentication mode | The members pinned the same mailbox key, were never online together, and each recovered the other's message. The mailbox restarted between deliveries and kept its key |
+| 2026-12-22 | Three NATs on one Debian host (`scripts/field/`), dedicated relay in `--dev` mode, 0.5.1, hybrid suite | An introduction completed with both approvals and both handoffs, and the introducer reported `Delivered` after 9.8 s. The introduced pair exchanged a DM after adding a peer address: the contact carries no route ([#124](https://github.com/hugoferreira/airc/issues/124)). The introducer could not read their DM. Every packet at Charlie's router went to or from the relay |
+| 2026-12-22 | Same topology, `tcpdump` on Charlie's router during DM references, three rounds of 30 s windows | Packets per window: idle 192, 184, 190; ordinary DM from Alice to Bob 171, 203, 224; DM to Bob naming Charlie without a shared group 184, 228, 202. Bob's copies carried no mention. With a group of all three, Bob's copies carried Charlie's identity key, and Charlie's windows (252, 290, 265) matched idle in that state (239, 258, 267) |
+| 2026-12-22 | Same topology, `netem` loss per router interface after the groups were joined, 600 s per run | Introduction to `Delivered`: 0 % 9.8 s; 10 % (about 19 % end to end) 9.8 s; 20 % (about 36 %) 23.1 s, DM round trip 34.9 s. At 30 % (about 51 %) Charlie's approval never reached Alice, Bob received no request, and neither recipient received a contact. After the loss was removed the exchange completed with both handoffs. At 40 % (about 64 %) the first request did not arrive |
+| 2026-12-22 | Same topology, `catchup.py`, ADR 0084 first workload, 0.5.1 release image, seed 84, Bob's router at 131,072 bytes per second each way, 40 ms delay, 64-packet queue, 30 s window from connection, three alternating runs per source | From Alice: first recent message readable at 10.92 s (10.61–11.14), 7 of 120 readable at cutoff in every run, 3.09 MB (3.07–3.20) to Bob. From the restarted mailbox alone: 11.65 s (11.14–12.18), 7 of 120 in every run, 3.51 MB (3.08–3.81). Connection took 5.0–5.2 s from daemon start. After an unlimited reconnect Bob held every entry within 7.9–10.1 s and verified all four attachments. The source re-queued the whole backlog 3–4 s after its first response. See [ADR 0084](adr/0084-end-to-end-performance.md#catch-up-results) |
+| 2026-12-22 | Same, from Alice, one run each at 262,144 and 524,288 bytes per second | First recent message readable at 4.96 s and 2.42 s, 120 of 120 at cutoff in both. At the higher rate every entry arrived within the window, and 54% of the 3,154 envelopes Bob received were repeats |
+| 2026-12-22 | As the 0.5.1 runs at 131,072 bytes per second, with sends that end when the receiver acknowledges them, built on 0.5.1 | From Alice: first recent message readable at 1.27 s (1.08–1.33), 120 of 120 at cutoff in every run, 794 entries held, 3.43 MB to Bob. From the restarted mailbox: 0.55 s, 120 of 120, 795 entries, 3.51 MB. Reconnect 6.0–8.0 s; all attachments verified. No loss declared in the window. See [ADR 0086](adr/0086-paced-catch-up.md#amendment-a-send-ends-when-the-receiver-acknowledges-it) |
+| 2026-12-22 | Same topology and workload, `dbf2482b` (sends end on acknowledgement), fresh seed, from Alice, one-way delay 0, 20, 50, 100 and 200 ms on Bob's router, queue 64 packets plus the delay line, 45 s window, three alternating runs at 1,048,576 bytes per second and two at 524,288 | Catch-up, first to last stored envelope, at 1,048,576 bytes per second: 6.53, 8.42, 11.90, 16.96 and 30.47 s, 91% to 20% of the link rate. At 524,288: 12.83 to 35.45 s, 93% to 35%. Each datagram adds about one round trip. Every run stored all 1,453 envelopes before the cutoff; one run received 4 repeats. 0.5.1 put 0.93–0.96 MB/s on the link at 200 ms. See [ADR 0086](adr/0086-paced-catch-up.md#link-with-latency) |
+| 2026-12-22 | Same topology, `intro-hints.sh` with release builds of [#136](https://github.com/hugoferreira/airc/pull/136) on 915bd54a, introduction right after the joins, six fresh topologies | Every request was version 2. Hints were received only from the side that consented. With consent on both sides (2 runs), Charlie's only (2) or Bob's only (1), Bob's DM reached Charlie 0.17–0.18 s after it was sent, through the relay only: Bob's router sent no packet to Charlie's. Without consent the DM was not delivered in 60 s. See [ADR 0094](adr/0094-route-hints-in-introduced-contacts.md) |

@@ -14,8 +14,10 @@ mod leases;
 mod lifecycle;
 mod membership;
 mod notices;
+mod pacing;
 mod quorum;
 mod recovery;
+mod references;
 mod resend;
 mod retention;
 mod signing_hold;
@@ -69,6 +71,8 @@ struct Scenario {
     /// The identity and route-hint flag of each capability the last
     /// advertisement delivered, in order.
     advertisements: Vec<(PublicKey, bool)>,
+    /// What crossed the scenario's connections.
+    traffic: pacing::Traffic,
 }
 
 impl fmt::Debug for Scenario {

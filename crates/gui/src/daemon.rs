@@ -233,6 +233,10 @@ pub(crate) enum Query {
     /// channel and member, so the sidebar can name them before they are
     /// opened.
     DirectNames(Vec<(String, String)>),
+    /// Reads the cards of these group channels, so that names from a group
+    /// the desktop has not opened can label participants and be offered
+    /// as references in direct messages.
+    GroupNames(Vec<String>),
     /// Reads and shrinks a picture chosen for the profile.
     PrepareAvatar(PathBuf),
 }
@@ -302,6 +306,9 @@ pub(crate) enum Event {
     Revisions(PageKey, Result<api::Revisions, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
     DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
+    /// The cards of the groups a [`Query::GroupNames`] named, and the
+    /// groups whose cards could not be read.
+    GroupNames(Vec<api::Card>, Vec<String>),
     Preview(
         previews::Key,
         Result<previews::Preview, previews::ErrorKind>,
@@ -961,6 +968,17 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             Event::Avatar(request, face)
         }
         Query::PrepareAvatar(path) => Event::AvatarPrepared(people::prepare(&path)),
+        Query::GroupNames(groups) => {
+            let mut cards = Vec::new();
+            let mut failed = Vec::new();
+            for group in groups {
+                match connection.call(|client| lists::cards(client, &group)) {
+                    Ok(found) => cards.extend(found),
+                    Err(_) => failed.push(group),
+                }
+            }
+            Event::GroupNames(cards, failed)
+        }
         Query::DirectNames(wanted) => {
             let result = connection.call(|client| direct_cards(client, &wanted));
             Event::DirectNames(wanted.into_iter().map(|(_, peer)| peer).collect(), result)

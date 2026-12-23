@@ -1,0 +1,11 @@
+--- a/crates/proto/src/migration/history.rs
++++ b/crates/proto/src/migration/history.rs
+@@ -87,7 +87,7 @@ impl MigrationHistory {
+     }
+ 
+     fn validate_heads(&self, registry: &Registry) -> Result<()> {
+-        if !self.heads.is_sorted_by(|a, b| a.author < b.author) {
++        if self.heads.len() > limits::MAX_MIGRATION_HISTORY_HEADS {
+             return Err(Error::Invalid(
+                 "duplicate or unsorted migration history authors",
+             ));

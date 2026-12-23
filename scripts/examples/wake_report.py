@@ -11,7 +11,10 @@ DIR, which must hold the watched channels. Metrics, per session and in total:
 - person turns: turns the log saw start that no signal started. Each one is a
   manual intervention or other work the person did in the session.
 - response time: from the launcher's first observation of an arrival to the
-  session identity's next entry in the same channel. Both times come from the
+  session identity's next entry in the same channel. Every logged arrival is a
+  response, unanswered (readable, with no later entry by the identity) or
+  history_unavailable (absent from the main stream the daemon returns, for
+  example after retention removed it); only responses have a latency. Both times come from the
   receiving machine's clock. This estimate ignores explicit reply links.
 - sent to response: from the arrival's send time to that same entry. It adds
   transport, sync and the launcher's polling, and any difference between the
@@ -30,7 +33,8 @@ DIR, which must hold the watched channels. Metrics, per session and in total:
 - empty wake-ups: signalled turns during which the identity wrote no entry in a
   watched channel. Acknowledgements and reads are not visible here.
 
-`--json` also lists each response and round trip by message and reply.
+`--json` also lists each response and round trip by message and reply, and
+the message IDs of unanswered arrivals and of arrivals with unavailable history.
 `--combine` joins the JSON reports of several machines: where one machine's
 round trip and another's response name the same message and reply, the
 difference is the delivery time of the message and of its reply, each
@@ -123,20 +127,21 @@ def session(events, read):
     mine = sorted(item["timestamp_ms"] for items in entries.values() for item in items
                   if item["author"] == identity)
 
-    responses, sent_to_responses, unanswered = [], [], 0
+    responses, sent_to_responses, unanswered, unavailable = [], [], [], []
     arrivals = {}
     for e in events:
         if e["event"] == "arrival":
             arrivals.setdefault(e["message"], e)
     for message, e in arrivals.items():
         if message not in by_id:
+            unavailable.append(message)
             continue
         channel, item = by_id[message]
         observed = e["t"] * 1000
         reply = next((x for x in entries[channel]
                       if x["author"] == identity and x["timestamp_ms"] > observed), None)
         if reply is None:
-            unanswered += 1
+            unanswered.append(message)
         else:
             responses.append({"message": message, "reply": reply["id"],
                               "s": (reply["timestamp_ms"] - observed) / 1000})
@@ -173,7 +178,8 @@ def session(events, read):
         "held": sum(1 for e in events if e["event"] == "held"),
         "person_turns": sum(1 for turn in started if turn not in signalled),
         "responses": len(responses),
-        "unanswered": unanswered,
+        "unanswered": len(unanswered),
+        "history_unavailable": len(unavailable),
         **spread("response", [r["s"] for r in responses]),
         **spread("sent_to_response", sent_to_responses),
         "round_trips": len(round_trips),
@@ -185,6 +191,8 @@ def session(events, read):
         "other_tokens_missing": len(seen - signalled - measured),
         "empty_wakeups": empty,
         "response_list": responses,
+        "unanswered_list": unanswered,
+        "history_unavailable_list": unavailable,
         "round_trip_list": round_trips,
     }
 
@@ -252,6 +260,7 @@ def main():
         print(json.dumps(rows, indent=1))
         return
     keys = ["turns", "tokens", "tokens_missing", "arrivals", "signals", "held", "person_turns", "responses", "unanswered",
+            "history_unavailable",
             "response_median_s", "response_max_s", "sent_to_response_median_s",
             "sent_to_response_max_s", "round_trips", "round_trips_unavailable",
             "round_trip_median_s", "round_trip_max_s", "signalled_tokens", "signalled_tokens_missing",

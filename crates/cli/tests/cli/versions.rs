@@ -190,7 +190,10 @@ fn check_deletion_upgrade(owner_build: &Path, member_build: &Path) {
 }
 
 #[test]
-#[ignore = "requires AIRC_TEST_BEFORE_GUIDES pointing at a sync 9 or 10 pre-guide binary"]
+// A pre-guide build shares a group with the current build here. Since 0.5.0
+// new group keys reach only 0.5 members and clients refuse a daemon of
+// another local API version, so this passes only from the v0.4.0 tag.
+#[ignore = "run from the v0.4.0 tag with AIRC_TEST_BEFORE_GUIDES pointing at a sync 9 or 10 pre-guide binary"]
 fn a_pre_guide_daemon_keeps_the_control_chain_and_recovers_the_guide_after_upgrade() {
     use airc_daemon::state::{Journal, Paths};
 

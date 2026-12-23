@@ -127,9 +127,8 @@ pub(crate) struct Check {
 
 #[derive(Clone)]
 pub(crate) struct Table {
-    /// Horizontal alignment of each column; left unless the source says
-    /// otherwise.
-    pub alignments: Vec<Align>,
+    /// Horizontal alignment of each column, where the source gives one.
+    pub alignments: Vec<Option<Align>>,
     pub rows: Vec<Vec<Text>>,
 }
 

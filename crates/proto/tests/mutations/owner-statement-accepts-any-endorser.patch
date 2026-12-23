@@ -1,0 +1,11 @@
+--- a/crates/proto/src/owner/statement.rs
++++ b/crates/proto/src/owner/statement.rs
+@@ -161,7 +161,7 @@ impl OwnerStatement {
+     /// asks to sign.
+     pub fn endorse(&self, secret: &SecretKey, registry: &Registry) -> Result<OwnerEndorsement> {
+         let signer = registry.get(secret.suite)?.sig_public(secret)?;
+-        if !self.signers(registry)?.includes(&signer) {
++        if self.signers(registry)?.includes(&signer) && self.path.len() > 64 {
+             return Err(Error::SignerMismatch);
+         }
+         self.change.endorse(secret, registry)

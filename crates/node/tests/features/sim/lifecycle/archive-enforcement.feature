@@ -154,6 +154,40 @@ Feature: Keep shared history inside the selected archive
     Then Alice reads these messages: "Within both boundaries"
     And Alice cannot look up or transfer the archived group's entry "Inside the archive only"
 
+  @archive_pruned_body
+  Scenario: A replica that pruned a body selects the archive and fetches the body on request
+    Given Alice creates a channel
+    And Ben joins as a writer
+    And the replicas synchronize
+    And Alice sends "Plan"
+    And the replicas synchronize at 60 seconds after setup
+    And Cara joins as a reader
+    And the replicas synchronize
+    And Ben sends "Review"
+    And the replicas synchronize
+    Given Ben keeps history from 60 seconds after setup
+    Then the replica for Ben retains "Plan" without its body
+    Given the lifecycle statement archives the group as held by Alice
+    When Alice approves the lifecycle statement as the creating owner
+    And the parties package the portable lifecycle proof as "archive"
+    And Alice prepares receipt of "archive"
+    And the prepared receipt is replayed after commit
+    And Ben prepares receipt of "archive"
+    And the prepared receipt is replayed after commit
+    Then the replica for Ben selects "archive"
+    And Ben reads these messages: "Review"
+    # Alice answers the first request with the lifecycle proof: a peer
+    # offers the proof before archived backfill (ADR 0075). The second
+    # request returns the body.
+    When Ben requests "Plan" from Alice
+    And the replicas synchronize
+    And Ben requests "Plan" from Alice
+    And the replicas synchronize
+    Then Ben reads "Plan" from the history request
+    When Ben restarts from the checkpoint
+    Then the replica for Ben selects "archive"
+    And Ben reads these messages: "Review"
+
   Scenario: A fork cannot substitute an entry at an approved archive position
     Given Alice creates a channel
     And Ben joins as a reader
@@ -205,3 +239,4 @@ Feature: Keep shared history inside the selected archive
       When Ben checks for an archive to report to Alice
       And the replicas synchronize
       Then Alice has an archive claim from Ben
+

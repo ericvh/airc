@@ -853,7 +853,10 @@ fn live_exchange_second_decline_never_releases_a_contact() {
 }
 
 #[test]
-#[ignore = "requires AIRC_TEST_BEFORE_INTRODUCTIONS pointing at a compatible daemon without delivery frames"]
+// The earlier build chats with the current one in a shared group, which
+// 0.5.0 supports only with 0.5 members, so this passes only from the
+// v0.4.0 tag with the 0.3.0 executable.
+#[ignore = "run from the v0.4.0 tag with AIRC_TEST_BEFORE_INTRODUCTIONS pointing at a compatible daemon without delivery frames"]
 fn live_exchange_waits_for_both_capabilities_while_ordinary_chat_keeps_working() {
     let previous = std::path::PathBuf::from(
         std::env::var_os("AIRC_TEST_BEFORE_INTRODUCTIONS").expect("supply an earlier daemon"),

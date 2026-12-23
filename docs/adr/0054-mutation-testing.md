@@ -3,9 +3,11 @@
 ## Status
 
 Proposed on 2026-12-10. [`cargo xtask mutate`](../../crates/xtask/AGENTS.md)
-runs patches kept in [Crypto](../../crates/crypto/tests/mutations),
+runs patches kept in [Local API](../../crates/api/tests/mutations),
+[Crypto](../../crates/crypto/tests/mutations),
 [Keys](../../crates/keys/tests/mutations), [CLI](../../crates/cli/tests/mutations),
-[Daemon](../../crates/daemon/tests/mutations), [Node](../../crates/node/tests/mutations),
+[Daemon](../../crates/daemon/tests/mutations),
+[Mailbox](../../crates/mailbox/tests/mutations), [Node](../../crates/node/tests/mutations),
 [Protocol](../../crates/proto/tests/mutations), [Runtime](../../crates/runtime/tests/mutations),
 [State](../../crates/state/tests/mutations) and [Store](../../crates/store/tests/mutations).
 The [measured runs](#verification) cover generated mutants in Store, Protocol

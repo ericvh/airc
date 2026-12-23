@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed. The first family, `offline-delivery.feature`, is written.
-The remaining mailbox tests stay in Rust until later families land.
+Proposed. All families in the [decision](#decision) are written, and the
+10 tests that it lists are removed from Rust. Later mailbox tests are
+[outside this migration](#tests-outside-this-migration).
 
 ## Context
 
@@ -20,8 +21,8 @@ and search the journal, so under the
 [decision rule](../crate-behaviour-migration.md#decision-rule) those are
 not reasons to retain Rust. This ADR replaces that disposition.
 
-There are 10 tests: 4 in `airc-mailbox` and 6 in
-`crates/cli/tests/cli/mailbox.rs`. Laid out as Examples rows, they show
+The migration started with 10 tests: 4 in `airc-mailbox` and 6 in
+`crates/cli/tests/cli/mailbox.rs`. Laid out as Examples rows, they showed
 these gaps:
 
 - The ceiling stalls at its maximum and resumes below nine tenths. No
@@ -44,15 +45,15 @@ Migrate the mailbox tests into features under
 `airc mailbox` process and reuse the `Mailbox` helper in the `cli`
 target of `airc-cli`. Participant steps reuse the Node offline-delivery
 wording. The ceiling rule uses the `pub(crate)` `Ceiling`, so its
-bindings run in the test module of `crates/mailbox/src/storage.rs`.
+bindings run in the test module `crates/mailbox/src/storage/behaviour.rs`.
 
 A binding for "the mailbox holds" checks the header and the body, as
-the Node step does. The current helper checks only that an entry exists.
+the Node step does. The native helper checks only that an entry exists.
 
 | Test | Disposition |
 |---|---|
 | `mailbox_delivers_across_restarts_with_the_members_offline_in_turn` | Scenario in `offline-delivery.feature`, with the restart keeping the endpoint and no `keys.json`. |
-| `mailbox_delivers_to_members_that_require_peer_authentication` | Outline over required peer authentication in `offline-delivery.feature`, and status output modes as rows of `status.feature`. |
+| `mailbox_delivers_to_members_that_require_peer_authentication` | Scenario for members that require peer authentication in `offline-delivery.feature`, and status output modes in `status.feature`. |
 | `a_mailbox_at_its_storage_ceiling_serves_held_entries_and_resumes_with_a_higher_one` | Scenario and a control-entry outline in `storage-ceiling.feature`. |
 | `mailbox_reports_busy_compaction_and_keeps_its_checkpoint` | Scenario tagged `@unix` in `compaction.feature`. |
 | `a_mailbox_discards_the_body_of_a_retracted_message` | Scenario in `retraction.feature`, with the kept header added. |
@@ -62,8 +63,17 @@ the Node step does. The current helper checks only that an entry exists.
 | `a_status_file_of_another_version_is_refused` | Outline in `status.feature`. |
 | `the_ceiling_stalls_at_the_maximum_and_resumes_below_nine_tenths` | Outline in `crates/mailbox/tests/features/ceiling.feature`: journal bytes, time, stalled, and recorded time. |
 
-No mailbox test stays in Rust. New rows cover the gaps listed in the
+None of these tests stays in Rust. New rows cover the gaps listed in the
 context.
+
+### Tests outside this migration
+
+These tests landed after the inventory, or need an external fixture. They
+stay in Rust until this ADR classifies them:
+
+- the metrics exporter test in `crates/mailbox/src/metrics.rs`
+- the sponsored mailbox tests and the cross-channel revocation test
+- the ignored tests that need a relay, an earlier build, or a benchmark run
 
 Start with `offline-delivery.feature`, reusing the Node steps for
 authorizing the mailbox, going offline, coming online, and reading
@@ -89,5 +99,5 @@ baseline. Map each assertion to a scenario observation. Change an
 expected held entry and check that the failure names the feature line
 and the actual entry. Review each binding against its step text.
 
-The first family is recorded in the
+The families, their assertion map, and their limits are in the
 [mailbox migration record](../crate-behaviour-migration.md#mailbox).

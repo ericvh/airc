@@ -1,0 +1,11 @@
+--- a/crates/node/src/channel/revisions.rs
++++ b/crates/node/src/channel/revisions.rs
+@@ -479,7 +479,7 @@ impl Channel {
+         if held && signed {
+             return match self.open_with_any_key(envelope, registry) {
+                 Some(body) => matches!(body, Body::Chat { .. }),
+-                None => detachable,
++                None => false,
+             };
+         }
+         if detachable {
