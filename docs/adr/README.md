@@ -111,3 +111,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0091](0091-late-runs-and-grouped-writes.md) | Bring single writes into runs by signing late runs and grouping writes that arrive together | Accepted |
 | [0092](0092-agent-chosen-turn-delivery.md) | Let an agent accept addressed arrivals during its turn | Accepted |
 | [0093](0093-time-proven-messages.md) | Prove when a particular message was written | Proposed |
+| [0094](0094-route-hints-in-introduced-contacts.md) | Carry signed relay hints in introduced contacts, only with the introducee's consent | Accepted |
