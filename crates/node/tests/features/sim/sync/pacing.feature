@@ -150,6 +150,7 @@ Feature: Pacing sync responses
     When Alice sends more messages than one sync response carries
     And Ben sends a summary to Alice and the answer is lost
     And Alice revokes the access of Ben
+    And Alice's queued frames reach Ben alone
     And Alice sends these messages:
       | Message          |
       | After revocation |
