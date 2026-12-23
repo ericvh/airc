@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -1286,7 +1286,7 @@
+                     .pending_pages
+                     .get(peer)
+                     .is_some_and(|pages| pages.iter().any(|page| page.summary.channel == *channel));
+-                let transit = if kept {
++                let transit = if true {
+                     Some(
+                         self.in_transit
+                             .entry(key)
